@@ -15,10 +15,9 @@ android {
         versionCode = 1
         versionName = "1.0"
 
-        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         externalNativeBuild {
             cmake {
-                cppFlags += "-std=c++17"
+                cppFlags += "-std=c++20"
             }
         }
     }
@@ -37,20 +36,16 @@ android {
     }
     externalNativeBuild {
         cmake {
-            path = file("src/main/cpp/CMakeLists.txt")
+            path = file("../../engine/CMakeLists.txt")
             version = "3.22.1"
         }
     }
-    buildFeatures {
-        viewBinding = true
+    sourceSets {
+        getByName("main") {
+            java.directories.add("../../third_party/SDL/android-project/app/src/main/java")
+        }
     }
 }
 
 dependencies {
-    implementation(libs.appcompat)
-    implementation(libs.constraintlayout)
-    implementation(libs.material)
-    testImplementation(libs.junit)
-    androidTestImplementation(libs.espresso.core)
-    androidTestImplementation(libs.ext.junit)
 }
