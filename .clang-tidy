@@ -9,6 +9,7 @@ Checks: >
   performance-*,
   cppcoreguidelines-*,
   portability-*,
+  -portability-avoid-pragma-once,
   readability-*,
   google-build-using-namespace,
   google-explicit-constructor,
