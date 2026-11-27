@@ -1,18 +1,17 @@
-cmake_minimum_required(VERSION 3.22.1)
+add_subdirectory(application)
 
-project("spark")
+add_library(spark_engine INTERFACE)
 
-set(SDL_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/SDL")
-if (NOT EXISTS "${SDL_SOURCE_DIR}/CMakeLists.txt")
-    message(FATAL_ERROR "SDL not found at: ${SDL_SOURCE_DIR}")
-endif ()
+target_link_libraries(spark_engine INTERFACE spark_application)
 
-add_subdirectory("${SDL_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/SDL" EXCLUDE_FROM_ALL)
+function(add_spark_application target)
+    if (ANDROID)
+        add_library(${target} SHARED ${ARGN})
+    elseif (WIN32)
+        add_executable(${target} ${ARGN})
+    else ()
+        message(FATAL_ERROR "Unsupported platform for ${target}")
+    endif ()
 
-if (ANDROID)
-    add_library(${CMAKE_PROJECT_NAME} SHARED main.cpp)
-elseif (WIN32)
-    add_executable(${CMAKE_PROJECT_NAME} main.cpp)
-endif ()
-
-target_link_libraries(${CMAKE_PROJECT_NAME} SDL3::SDL3)
+    target_link_libraries(${target} PRIVATE spark_engine)
+endfunction()
