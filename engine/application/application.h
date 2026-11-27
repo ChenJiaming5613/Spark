@@ -1,0 +1,47 @@
+#pragma once
+
+#include <memory>
+#include <string>
+#include "rhi/wsi.h"
+
+namespace spark::application {
+
+class Application
+{
+public:
+    virtual ~Application() = default;
+
+    bool Run();
+
+    rhi::WSI& GetWSI() { return m_wsi; }
+
+    virtual std::string GetName() { return "SparkApp"; }
+    virtual uint32_t    GetDefaultWidth() { return 1280; }
+    virtual uint32_t    GetDefaultHeight() { return 720; }
+
+protected:
+    virtual std::unique_ptr<rhi::WSIPlatform> CreateWSIPlatform();
+
+    virtual bool RenderFrame(double deltaTime, double elapsedTime) = 0;
+
+private:
+    std::unique_ptr<rhi::WSIPlatform> m_wsiPlatform;
+    rhi::WSI                          m_wsi;
+};
+
+}  // namespace spark::application
+
+#ifdef __ANDROID__
+#include <SDL3/SDL_main.h>
+#define SPARK_APPLICATION_MAIN(UserMain)                                                                               \
+    extern "C" int SDL_main(int argc, char* argv[])                                                                    \
+    {                                                                                                                  \
+        return (UserMain)(argc, argv);                                                                                 \
+    }
+#else
+#define SPARK_APPLICATION_MAIN(UserMain)                                                                               \
+    int main(int argc, char* argv[])                                                                                   \
+    {                                                                                                                  \
+        return (UserMain)(argc, argv);                                                                                 \
+    }
+#endif

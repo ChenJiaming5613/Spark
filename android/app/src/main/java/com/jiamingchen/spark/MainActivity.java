@@ -1,36 +1,11 @@
 package com.jiamingchen.spark;
 
-import androidx.appcompat.app.AppCompatActivity;
+import org.libsdl.app.SDLActivity;
 
-import android.os.Bundle;
-import android.widget.TextView;
-
-import com.jiamingchen.spark.databinding.ActivityMainBinding;
-
-public class MainActivity extends AppCompatActivity {
-
-    // Used to load the 'spark' library on application startup.
-    static {
-        System.loadLibrary("spark");
-    }
-
-    private ActivityMainBinding binding;
-
+// reference: https://github.com/libsdl-org/SDL_helloworld
+public class MainActivity extends SDLActivity {
     @Override
-    protected void onCreate(Bundle savedInstanceState) {
-        super.onCreate(savedInstanceState);
-
-        binding = ActivityMainBinding.inflate(getLayoutInflater());
-        setContentView(binding.getRoot());
-
-        // Example of a call to a native method
-        TextView tv = binding.sampleText;
-        tv.setText(stringFromJNI());
+    protected String[] getLibraries() {
+        return new String[] { "SDL3", BuildConfig.NATIVE_LIB_NAME };
     }
-
-    /**
-     * A native method that is implemented by the 'spark' native library,
-     * which is packaged with this application.
-     */
-    public native String stringFromJNI();
 }

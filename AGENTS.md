@@ -1,0 +1,58 @@
+# Spark — AGENTS.md
+
+本文件适用于 Spark 仓库。工作前阅读目标模块、调用方及适用的目录级 `AGENTS.md`。
+
+## 1. 项目范围
+
+- Spark 是轻量实时渲染框架，只使用 Vulkan，只支持 Windows 和 Android。最低图形 API 目标为 Vulkan 1.1。
+- 封装和接口设计优先参考 [Granite](https://github.com/Themaister/Granite)。沿用适合 Spark 的职责划分和核心流程，由用户决定接口调整、简化和优化。可以直接使用 Vulkan 类型和术语。
+- 抽象应服务于当前场景。未经用户确认，不引入多后端接口、预留层或新的调度与资源管理机制。
+
+## 2. AI 开发流程
+
+1. **先调研。** 阅读 Spark 的现有接口与调用链，查看 Granite 对应模块的源码，核对职责、使用顺序和生命周期。指出参考位置及 Spark 拟做的调整。
+2. **讨论接口。** 向用户提出接口草案，交代类型和函数签名、调用顺序、错误行为，以及涉及的所有权、GPU 同步和线程约束。由用户决定如何调整。
+3. **确认后实现。** 用户明确确认接口设计前，仅做阅读、分析和对话中的草案。确认后才修改代码，按约定补全函数体和必要的调用方。同一方案已经确认且用户已要求实现时，无需重复确认。
+4. **变更接口要重新确认。** 实现或验证中发现需要更改接口，停止受影响的工作，说明原因、改动和影响，回到设计讨论。签名不变但外部可观察的语义改变，也属于接口变更。用户重新确认后才能继续。
+
+## 3. Granite 模块迁移
+
+- 按模块逐步迁移。每阶段先明确通过哪个用例验证核心流程，并把它跑通。例如窗口渲染先完成初始化、取图、录制清屏、提交、呈现与退出清理。
+- 阅读 Granite 的关键调用链后实现 Spark 版本。保留正确性所需的同步、生命周期和清理逻辑。可选扩展、驱动兼容分支、统计和复杂调度等细节，按用户后续要求补齐。
+- 简化或优化要说明解决的具体问题。复制上游代码时遵守其许可并保留必要声明。性能结论以实际测量为准。
+
+## 4. 模块职责
+
+| 模块 | 职责 |
+|---|---|
+| `engine/utils` | 通用工具、日志、事件和侵入式引用计数。 |
+| `engine/rhi` | Vulkan Context、Device、队列、命令录制、同步、资源和 WSI。 |
+| `engine/application` | 窗口、事件、应用生命周期和帧循环。 |
+| `samples` | 用正常调用路径演示和验证引擎功能。 |
+| `third_party` / `android` | 第三方依赖 / Android 工程与打包。 |
+
+Utils 不依赖 RHI 或 Application。RHI 不依赖 Application、Renderer 或业务代码。平台适配负责窗口系统相关操作，Application 驱动帧循环，渲染策略由上层或 Sample 决定。
+
+## 5. 所有权与生命周期
+
+- `Context` 管理其拥有的 Vulkan 实例和逻辑设备。`Device` 借用 Context，资源和同步对象借用 Device。WSI 等上层所有者可以持有 `ContextHandle` 和 `DeviceHandle`，并保证先清理设备侧资源，再释放 Device，最后释放 Context。子对象不得用强引用延长父级寿命。
+- 统一使用 `engine/utils/intrusive.h`。共享所有权用 `IntrusivePtr<T>` 或对应的 Handle，临时或父级借用用指针或引用。禁止循环强引用。未经确认不得修改引用获取、转移、释放或线程安全语义。
+- 明确每个原生句柄的销毁权。交换链提供的 `VkImage` 由交换链管理。外部传入的句柄须明确是否接管。清理按依赖逆序执行，覆盖部分初始化失败；回收使用的父对象、函数表及分配器必须仍然有效。
+- CPU 封装析构和原生对象销毁分别判断。强引用归零触发 CPU 封装析构。原生对象须等所有相关 GPU 使用结束后销毁或复用。可由 Device 在帧槽完成后延迟回收；尚未实现延迟回收时，由调用方保证完成条件。未经确认，不为每次 Draw、Dispatch 或资源绑定增加自动强引用。
+
+## 6. Vulkan 同步和资源状态
+
+- 普通 RHI 资源访问由调用方声明执行依赖、内存依赖和图像布局转换。根据实际场景使用 stage、access、layout、subresource range 和 queue family ownership transfer。同队列提交顺序不能代替必要的资源依赖。
+- 明确允许在契约内封装同步，例如 WSI 在首次访问 backbuffer 的提交中加入 acquire 等待。资源初始化上传、瞬态附件和 Render Graph 的同步由各自的接口契约定义，按已确认的迁移阶段引入。
+- 区分暂存提交、flush 到 Vulkan 和 CPU 等待 GPU。帧槽复用以其所有相关队列的完成标记为准，基础路径可以用 fence。禁止重置、释放或重录 pending 的 command buffer，禁止重置或销毁仍含 pending buffer 的 command pool。
+- CommandPool 必须与目标队列族兼容。按 Vulkan 要求同步命令池和队列的主机访问。多个角色共用同一个 `VkQueue` 时，要协同这些角色对该句柄的访问。
+- Acquire semaphore 按实际执行其等待的提交跟踪回收。Present wait semaphore 由 WSI 按呈现侧完成条件跟踪，可按交换链图像管理，或在支持且启用时用 present fence。普通渲染 fence 不足以证明 present 已消费该 semaphore。
+- 常规帧循环保留并行度，避免无条件使用 `vkDeviceWaitIdle()` 和 `vkQueueWaitIdle()`。重建、退出和错误清理中的等待要覆盖实际需要回收的工作和对象。
+
+## 7. 兼容性、代码与验证
+
+- 基础路径保持 Vulkan 1.1 兼容。Timeline Semaphore、Synchronization2、Dynamic Rendering 等按需启用，先查询能力并说明不可用时的行为。Windows 和 Android 的平台调用放在对应适配层。涉及 Android 渲染时，按实际设备能力考虑附件 load/store、瞬态内存及 Render Pass/Subpass。
+- 遵循 C++20、现有命名和格式、CMake targets、presets 与 Android 构建入口。优先复用已有依赖。引入新依赖、升级第三方或提高最低版本前，须经用户确认。
+- 检查 Vulkan 创建、分配、提交、等待和其他关键操作的返回值，使用项目已有的日志和错误处理。用 RAII 管理拥有的句柄，明确移动时如何转移销毁权。
+- 按变更范围运行现有测试或最小 Sample，环境允许时执行适用的 Windows 或 Android 构建。Vulkan 运行验证优先使用 Validation Layer，重点检查创建、失败清理、提交、回收与相关的交换链行为。
+- 只修改用户确认的范围，保留无关的用户改动。交付时说明改动、实际完成的验证和仍未验证的内容。变更本文的核心约束须由用户确认。
