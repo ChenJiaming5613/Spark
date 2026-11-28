@@ -10,4 +10,9 @@ add_library(spark_application STATIC
         application.cpp
 )
 
-target_link_libraries(spark_application SDL3::SDL3)
+target_include_directories(spark_application PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/..")
+
+target_link_libraries(spark_application PUBLIC
+    SDL3::SDL3
+    Vulkan::Headers
+)

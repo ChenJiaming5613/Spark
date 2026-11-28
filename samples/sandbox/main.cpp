@@ -1,119 +1,161 @@
-/*
- * This example creates an SDL window and renderer, and then draws some
- * rectangles to it every frame.
- *
- * This code is public domain. Feel free to use it for any purpose!
- */
+#include <application/application.h>
+#include <rhi.h>
+#include <vulkan/vk_context.h>
+#include <vulkan/vk_device.h>
+#include <cstdint>
 
-#include <SDL3/SDL.h>
-#include <SDL3/SDL_main.h>
+namespace {
 
-/* We will use this renderer to draw into this window every frame. */
-static SDL_Window *window = NULL;
-static SDL_Renderer *renderer = NULL;
+constexpr uint32_t WindowWidth  = 640;
+constexpr uint32_t WindowHeight = 480;
 
-#define WINDOW_WIDTH 640
-#define WINDOW_HEIGHT 480
-
-static void RenderFrame(void)
+struct App
 {
-    SDL_FRect rects[16];
-    const Uint64 now = SDL_GetTicks();
-    int i;
+    spark::application::WindowHandle window;
+    spark::rhi::vk::Context          context;
+    spark::rhi::DeviceHandle         device;
+    spark::rhi::FenceHandle          fence;
+    spark::rhi::SwapChainHandle      swapChain;
 
-    /* we'll have the rectangles grow and shrink over a few seconds. */
-    const float direction = ((now % 2000) >= 1000) ? 1.0f : -1.0f;
-    const float scale = ((float) (((int) (now % 1000)) - 500) / 500.0f) * direction;
-
-    /* as you can see from this, rendering draws over whatever was drawn before it. */
-    SDL_SetRenderDrawColor(renderer, 0, 0, 0, SDL_ALPHA_OPAQUE);  /* black, full alpha */
-    SDL_RenderClear(renderer);  /* start with a blank canvas. */
-
-    /* Rectangles are comprised of set of X and Y coordinates, plus width and
-       height. (0, 0) is the top left of the window, and larger numbers go
-       down and to the right. This isn't how geometry works, but this is
-       pretty standard in 2D graphics. */
-
-    /* Let's draw a single rectangle (square, really). */
-    rects[0].x = rects[0].y = 100;
-    rects[0].w = rects[0].h = 100 + (100 * scale);
-    SDL_SetRenderDrawColor(renderer, 255, 0, 0, SDL_ALPHA_OPAQUE);  /* red, full alpha */
-    SDL_RenderRect(renderer, &rects[0]);
-
-    /* Now let's draw several rectangles with one function call. */
-    for (i = 0; i < 3; i++) {
-        const float size = (i+1) * 50.0f;
-        rects[i].w = rects[i].h = size + (size * scale);
-        rects[i].x = (WINDOW_WIDTH - rects[i].w) / 2;  /* center it. */
-        rects[i].y = (WINDOW_HEIGHT - rects[i].h) / 2;  /* center it. */
+    void OnResize(uint32_t width, uint32_t height)
+    {
+        if(width == 0 || height == 0)
+        {
+            return;
+        }
+        if(!swapChain->Resize(width, height))
+        {
+            fprintf(stderr, "Failed to resize swapchain\n");
+        }
     }
-    SDL_SetRenderDrawColor(renderer, 0, 255, 0, SDL_ALPHA_OPAQUE);  /* green, full alpha */
-    SDL_RenderRects(renderer, rects, 3);  /* draw three rectangles at once */
+};
 
-    /* those were rectangle _outlines_, really. You can also draw _filled_ rectangles! */
-    rects[0].x = 400;
-    rects[0].y = 50;
-    rects[0].w = 100 + (100 * scale);
-    rects[0].h = 50 + (50 * scale);
-    SDL_SetRenderDrawColor(renderer, 0, 0, 255, SDL_ALPHA_OPAQUE);  /* blue, full alpha */
-    SDL_RenderFillRect(renderer, &rects[0]);
-
-    /* ...and also fill a bunch of rectangles at once... */
-    for (i = 0; i < SDL_arraysize(rects); i++) {
-        const float w = ((float) WINDOW_WIDTH / SDL_arraysize(rects));
-        const float h = i * 8.0f;
-        rects[i].x = i * w;
-        rects[i].y = WINDOW_HEIGHT - h;
-        rects[i].w = w;
-        rects[i].h = h;
+bool Init(App& app)
+{
+    spark::application::WindowDesc desc;
+    desc.width  = WindowWidth;
+    desc.height = WindowHeight;
+    app.window  = spark::application::CreateWindow(desc);
+    if(!app.window)
+    {
+        return false;
     }
-    SDL_SetRenderDrawColor(renderer, 255, 255, 255, SDL_ALPHA_OPAQUE);  /* white, full alpha */
-    SDL_RenderFillRects(renderer, rects, SDL_arraysize(rects));
 
-    SDL_RenderPresent(renderer);  /* put it all on the screen! */
+    if(!app.context.InitializeInstance())
+    {
+        fprintf(stderr, "Failed to initialize Vulkan instance\n");
+        return false;
+    }
+
+    void* surface = app.window->CreateVulkanSurface(app.context.GetInstance());
+    if(surface == nullptr)
+    {
+        return false;
+    }
+
+    if(!app.context.InitializeDevice(surface))
+    {
+        fprintf(stderr, "Failed to initialize Vulkan device\n");
+        return false;
+    }
+
+    spark::rhi::DeviceDesc deviceDesc;
+    deviceDesc.nativeDevice         = app.context.GetDevice();
+    deviceDesc.nativePhysicalDevice = app.context.GetPhysicalDevice();
+    deviceDesc.nativeQueue          = app.context.GetQueue();
+    deviceDesc.queueFamilyIndex     = app.context.GetQueueFamilyIndex();
+    app.device                      = spark::rhi::vk::CreateDevice(deviceDesc);
+    app.fence                       = app.device->CreateFence();
+
+    uint32_t width  = 0;
+    uint32_t height = 0;
+    app.window->GetSize(width, height);
+    spark::rhi::SwapChainDesc swapChainDesc;
+    swapChainDesc.nativeSurface = surface;
+    swapChainDesc.width         = width;
+    swapChainDesc.height        = height;
+    app.swapChain               = app.device->CreateSwapChain(swapChainDesc);
+    return app.swapChain != nullptr;
 }
 
-int main(int argc, char *argv[])
+void RenderFrame(App& app)
 {
-    SDL_Event event;
-    int running = 1;
+    spark::rhi::Frame frame;
+    if(!app.swapChain->Acquire(frame))
+    {
+        fprintf(stderr, "Failed to acquire swapchain image\n");
+        return;
+    }
 
-    (void) argc;
-    (void) argv;
+    spark::rhi::CommandListHandle commandList = app.device->CreateCommandList();
+    commandList->Open();
 
-    SDL_SetAppMetadata("Spark Sandbox", "1.0", "com.jiamingchen.sparksandbox");
+    commandList->TransitionTextureLayout(frame.texture, frame.layout, spark::rhi::TextureLayout::eTransferDst);
+    commandList->ClearColorTexture(frame.texture, {0.1f, 0.2f, 0.4f, 1.0f});
+    commandList->TransitionTextureLayout(frame.texture, spark::rhi::TextureLayout::eTransferDst, spark::rhi::TextureLayout::ePresentSrc);
+    commandList->Close();
 
-    SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight");
+    const uint64_t fenceValue = app.device->Submit(commandList);
+    app.device->WaitForFence(app.fence, fenceValue);
 
-    if (!SDL_Init(SDL_INIT_VIDEO)) {
-        SDL_Log("Couldn't initialize SDL: %s", SDL_GetError());
+    frame.layout = spark::rhi::TextureLayout::ePresentSrc;
+    if(!app.swapChain->Present(frame))
+    {
+        fprintf(stderr, "Failed to present swapchain image\n");
+    }
+}
+
+void Shutdown(App& app)
+{
+    app.swapChain.reset();
+    app.fence.reset();
+    app.device.reset();
+    app.context.Destroy();
+    app.window.reset();
+}
+
+int SparkMain(int argc, char* argv[])
+{
+    (void)argc;
+    (void)argv;
+
+    spark::application::Initialize();
+
+    App app;
+    if(!Init(app))
+    {
+        Shutdown(app);
+        spark::application::Shutdown();
         return 1;
     }
 
-    if (!SDL_CreateWindowAndRenderer("Spark Sandbox", WINDOW_WIDTH, WINDOW_HEIGHT, SDL_WINDOW_RESIZABLE, &window, &renderer)) {
-        SDL_Log("Couldn't create window/renderer: %s", SDL_GetError());
-        SDL_Quit();
-        return 1;
-    }
-    SDL_SetRenderLogicalPresentation(renderer, WINDOW_WIDTH, WINDOW_HEIGHT, SDL_LOGICAL_PRESENTATION_LETTERBOX);
-
-    while (running) {
-        while (SDL_PollEvent(&event)) {
-            if (event.type == SDL_EVENT_QUIT) {
-                running = 0;
+    bool running = true;
+    while(running)
+    {
+        spark::application::PollEvents([&](const spark::application::Event& event) {
+            if(event.type == spark::application::EventType::eQuit)
+            {
+                running = false;
             }
-        }
+            else if(event.type == spark::application::EventType::eWindowResized)
+            {
+                app.OnResize(event.width, event.height);
+            }
+        });
 
-        if (!running) {
+        if(!running)
+        {
             break;
         }
 
-        RenderFrame();
+        RenderFrame(app);
     }
 
-    SDL_DestroyRenderer(renderer);
-    SDL_DestroyWindow(window);
-    SDL_Quit();
-
+    Shutdown(app);
+    spark::application::Shutdown();
     return 0;
 }
+
+}  // namespace
+
+SPARK_APPLICATION_MAIN(SparkMain)
