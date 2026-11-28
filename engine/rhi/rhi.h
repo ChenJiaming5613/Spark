@@ -1,6 +1,11 @@
 #pragma once
+
+#include "graphics_api.h"
+#include "window.h"
+
 #include <cstdint>
 #include <memory>
+#include <span>
 #include <utility>
 
 namespace spark::rhi {
@@ -19,7 +24,6 @@ class IResource
 public:
     virtual ~IResource() = default;
 
-    // Vulkan handles may need reinterpret_cast to uint64_t.
     virtual void* GetNativeObject() const { return nullptr; }
 
     IResource(const IResource&)            = delete;
@@ -51,50 +55,151 @@ struct TextureDesc
     uint32_t height      = 0;
     uint32_t mipLevels   = 1;
     uint32_t arrayLayers = 1;
-    int32_t  format      = 0;  // VkFormat
+    int32_t  format      = 0;
 };
 
+struct Extent2D
+{
+    uint32_t width  = 0;
+    uint32_t height = 0;
+};
+
+enum class StageFlags : uint32_t
+{
+    eNone            = 0,
+    eTransfer        = 1u << 0,
+    eColorAttachment = 1u << 1,
+};
+
+inline StageFlags operator|(StageFlags a, StageFlags b)
+{
+    return static_cast<StageFlags>(static_cast<uint32_t>(a) | static_cast<uint32_t>(b));
+}
+
+enum class QueueType
+{
+    eGraphics,
+    eCompute,
+    eTransfer,
+};
+
+enum class FenceType
+{
+    eCpu,
+    eBinarySemaphore,
+};
+
+struct FenceDesc
+{
+    FenceType type = FenceType::eCpu;
+};
+
+struct FenceSubmitDesc
+{
+    RefCountPtr<class IFence> fence;
+    uint64_t                  value  = 0;
+    StageFlags                stages = StageFlags::eNone;
+};
+
+struct QueueSubmitDesc
+{
+    std::span<const FenceSubmitDesc>      waitFences;
+    std::span<const RefCountPtr<class ICommandList>> commandLists;
+    std::span<const FenceSubmitDesc>      signalFences;
+};
+
+enum class SwapChainFormat
+{
+    eBT709_G22_8BIT,
+    eBT709_G22_10BIT,
+    eBT2020_G2084_10BIT,
+};
+
+enum class SwapChainFlags : uint32_t
+{
+    eNone   = 0,
+    eVSync  = 1u << 0,
+    eTearing = 1u << 1,
+};
+
+inline SwapChainFlags operator|(SwapChainFlags a, SwapChainFlags b)
+{
+    return static_cast<SwapChainFlags>(static_cast<uint32_t>(a) | static_cast<uint32_t>(b));
+}
+
+inline bool HasFlag(SwapChainFlags value, SwapChainFlags flag)
+{
+    return (static_cast<uint32_t>(value) & static_cast<uint32_t>(flag)) != 0;
+}
+
+class IQueue;
+using QueueHandle = RefCountPtr<IQueue>;
+
+class IContext;
+using ContextHandle = RefCountPtr<IContext>;
 
 class IDevice;
 using DeviceHandle = RefCountPtr<IDevice>;
+
 class ICommandList;
 using CommandListHandle = RefCountPtr<ICommandList>;
+
 class ITexture;
 using TextureHandle = RefCountPtr<ITexture>;
+
 class IFence;
 using FenceHandle = RefCountPtr<IFence>;
+
 class ISwapChain;
 using SwapChainHandle = RefCountPtr<ISwapChain>;
 
-struct DeviceDesc
+class IQueue : public IResource
 {
-    void*    nativeDevice         = nullptr;  // VkDevice
-    void*    nativePhysicalDevice = nullptr;  // VkPhysicalDevice
-    void*    nativeQueue          = nullptr;  // VkQueue (graphics + present)
-    uint32_t queueFamilyIndex     = 0;
+public:
+    virtual QueueType GetType() const = 0;
+};
+
+class IContext : public IResource
+{
+public:
+    virtual GraphicsAPI       GetGraphicsAPI() const     = 0;
+    virtual const ContextDesc& GetDesc() const           = 0;
+
+    virtual QueueHandle GetQueue(QueueType type, uint32_t index = 0) = 0;
+
+    virtual void* GetNativeInstance() const       = 0;
+    virtual void* GetNativePhysicalDevice() const = 0;
+    virtual void* GetNativeDevice() const         = 0;
 };
 
 struct SwapChainDesc
 {
-    void*    nativeSurface = nullptr;  // VkSurfaceKHR
-    uint32_t width         = 0;
-    uint32_t height        = 0;
+    IWindow*    window         = nullptr;
+    QueueHandle presentQueue;
+
+    uint32_t        width        = 0;
+    uint32_t        height       = 0;
+    uint32_t        textureNum   = 3;
+    uint32_t        queuedFrames = 2;
+
+    SwapChainFormat format = SwapChainFormat::eBT709_G22_8BIT;
+    SwapChainFlags  flags  = SwapChainFlags::eVSync;
 };
 
 class IDevice : public IResource
 {
 public:
-    virtual CommandListHandle CreateCommandList()                        = 0;
-    virtual FenceHandle       CreateFence()                              = 0;
-    virtual SwapChainHandle   CreateSwapChain(const SwapChainDesc& desc) = 0;
+    virtual CommandListHandle CreateCommandList(const QueueHandle& queue) = 0;
+    virtual FenceHandle       CreateFence(const FenceDesc& desc)          = 0;
+    virtual SwapChainHandle   CreateSwapChain(const SwapChainDesc& desc)  = 0;
 
-    virtual TextureHandle CreateTextureFromNativeImage(const TextureDesc& desc, void* nativeImage, TextureLayout initialLayout) = 0;
+    virtual TextureHandle CreateTextureFromNativeImage(const TextureDesc& desc, void* nativeImage,
+                                                       TextureLayout initialLayout) = 0;
 
-    virtual uint64_t Submit(const CommandListHandle& commandList) = 0;
+    virtual void Submit(const QueueHandle& queue, const QueueSubmitDesc& desc) = 0;
+    virtual void WaitIdle() = 0;
 
-    virtual void WaitForFence(const FenceHandle& fence, uint64_t value) = 0;
-
-    virtual void WaitForIdle() = 0;
+    virtual IContext& GetContext() = 0;
 };
 
 class ICommandList : public IResource
@@ -105,7 +210,8 @@ public:
 
     virtual void ClearColorTexture(const TextureHandle& texture, const Color& clearValue) = 0;
 
-    virtual void TransitionTextureLayout(const TextureHandle& texture, TextureLayout oldLayout, TextureLayout newLayout) = 0;
+    virtual void TransitionTextureLayout(const TextureHandle& texture, TextureLayout oldLayout,
+                                         TextureLayout newLayout) = 0;
 };
 
 class ITexture : public IResource
@@ -133,11 +239,20 @@ struct Frame
 class ISwapChain : public IResource
 {
 public:
-    virtual bool Acquire(Frame& outFrame)                = 0;
-    virtual bool Present(const Frame& frame)             = 0;
+    virtual bool Acquire(Frame& outFrame, const FenceHandle& acquireFence) = 0;
+
+    virtual bool Present(const Frame& frame, const FenceHandle& releaseFence, uint64_t presentId = 0) = 0;
+
     virtual bool Resize(uint32_t width, uint32_t height) = 0;
 
+    virtual bool NeedsRebuild() const = 0;
+
     virtual uint32_t GetImageCount() const = 0;
+    virtual Extent2D GetExtent() const     = 0;
 };
+
+ContextHandle   CreateContext(const ContextDesc& desc);
+DeviceHandle    CreateDevice(const ContextHandle& context);
+SwapChainHandle CreateSwapChain(const DeviceHandle& device, const SwapChainDesc& desc);
 
 }  // namespace spark::rhi

@@ -1,5 +1,7 @@
 #pragma once
+
 #include "rhi.h"
+
 #include <volk.h>
 
 namespace spark::rhi::vk {
@@ -7,40 +9,35 @@ namespace spark::rhi::vk {
 class Device final : public IDevice, public std::enable_shared_from_this<Device>
 {
 public:
-    Device(VkDevice device, VkPhysicalDevice physicalDevice, VkQueue queue, uint32_t queueFamilyIndex);
+    explicit Device(const ContextHandle& context);
     ~Device();
 
-    CommandListHandle CreateCommandList() override;
-    FenceHandle       CreateFence() override;
+    CommandListHandle CreateCommandList(const QueueHandle& queue) override;
+    FenceHandle       CreateFence(const FenceDesc& desc) override;
     SwapChainHandle   CreateSwapChain(const SwapChainDesc& desc) override;
 
-    TextureHandle CreateTextureFromNativeImage(const TextureDesc& desc, void* nativeImage, TextureLayout initialLayout) override;
+    TextureHandle CreateTextureFromNativeImage(const TextureDesc& desc, void* nativeImage,
+                                               TextureLayout initialLayout) override;
 
-    uint64_t Submit(const CommandListHandle& commandList) override;
-    void     WaitForFence(const FenceHandle& fence, uint64_t value) override;
-    void     WaitForIdle() override;
+    void Submit(const QueueHandle& queue, const QueueSubmitDesc& desc) override;
+    void WaitIdle() override;
+
+    IContext& GetContext() override;
 
     void* GetNativeObject() const override;
 
-    VkDevice         GetDevice() const { return m_device; }
-    VkPhysicalDevice GetPhysicalDevice() const { return m_physicalDevice; }
-    VkQueue          GetQueue() const { return m_queue; }
-    uint32_t         GetQueueFamilyIndex() const { return m_queueFamilyIndex; }
-    VkCommandPool    GetCommandPool() const { return m_commandPool; }
-    uint64_t         GetFenceValue() const { return m_fenceValue; }
+    ContextHandle GetContextHandle() const { return m_context; }
+    DeviceHandle  GetSharedHandle()  { return shared_from_this(); }
 
-    DeviceHandle GetSharedHandle() { return shared_from_this(); }
+    VkDevice    GetDevice() const { return m_device; }
+    VkCommandPool GetCommandPool() const { return m_commandPool; }
 
 private:
-    VkDevice         m_device;
-    VkPhysicalDevice m_physicalDevice;
-    VkQueue          m_queue;
-    uint32_t         m_queueFamilyIndex;
-    VkCommandPool    m_commandPool;
-    VkFence          m_submitFence;
-    uint64_t         m_fenceValue;
+    ContextHandle m_context;
+    VkDevice      m_device      = VK_NULL_HANDLE;
+    VkCommandPool m_commandPool = VK_NULL_HANDLE;
 };
 
-DeviceHandle CreateDevice(const DeviceDesc& desc);
+DeviceHandle CreateDeviceVK(const ContextHandle& context);
 
 }  // namespace spark::rhi::vk

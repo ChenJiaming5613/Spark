@@ -1,3 +1,4 @@
+add_subdirectory(utils)
 add_subdirectory(rhi)
 add_subdirectory(application)
 
@@ -6,6 +7,7 @@ add_library(spark_engine INTERFACE)
 target_link_libraries(spark_engine INTERFACE
     spark_application
     spark_rhi
+    spark_utils
 )
 
 function(add_spark_application target)

@@ -1,43 +1,46 @@
 #include "vk_device.h"
 #include "vk_commandlist.h"
 #include "vk_common.h"
+#include "vk_conversion.h"
+#include "vk_context.h"
 #include "vk_fence.h"
+#include "vk_queue.h"
 #include "vk_swapchain.h"
 #include "vk_texture.h"
 
+#include <vector>
+
 namespace spark::rhi::vk {
 
-Device::Device(VkDevice device, VkPhysicalDevice physicalDevice, VkQueue queue, uint32_t queueFamilyIndex)
-    : m_device(device)
-    , m_physicalDevice(physicalDevice)
-    , m_queue(queue)
-    , m_queueFamilyIndex(queueFamilyIndex)
-    , m_commandPool(VK_NULL_HANDLE)
-    , m_submitFence(VK_NULL_HANDLE)
-    , m_fenceValue(0)
+Device::Device(const ContextHandle& context)
+    : m_context(context)
+    , m_device(static_cast<Context*>(context.get())->GetVkDevice())
 {
-    const VkCommandPoolCreateInfo poolInfo = {VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO, nullptr,
-                                              VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT, m_queueFamilyIndex};
-    VK_CHECK(vkCreateCommandPool(m_device, &poolInfo, nullptr, &m_commandPool));
+    const auto queue = context->GetQueue(QueueType::eGraphics);
+    const auto* vkQueue = static_cast<Queue*>(queue.get());
+    const uint32_t familyIndex = vkQueue ? vkQueue->GetFamilyIndex() : 0;
 
-    const VkFenceCreateInfo fenceInfo = {VK_STRUCTURE_TYPE_FENCE_CREATE_INFO, nullptr, 0};
-    VK_CHECK(vkCreateFence(m_device, &fenceInfo, nullptr, &m_submitFence));
+    const VkCommandPoolCreateInfo poolInfo = {VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO, nullptr,
+                                              VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT, familyIndex};
+    VK_CHECK(vkCreateCommandPool(m_device, &poolInfo, nullptr, &m_commandPool));
 }
 
 Device::~Device()
 {
-    if(m_submitFence != VK_NULL_HANDLE)
-    {
-        vkDestroyFence(m_device, m_submitFence, nullptr);
-    }
     if(m_commandPool != VK_NULL_HANDLE)
     {
         vkDestroyCommandPool(m_device, m_commandPool, nullptr);
     }
 }
 
-CommandListHandle Device::CreateCommandList()
+CommandListHandle Device::CreateCommandList(const QueueHandle& queue)
 {
+    if(!queue)
+    {
+        SPARK_LOG_ERROR("[VulkanDevice] CreateCommandList requires a queue");
+        return nullptr;
+    }
+
     const VkCommandBufferAllocateInfo allocInfo = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, nullptr,
                                                    m_commandPool, VK_COMMAND_BUFFER_LEVEL_PRIMARY, 1};
 
@@ -47,9 +50,9 @@ CommandListHandle Device::CreateCommandList()
     return MakeRefCount<CommandList>(GetSharedHandle(), commandBuffer);
 }
 
-FenceHandle Device::CreateFence()
+FenceHandle Device::CreateFence(const FenceDesc& desc)
 {
-    return MakeRefCount<Fence>(GetSharedHandle());
+    return MakeRefCount<Fence>(GetSharedHandle(), desc);
 }
 
 SwapChainHandle Device::CreateSwapChain(const SwapChainDesc& desc)
@@ -62,39 +65,80 @@ TextureHandle Device::CreateTextureFromNativeImage(const TextureDesc& desc, void
     return MakeRefCount<Texture>(GetSharedHandle(), desc, reinterpret_cast<VkImage>(nativeImage), initialLayout);
 }
 
-uint64_t Device::Submit(const CommandListHandle& commandList)
+void Device::Submit(const QueueHandle& queue, const QueueSubmitDesc& desc)
 {
-    const VkCommandBuffer commandBuffer = static_cast<CommandList*>(commandList.get())->GetCommandBuffer();
-
-    VK_CHECK(vkResetFences(m_device, 1, &m_submitFence));
-
-    const VkSubmitInfo submitInfo = {
-        VK_STRUCTURE_TYPE_SUBMIT_INFO, nullptr, 0, nullptr, nullptr, 1, &commandBuffer, 0, nullptr};
-    VK_CHECK(vkQueueSubmit(m_queue, 1, &submitInfo, m_submitFence));
-
-    ++m_fenceValue;
-    return m_fenceValue;
-}
-
-void Device::WaitForFence(const FenceHandle& fence, uint64_t value)
-{
-    (void)fence;
-
-    if(value == 0 || value > m_fenceValue)
+    if(!queue)
     {
+        SPARK_LOG_ERROR("[VulkanDevice] Submit requires a queue");
         return;
     }
 
-    const VkResult waitResult = vkWaitForFences(m_device, 1, &m_submitFence, VK_TRUE, 10000000000ULL);
-    if(waitResult != VK_SUCCESS && waitResult != VK_TIMEOUT)
+    std::vector<VkSemaphore> waitSemaphores;
+    std::vector<VkPipelineStageFlags> waitStages;
+    waitSemaphores.reserve(desc.waitFences.size());
+    waitStages.reserve(desc.waitFences.size());
+    for(const auto& wait : desc.waitFences)
     {
-        VK_CHECK(waitResult);
+        if(!wait.fence)
+        {
+            continue;
+        }
+        VkSemaphore semaphore = static_cast<Fence*>(wait.fence.get())->GetSemaphore();
+        if(semaphore == VK_NULL_HANDLE)
+        {
+            continue;
+        }
+        waitSemaphores.push_back(semaphore);
+        waitStages.push_back(ToVkStageFlags(wait.stages));
     }
+
+    std::vector<VkCommandBuffer> commandBuffers;
+    commandBuffers.reserve(desc.commandLists.size());
+    for(const auto& commandList : desc.commandLists)
+    {
+        if(commandList)
+        {
+            commandBuffers.push_back(static_cast<CommandList*>(commandList.get())->GetCommandBuffer());
+        }
+    }
+
+    std::vector<VkSemaphore> signalSemaphores;
+    signalSemaphores.reserve(desc.signalFences.size());
+    for(const auto& signal : desc.signalFences)
+    {
+        if(!signal.fence)
+        {
+            continue;
+        }
+        VkSemaphore semaphore = static_cast<Fence*>(signal.fence.get())->GetSemaphore();
+        if(semaphore != VK_NULL_HANDLE)
+        {
+            signalSemaphores.push_back(semaphore);
+        }
+    }
+
+    const VkSubmitInfo submitInfo = {VK_STRUCTURE_TYPE_SUBMIT_INFO,
+                                     nullptr,
+                                     static_cast<uint32_t>(waitSemaphores.size()),
+                                     waitSemaphores.empty() ? nullptr : waitSemaphores.data(),
+                                     waitStages.empty() ? nullptr : waitStages.data(),
+                                     static_cast<uint32_t>(commandBuffers.size()),
+                                     commandBuffers.empty() ? nullptr : commandBuffers.data(),
+                                     static_cast<uint32_t>(signalSemaphores.size()),
+                                     signalSemaphores.empty() ? nullptr : signalSemaphores.data()};
+
+    const VkQueue vkQueue = static_cast<Queue*>(queue.get())->GetQueue();
+    VK_CHECK(vkQueueSubmit(vkQueue, 1, &submitInfo, VK_NULL_HANDLE));
 }
 
-void Device::WaitForIdle()
+void Device::WaitIdle()
 {
     VK_CHECK(vkDeviceWaitIdle(m_device));
+}
+
+IContext& Device::GetContext()
+{
+    return *m_context;
 }
 
 void* Device::GetNativeObject() const
@@ -102,10 +146,13 @@ void* Device::GetNativeObject() const
     return static_cast<void*>(m_device);
 }
 
-DeviceHandle CreateDevice(const DeviceDesc& desc)
+DeviceHandle CreateDeviceVK(const ContextHandle& context)
 {
-    return MakeRefCount<Device>(static_cast<VkDevice>(desc.nativeDevice), static_cast<VkPhysicalDevice>(desc.nativePhysicalDevice),
-                                static_cast<VkQueue>(desc.nativeQueue), desc.queueFamilyIndex);
+    if(!context || context->GetGraphicsAPI() != GraphicsAPI::eVulkan)
+    {
+        return nullptr;
+    }
+    return MakeRefCount<Device>(context);
 }
 
 }  // namespace spark::rhi::vk

@@ -1,49 +1,49 @@
 #pragma once
+
+#include "rhi.h"
+
 #include <volk.h>
 #include <VkBootstrap.h>
 
-#include <cstdint>
-
 namespace spark::rhi::vk {
 
-struct ContextDesc
-{
-    uint32_t    apiVersion             = VK_API_VERSION_1_1;
-    bool        enableValidationLayers = false;
-    bool        useDebugMessenger      = false;
-    const char* appName                = "Spark";
-    const char* engineName             = "Spark";
-};
+class IWSI;
 
-class Context
+class Context final : public IContext, public std::enable_shared_from_this<Context>
 {
 public:
-    explicit Context(const ContextDesc& desc = {});
+    explicit Context(const ContextDesc& desc);
     ~Context();
 
-    Context(const Context&)            = delete;
-    Context& operator=(const Context&) = delete;
+    GraphicsAPI        GetGraphicsAPI() const override;
+    const ContextDesc& GetDesc() const override;
 
-    bool InitializeInstance();
-    bool InitializeDevice(void* surface);
-    void Destroy();
+    QueueHandle GetQueue(QueueType type, uint32_t index = 0) override;
 
-    VkInstance       GetInstance() const;
-    VkDevice         GetDevice() const;
-    VkPhysicalDevice GetPhysicalDevice() const;
-    VkQueue          GetQueue() const;
-    uint32_t         GetQueueFamilyIndex() const;
+    void* GetNativeInstance() const override;
+    void* GetNativePhysicalDevice() const override;
+    void* GetNativeDevice() const override;
+
+    VkInstance       GetVkInstance() const;
+    VkPhysicalDevice GetVkPhysicalDevice() const;
+    VkDevice         GetVkDevice() const;
+
+    IWSI* GetWSI() const { return m_wsi; }
+
+    bool Initialize();
 
 private:
-    ContextDesc m_desc;
+    void Destroy();
 
-    vkb::Instance       m_instance;
+    ContextDesc        m_desc;
+    vkb::Instance      m_instance;
     vkb::PhysicalDevice m_physicalDevice;
-    vkb::Device         m_device;
+    vkb::Device        m_device;
 
-    VkSurfaceKHR m_surface          = VK_NULL_HANDLE;
-    VkQueue      m_queue            = VK_NULL_HANDLE;
-    uint32_t     m_queueFamilyIndex = 0;
+    QueueHandle       m_graphicsQueue;
+    IWSI* m_wsi = nullptr;
 };
+
+ContextHandle CreateContextVK(const ContextDesc& desc);
 
 }  // namespace spark::rhi::vk

@@ -25,10 +25,25 @@ add_subdirectory("${VOLK_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/volk" EXCLUDE_FROM_A
 
 target_link_libraries(volk PUBLIC Vulkan::Headers)
 
+if(WIN32)
+    target_compile_definitions(volk PUBLIC VK_USE_PLATFORM_WIN32_KHR)
+endif()
+
+if(ANDROID)
+    target_compile_definitions(volk PUBLIC VK_USE_PLATFORM_ANDROID_KHR)
+endif()
+
 add_subdirectory("${VK_BOOTSTRAP_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/vk-bootstrap" EXCLUDE_FROM_ALL)
+
+if(ANDROID)
+    target_compile_definitions(vk-bootstrap PUBLIC VK_USE_PLATFORM_ANDROID_KHR)
+endif()
 
 add_library(spark_rhi STATIC
     rhi.h
+    graphics_api.h
+    window.h
+    rhi_factory.cpp
     vulkan/vk_common.h
     vulkan/vk_conversion.h
     vulkan/vk_device.h
@@ -39,6 +54,8 @@ add_library(spark_rhi STATIC
     vulkan/vk_texture.cpp
     vulkan/vk_fence.h
     vulkan/vk_fence.cpp
+    vulkan/vk_queue.h
+    vulkan/vk_wsi.h
     vulkan/vk_swapchain.h
     vulkan/vk_swapchain.cpp
     vulkan/vk_context.h
@@ -47,8 +64,17 @@ add_library(spark_rhi STATIC
 
 target_include_directories(spark_rhi PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 
+if(WIN32)
+    target_compile_definitions(spark_rhi PUBLIC VK_USE_PLATFORM_WIN32_KHR)
+endif()
+
+if(ANDROID)
+    target_compile_definitions(spark_rhi PUBLIC VK_USE_PLATFORM_ANDROID_KHR)
+endif()
+
 target_link_libraries(spark_rhi PUBLIC
     Vulkan::Headers
     volk::volk
     vk-bootstrap::vk-bootstrap
+    spark_utils
 )

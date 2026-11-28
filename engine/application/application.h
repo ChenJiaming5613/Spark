@@ -1,7 +1,6 @@
 #pragma once
-#include <cstdint>
-#include <functional>
-#include <memory>
+
+#include <rhi/window.h>
 
 namespace spark::application {
 
@@ -13,36 +12,10 @@ struct WindowDesc
     bool        enableVulkan = true;
 };
 
-enum class EventType
-{
-    eQuit,
-    eWindowResized,
-};
-
-struct Event
-{
-    EventType type   = EventType::eQuit;
-    uint32_t  width  = 0;
-    uint32_t  height = 0;
-};
-
-class IWindow
-{
-public:
-    virtual ~IWindow() = default;
-
-    virtual void* CreateVulkanSurface(void* instance) = 0;
-    virtual void* GetNativeHandle() const             = 0;
-
-    virtual void GetSize(uint32_t& width, uint32_t& height) const = 0;
-};
-
-using WindowHandle = std::shared_ptr<IWindow>;
-
-void         Initialize();
-void         Shutdown();
-WindowHandle CreateWindow(const WindowDesc& desc);
-void         PollEvents(const std::function<void(const Event&)>& handler);
+void               Initialize();
+void               Shutdown();
+rhi::WindowHandle  CreateAppWindow(const WindowDesc& desc);
+void               PollEvents(const rhi::WindowHandle& window, IEventDispatcher& dispatcher);
 
 }  // namespace spark::application
 

@@ -4,6 +4,21 @@
 
 namespace spark::rhi::vk {
 
+inline VkPipelineStageFlags ToVkStageFlags(StageFlags flags)
+{
+    VkPipelineStageFlags result = 0;
+    const uint32_t value = static_cast<uint32_t>(flags);
+    if(value & static_cast<uint32_t>(StageFlags::eTransfer))
+    {
+        result |= VK_PIPELINE_STAGE_TRANSFER_BIT;
+    }
+    if(value & static_cast<uint32_t>(StageFlags::eColorAttachment))
+    {
+        result |= VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+    }
+    return result;
+}
+
 inline VkImageLayout ToVkImageLayout(TextureLayout layout)
 {
     switch(layout)

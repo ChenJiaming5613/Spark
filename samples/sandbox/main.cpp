@@ -1,33 +1,41 @@
 #include <application/application.h>
 #include <rhi.h>
-#include <vulkan/vk_context.h>
-#include <vulkan/vk_device.h>
+#include <vulkan/vk_wsi.h>
+
+#include <array>
 #include <cstdint>
+#include <utils/log.h>
 
 namespace {
 
 constexpr uint32_t WindowWidth  = 640;
 constexpr uint32_t WindowHeight = 480;
 
+struct CloseHandler final : spark::IEventHandler
+{
+    bool* running = nullptr;
+
+    bool OnClose(const spark::rhi::WindowCloseEvent&)
+    {
+        if(running)
+        {
+            *running = false;
+        }
+        return true;
+    }
+};
+
 struct App
 {
-    spark::application::WindowHandle window;
-    spark::rhi::vk::Context          context;
+    spark::rhi::WindowHandle window;
+    spark::rhi::ContextHandle        context;
     spark::rhi::DeviceHandle         device;
-    spark::rhi::FenceHandle          fence;
+    spark::rhi::QueueHandle          queue;
     spark::rhi::SwapChainHandle      swapChain;
-
-    void OnResize(uint32_t width, uint32_t height)
-    {
-        if(width == 0 || height == 0)
-        {
-            return;
-        }
-        if(!swapChain->Resize(width, height))
-        {
-            fprintf(stderr, "Failed to resize swapchain\n");
-        }
-    }
+    spark::rhi::FenceHandle          acquireFence;
+    spark::rhi::FenceHandle          releaseFence;
+    spark::EventDispatcher      events;
+    CloseHandler                     closeHandler;
 };
 
 bool Init(App& app)
@@ -35,82 +43,115 @@ bool Init(App& app)
     spark::application::WindowDesc desc;
     desc.width  = WindowWidth;
     desc.height = WindowHeight;
-    app.window  = spark::application::CreateWindow(desc);
+    app.window  = spark::application::CreateAppWindow(desc);
     if(!app.window)
     {
         return false;
     }
 
-    if(!app.context.InitializeInstance())
+    spark::rhi::VulkanContextDesc vkDesc;
+    vkDesc.apiVersion = {1, 1, 0};
+    vkDesc.wsi =
+        dynamic_cast<spark::rhi::vk::IWSI*>(app.window.get());
+#if !defined(__ANDROID__)
+    vkDesc.enableDebugUtils = true;
+#endif
+
+    spark::rhi::ContextDesc contextDesc;
+    contextDesc.api         = spark::rhi::GraphicsAPI::eVulkan;
+    contextDesc.backendDesc = vkDesc;
+
+    app.context = spark::rhi::CreateContext(contextDesc);
+    if(!app.context)
     {
-        fprintf(stderr, "Failed to initialize Vulkan instance\n");
+        SPARK_LOG_ERROR("Failed to create RHI context");
         return false;
     }
 
-    void* surface = app.window->CreateVulkanSurface(app.context.GetInstance());
-    if(surface == nullptr)
+    app.device = spark::rhi::CreateDevice(app.context);
+    if(!app.device)
     {
+        SPARK_LOG_ERROR("Failed to create RHI device");
         return false;
     }
 
-    if(!app.context.InitializeDevice(surface))
+    app.queue = app.context->GetQueue(spark::rhi::QueueType::eGraphics);
+    if(!app.queue)
     {
-        fprintf(stderr, "Failed to initialize Vulkan device\n");
+        SPARK_LOG_ERROR("Failed to get graphics queue");
         return false;
     }
-
-    spark::rhi::DeviceDesc deviceDesc;
-    deviceDesc.nativeDevice         = app.context.GetDevice();
-    deviceDesc.nativePhysicalDevice = app.context.GetPhysicalDevice();
-    deviceDesc.nativeQueue          = app.context.GetQueue();
-    deviceDesc.queueFamilyIndex     = app.context.GetQueueFamilyIndex();
-    app.device                      = spark::rhi::vk::CreateDevice(deviceDesc);
-    app.fence                       = app.device->CreateFence();
 
     uint32_t width  = 0;
     uint32_t height = 0;
     app.window->GetSize(width, height);
+
     spark::rhi::SwapChainDesc swapChainDesc;
-    swapChainDesc.nativeSurface = surface;
-    swapChainDesc.width         = width;
-    swapChainDesc.height        = height;
-    app.swapChain               = app.device->CreateSwapChain(swapChainDesc);
-    return app.swapChain != nullptr;
+    swapChainDesc.window       = app.window.get();
+    swapChainDesc.presentQueue = app.queue;
+    swapChainDesc.width        = width;
+    swapChainDesc.height       = height;
+    swapChainDesc.textureNum   = 3;
+    swapChainDesc.flags        = spark::rhi::SwapChainFlags::eVSync;
+
+    app.swapChain = spark::rhi::CreateSwapChain(app.device, swapChainDesc);
+    if(!app.swapChain)
+    {
+        SPARK_LOG_ERROR("Failed to create RHI swapchain");
+        return false;
+    }
+
+    spark::rhi::FenceDesc semaphoreDesc;
+    semaphoreDesc.type    = spark::rhi::FenceType::eBinarySemaphore;
+    app.acquireFence = app.device->CreateFence(semaphoreDesc);
+    app.releaseFence = app.device->CreateFence(semaphoreDesc);
+    return app.acquireFence && app.releaseFence;
 }
 
 void RenderFrame(App& app)
 {
     spark::rhi::Frame frame;
-    if(!app.swapChain->Acquire(frame))
+    if(!app.swapChain->Acquire(frame, app.acquireFence))
     {
-        fprintf(stderr, "Failed to acquire swapchain image\n");
+        SPARK_LOG_ERROR("Failed to acquire swapchain image");
         return;
     }
 
-    spark::rhi::CommandListHandle commandList = app.device->CreateCommandList();
+    spark::rhi::CommandListHandle commandList = app.device->CreateCommandList(app.queue);
     commandList->Open();
 
     commandList->TransitionTextureLayout(frame.texture, frame.layout, spark::rhi::TextureLayout::eTransferDst);
-    commandList->ClearColorTexture(frame.texture, {0.1f, 0.2f, 0.4f, 1.0f});
-    commandList->TransitionTextureLayout(frame.texture, spark::rhi::TextureLayout::eTransferDst, spark::rhi::TextureLayout::ePresentSrc);
+    commandList->ClearColorTexture(frame.texture, {1.0f, 0.2f, 0.4f, 1.0f});
+    commandList->TransitionTextureLayout(frame.texture, spark::rhi::TextureLayout::eTransferDst,
+                                         spark::rhi::TextureLayout::ePresentSrc);
     commandList->Close();
 
-    const uint64_t fenceValue = app.device->Submit(commandList);
-    app.device->WaitForFence(app.fence, fenceValue);
+    using spark::rhi::StageFlags;
+    const std::array<spark::rhi::FenceSubmitDesc, 1> waits{{{app.acquireFence, 0,
+                                                              StageFlags::eTransfer | StageFlags::eColorAttachment}}};
+    const std::array<spark::rhi::FenceSubmitDesc, 1> signals{{{app.releaseFence, 0, StageFlags::eNone}}};
+    const std::array<spark::rhi::CommandListHandle, 1> commandLists{{commandList}};
+
+    spark::rhi::QueueSubmitDesc submitDesc;
+    submitDesc.waitFences    = waits;
+    submitDesc.commandLists  = commandLists;
+    submitDesc.signalFences  = signals;
+    app.device->Submit(app.queue, submitDesc);
 
     frame.layout = spark::rhi::TextureLayout::ePresentSrc;
-    if(!app.swapChain->Present(frame))
+    if(!app.swapChain->Present(frame, app.releaseFence))
     {
-        fprintf(stderr, "Failed to present swapchain image\n");
+        SPARK_LOG_ERROR("Failed to present swapchain image");
     }
 }
 
 void Shutdown(App& app)
 {
     app.swapChain.reset();
-    app.fence.reset();
+    app.acquireFence.reset();
+    app.releaseFence.reset();
     app.device.reset();
-    app.context.Destroy();
+    app.context.reset();
     app.window.reset();
 }
 
@@ -130,22 +171,28 @@ int SparkMain(int argc, char* argv[])
     }
 
     bool running = true;
+    app.closeHandler.running = &running;
+    app.events.RegisterHandler<spark::rhi::WindowCloseEvent, CloseHandler, &CloseHandler::OnClose>(&app.closeHandler);
+
     while(running)
     {
-        spark::application::PollEvents([&](const spark::application::Event& event) {
-            if(event.type == spark::application::EventType::eQuit)
-            {
-                running = false;
-            }
-            else if(event.type == spark::application::EventType::eWindowResized)
-            {
-                app.OnResize(event.width, event.height);
-            }
-        });
+        spark::application::PollEvents(app.window, app.events);
+        app.events.Dispatch();
 
         if(!running)
         {
             break;
+        }
+
+        if(app.window->ShouldResize() || app.swapChain->NeedsRebuild())
+        {
+            uint32_t width  = 0;
+            uint32_t height = 0;
+            app.window->GetSize(width, height);
+            if(width != 0 && height != 0 && !app.swapChain->Resize(width, height))
+            {
+                SPARK_LOG_ERROR("Failed to resize swapchain");
+            }
         }
 
         RenderFrame(app);
