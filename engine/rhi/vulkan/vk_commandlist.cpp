@@ -20,6 +20,7 @@ CommandList::~CommandList()
 
 void CommandList::Open()
 {
+    VK_CHECK(vkResetCommandBuffer(m_commandBuffer, 0));
     const VkCommandBufferBeginInfo beginInfo = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, nullptr,
                                                 VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT, nullptr};
     VK_CHECK(vkBeginCommandBuffer(m_commandBuffer, &beginInfo));

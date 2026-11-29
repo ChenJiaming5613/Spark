@@ -5,6 +5,7 @@
 #include "vk_context.h"
 #include "vk_fence.h"
 #include "vk_queue.h"
+#include "vk_semaphore.h"
 #include "vk_swapchain.h"
 #include "vk_texture.h"
 
@@ -50,6 +51,11 @@ CommandListHandle Device::CreateCommandList(const QueueHandle& queue)
     return MakeRefCount<CommandList>(GetSharedHandle(), commandBuffer);
 }
 
+SemaphoreHandle Device::CreateBinarySemaphore(const SemaphoreDesc& desc)
+{
+    return MakeRefCount<Semaphore>(GetSharedHandle(), desc);
+}
+
 FenceHandle Device::CreateFence(const FenceDesc& desc)
 {
     return MakeRefCount<Fence>(GetSharedHandle(), desc);
@@ -75,15 +81,15 @@ void Device::Submit(const QueueHandle& queue, const QueueSubmitDesc& desc)
 
     std::vector<VkSemaphore> waitSemaphores;
     std::vector<VkPipelineStageFlags> waitStages;
-    waitSemaphores.reserve(desc.waitFences.size());
-    waitStages.reserve(desc.waitFences.size());
-    for(const auto& wait : desc.waitFences)
+    waitSemaphores.reserve(desc.waitSemaphores.size());
+    waitStages.reserve(desc.waitSemaphores.size());
+    for(const auto& wait : desc.waitSemaphores)
     {
-        if(!wait.fence)
+        if(!wait.semaphore)
         {
             continue;
         }
-        VkSemaphore semaphore = static_cast<Fence*>(wait.fence.get())->GetSemaphore();
+        VkSemaphore semaphore = static_cast<Semaphore*>(wait.semaphore.get())->GetSemaphore();
         if(semaphore == VK_NULL_HANDLE)
         {
             continue;
@@ -103,18 +109,24 @@ void Device::Submit(const QueueHandle& queue, const QueueSubmitDesc& desc)
     }
 
     std::vector<VkSemaphore> signalSemaphores;
-    signalSemaphores.reserve(desc.signalFences.size());
-    for(const auto& signal : desc.signalFences)
+    signalSemaphores.reserve(desc.signalSemaphores.size());
+    for(const auto& signal : desc.signalSemaphores)
     {
-        if(!signal.fence)
+        if(!signal.semaphore)
         {
             continue;
         }
-        VkSemaphore semaphore = static_cast<Fence*>(signal.fence.get())->GetSemaphore();
+        VkSemaphore semaphore = static_cast<Semaphore*>(signal.semaphore.get())->GetSemaphore();
         if(semaphore != VK_NULL_HANDLE)
         {
             signalSemaphores.push_back(semaphore);
         }
+    }
+
+    VkFence submitFence = VK_NULL_HANDLE;
+    if(desc.signalFence)
+    {
+        submitFence = static_cast<Fence*>(desc.signalFence.get())->GetFence();
     }
 
     const VkSubmitInfo submitInfo = {VK_STRUCTURE_TYPE_SUBMIT_INFO,
@@ -128,7 +140,11 @@ void Device::Submit(const QueueHandle& queue, const QueueSubmitDesc& desc)
                                      signalSemaphores.empty() ? nullptr : signalSemaphores.data()};
 
     const VkQueue vkQueue = static_cast<Queue*>(queue.get())->GetQueue();
-    VK_CHECK(vkQueueSubmit(vkQueue, 1, &submitInfo, VK_NULL_HANDLE));
+    if(submitFence != VK_NULL_HANDLE)
+    {
+        VK_CHECK(vkResetFences(m_device, 1, &submitFence));
+    }
+    VK_CHECK(vkQueueSubmit(vkQueue, 1, &submitInfo, submitFence));
 }
 
 void Device::WaitIdle()

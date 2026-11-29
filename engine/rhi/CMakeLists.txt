@@ -54,6 +54,8 @@ add_library(spark_rhi STATIC
     vulkan/vk_texture.cpp
     vulkan/vk_fence.h
     vulkan/vk_fence.cpp
+    vulkan/vk_semaphore.h
+    vulkan/vk_semaphore.cpp
     vulkan/vk_queue.h
     vulkan/vk_wsi.h
     vulkan/vk_swapchain.h

@@ -15,13 +15,11 @@ public:
     uint64_t GetCompletedValue() const override;
     void     Wait(uint64_t value) override;
 
-    VkSemaphore GetSemaphore() const { return m_semaphore; }
+    VkFence GetFence() const { return m_fence; }
 
 private:
     DeviceHandle m_device;
-    VkSemaphore  m_semaphore = VK_NULL_HANDLE;
-    VkFence      m_fence     = VK_NULL_HANDLE;
-    bool         m_isCpu     = true;
+    VkFence      m_fence = VK_NULL_HANDLE;
 };
 
 }  // namespace spark::rhi::vk

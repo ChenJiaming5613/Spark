@@ -1,8 +1,8 @@
 #include "vk_swapchain.h"
 #include "vk_context.h"
 #include "vk_device.h"
-#include "vk_fence.h"
 #include "vk_queue.h"
+#include "vk_semaphore.h"
 #include "vk_wsi.h"
 
 #if defined(_WIN32)
@@ -44,6 +44,7 @@ SwapChain::SwapChain(const DeviceHandle& device, const SwapChainDesc& desc)
     , m_vkDevice(static_cast<Device*>(device.get())->GetDevice())
     , m_physicalDevice(static_cast<Context*>(m_context.get())->GetVkPhysicalDevice())
     , m_flags(desc.flags)
+    , m_textureNum(desc.textureNum)
 {
     if(!m_presentQueue)
     {
@@ -136,6 +137,10 @@ bool SwapChain::Build(uint32_t width, uint32_t height, VkSwapchainKHR oldSwapcha
         .set_image_usage_flags(VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT)
         .set_desired_present_mode(HasFlag(m_flags, SwapChainFlags::eVSync) ? VK_PRESENT_MODE_FIFO_KHR
                                                                           : VK_PRESENT_MODE_IMMEDIATE_KHR);
+    if(m_textureNum > 0)
+    {
+        builder.set_desired_min_image_count(m_textureNum);
+    }
     if(oldSwapchain != VK_NULL_HANDLE)
     {
         builder.set_old_swapchain(oldSwapchain);
@@ -183,18 +188,18 @@ bool SwapChain::Build(uint32_t width, uint32_t height, VkSwapchainKHR oldSwapcha
     return true;
 }
 
-bool SwapChain::Acquire(Frame& outFrame, const FenceHandle& acquireFence)
+bool SwapChain::Acquire(Frame& outFrame, const SemaphoreHandle& acquireSemaphore)
 {
-    if(!acquireFence)
+    if(!acquireSemaphore)
     {
-        SPARK_LOG_ERROR("[VulkanSwapChain] acquire fence is null");
+        SPARK_LOG_ERROR("[VulkanSwapChain] acquire semaphore is null");
         return false;
     }
 
-    VkSemaphore semaphore = static_cast<Fence*>(acquireFence.get())->GetSemaphore();
+    VkSemaphore semaphore = static_cast<Semaphore*>(acquireSemaphore.get())->GetSemaphore();
     if(semaphore == VK_NULL_HANDLE)
     {
-        SPARK_LOG_ERROR("[VulkanSwapChain] acquire fence is not a binary semaphore");
+        SPARK_LOG_ERROR("[VulkanSwapChain] acquire semaphore is invalid");
         return false;
     }
 
@@ -203,6 +208,7 @@ bool SwapChain::Acquire(Frame& outFrame, const FenceHandle& acquireFence)
                                                   VK_NULL_HANDLE, &imageIndex);
     if(result != VK_SUCCESS && result != VK_SUBOPTIMAL_KHR)
     {
+        m_needsRebuild = true;
         SPARK_LOG_ERROR("[VulkanSwapChain] vkAcquireNextImageKHR failed: {}", static_cast<int>(result));
         return false;
     }
@@ -222,20 +228,20 @@ bool SwapChain::Acquire(Frame& outFrame, const FenceHandle& acquireFence)
     return true;
 }
 
-bool SwapChain::Present(const Frame& frame, const FenceHandle& releaseFence, uint64_t presentId)
+bool SwapChain::Present(const Frame& frame, const SemaphoreHandle& releaseSemaphore, uint64_t presentId)
 {
     (void)presentId;
 
-    if(frame.imageIndex >= m_images.size() || !releaseFence)
+    if(frame.imageIndex >= m_images.size() || !releaseSemaphore)
     {
         SPARK_LOG_ERROR("[VulkanSwapChain] invalid present frame");
         return false;
     }
 
-    VkSemaphore semaphore = static_cast<Fence*>(releaseFence.get())->GetSemaphore();
+    VkSemaphore semaphore = static_cast<Semaphore*>(releaseSemaphore.get())->GetSemaphore();
     if(semaphore == VK_NULL_HANDLE)
     {
-        SPARK_LOG_ERROR("[VulkanSwapChain] release fence is not a binary semaphore");
+        SPARK_LOG_ERROR("[VulkanSwapChain] release semaphore is invalid");
         return false;
     }
 
@@ -252,6 +258,7 @@ bool SwapChain::Present(const Frame& frame, const FenceHandle& releaseFence, uin
     }
     if(result != VK_SUCCESS)
     {
+        m_needsRebuild = true;
         SPARK_LOG_ERROR("[VulkanSwapChain] vkQueuePresentKHR failed: {}", static_cast<int>(result));
         return false;
     }
@@ -261,11 +268,42 @@ bool SwapChain::Present(const Frame& frame, const FenceHandle& releaseFence, uin
 bool SwapChain::Resize(uint32_t width, uint32_t height)
 {
     m_device->WaitIdle();
-    if(!Build(width, height, m_swapchain.swapchain))
+
+    m_textures.clear();
+    m_images.clear();
+    m_layouts.clear();
+
+    if(m_swapchain.swapchain != VK_NULL_HANDLE)
+    {
+        vkb::destroy_swapchain(m_swapchain);
+        m_swapchain = vkb::Swapchain{};
+    }
+
+    if(m_surface != VK_NULL_HANDLE && m_context)
+    {
+        const VkInstance instance = static_cast<Context*>(m_context.get())->GetVkInstance();
+        if(m_wsi)
+        {
+            m_wsi->DestroyVulkanSurface(instance, m_surface);
+        }
+        else
+        {
+            vkDestroySurfaceKHR(instance, m_surface, nullptr);
+        }
+        m_surface = VK_NULL_HANDLE;
+    }
+
+    if(!CreateSurface())
     {
         return false;
     }
 
+    if(!Build(width, height, VK_NULL_HANDLE))
+    {
+        return false;
+    }
+
+    m_valid        = true;
     m_needsRebuild = false;
     if(m_window)
     {

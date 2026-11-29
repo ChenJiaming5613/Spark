@@ -83,29 +83,32 @@ enum class QueueType
     eTransfer,
 };
 
-enum class FenceType
+enum class SemaphoreType : uint8_t
 {
-    eCpu,
-    eBinarySemaphore,
+    eBinary,
+};
+
+struct SemaphoreDesc
+{
+    SemaphoreType type = SemaphoreType::eBinary;
 };
 
 struct FenceDesc
 {
-    FenceType type = FenceType::eCpu;
 };
 
-struct FenceSubmitDesc
+struct SemaphoreSubmitDesc
 {
-    RefCountPtr<class IFence> fence;
-    uint64_t                  value  = 0;
-    StageFlags                stages = StageFlags::eNone;
+    RefCountPtr<class ISemaphore> semaphore;
+    StageFlags                    stages = StageFlags::eNone;
 };
 
 struct QueueSubmitDesc
 {
-    std::span<const FenceSubmitDesc>      waitFences;
+    std::span<const SemaphoreSubmitDesc>      waitSemaphores;
     std::span<const RefCountPtr<class ICommandList>> commandLists;
-    std::span<const FenceSubmitDesc>      signalFences;
+    std::span<const SemaphoreSubmitDesc>      signalSemaphores;
+    RefCountPtr<class IFence>                 signalFence;
 };
 
 enum class SwapChainFormat
@@ -150,6 +153,9 @@ using TextureHandle = RefCountPtr<ITexture>;
 class IFence;
 using FenceHandle = RefCountPtr<IFence>;
 
+class ISemaphore;
+using SemaphoreHandle = RefCountPtr<ISemaphore>;
+
 class ISwapChain;
 using SwapChainHandle = RefCountPtr<ISwapChain>;
 
@@ -190,6 +196,7 @@ class IDevice : public IResource
 {
 public:
     virtual CommandListHandle CreateCommandList(const QueueHandle& queue) = 0;
+    virtual SemaphoreHandle   CreateBinarySemaphore(const SemaphoreDesc& desc) = 0;
     virtual FenceHandle       CreateFence(const FenceDesc& desc)          = 0;
     virtual SwapChainHandle   CreateSwapChain(const SwapChainDesc& desc)  = 0;
 
@@ -229,6 +236,10 @@ public:
     virtual void     Wait(uint64_t value)      = 0;
 };
 
+class ISemaphore : public IResource
+{
+};
+
 struct Frame
 {
     TextureHandle texture;
@@ -239,9 +250,9 @@ struct Frame
 class ISwapChain : public IResource
 {
 public:
-    virtual bool Acquire(Frame& outFrame, const FenceHandle& acquireFence) = 0;
+    virtual bool Acquire(Frame& outFrame, const SemaphoreHandle& acquireSemaphore) = 0;
 
-    virtual bool Present(const Frame& frame, const FenceHandle& releaseFence, uint64_t presentId = 0) = 0;
+    virtual bool Present(const Frame& frame, const SemaphoreHandle& releaseSemaphore, uint64_t presentId = 0) = 0;
 
     virtual bool Resize(uint32_t width, uint32_t height) = 0;
 

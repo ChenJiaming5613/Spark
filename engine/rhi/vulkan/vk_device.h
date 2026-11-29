@@ -13,6 +13,7 @@ public:
     ~Device();
 
     CommandListHandle CreateCommandList(const QueueHandle& queue) override;
+    SemaphoreHandle   CreateBinarySemaphore(const SemaphoreDesc& desc) override;
     FenceHandle       CreateFence(const FenceDesc& desc) override;
     SwapChainHandle   CreateSwapChain(const SwapChainDesc& desc) override;
 

@@ -159,6 +159,10 @@ bool Context::Initialize()
     if(vkDesc.enableValidation)
     {
         builder.request_validation_layers();
+    }
+
+    if(vkDesc.enableValidation && vkDesc.enableDebugUtils)
+    {
         builder.use_default_debug_messenger();
     }
 

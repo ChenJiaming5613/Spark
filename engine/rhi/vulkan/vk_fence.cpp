@@ -6,32 +6,20 @@ namespace spark::rhi::vk {
 
 Fence::Fence(const DeviceHandle& device, const FenceDesc& desc)
     : m_device(device)
-    , m_isCpu(desc.type == FenceType::eCpu)
 {
-    const VkDevice vkDevice = static_cast<Device*>(m_device.get())->GetDevice();
+    (void)desc;
 
-    if(m_isCpu)
-    {
-        const VkFenceCreateInfo info = {VK_STRUCTURE_TYPE_FENCE_CREATE_INFO, nullptr, 0};
-        VK_CHECK(vkCreateFence(vkDevice, &info, nullptr, &m_fence));
-    }
-    else
-    {
-        const VkSemaphoreCreateInfo info = {VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO, nullptr, 0};
-        VK_CHECK(vkCreateSemaphore(vkDevice, &info, nullptr, &m_semaphore));
-    }
+    const VkDevice vkDevice = static_cast<Device*>(m_device.get())->GetDevice();
+    const VkFenceCreateInfo info = {VK_STRUCTURE_TYPE_FENCE_CREATE_INFO, nullptr, VK_FENCE_CREATE_SIGNALED_BIT};
+    VK_CHECK(vkCreateFence(vkDevice, &info, nullptr, &m_fence));
 }
 
 Fence::~Fence()
 {
-    const VkDevice vkDevice = static_cast<Device*>(m_device.get())->GetDevice();
     if(m_fence != VK_NULL_HANDLE)
     {
+        const VkDevice vkDevice = static_cast<Device*>(m_device.get())->GetDevice();
         vkDestroyFence(vkDevice, m_fence, nullptr);
-    }
-    if(m_semaphore != VK_NULL_HANDLE)
-    {
-        vkDestroySemaphore(vkDevice, m_semaphore, nullptr);
     }
 }
 

@@ -11,7 +11,7 @@ class SDLWindow final : public rhi::IWindow, public rhi::vk::IWSI
 {
 public:
     explicit SDLWindow(SDL_Window* window);
-    ~SDLWindow();
+    ~SDLWindow() override;
 
     void* GetNativeWindow() const override;
 

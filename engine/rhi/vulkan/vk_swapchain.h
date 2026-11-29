@@ -17,8 +17,8 @@ public:
     SwapChain(const DeviceHandle& device, const SwapChainDesc& desc);
     ~SwapChain();
 
-    bool Acquire(Frame& outFrame, const FenceHandle& acquireFence) override;
-    bool Present(const Frame& frame, const FenceHandle& releaseFence, uint64_t presentId) override;
+    bool Acquire(Frame& outFrame, const SemaphoreHandle& acquireSemaphore) override;
+    bool Present(const Frame& frame, const SemaphoreHandle& releaseSemaphore, uint64_t presentId) override;
     bool Resize(uint32_t width, uint32_t height) override;
 
     bool     NeedsRebuild() const override;
@@ -43,6 +43,7 @@ private:
     VkSurfaceKHR    m_surface     = VK_NULL_HANDLE;
     uint32_t        m_queueFamilyIndex = 0;
     SwapChainFlags  m_flags       = SwapChainFlags::eVSync;
+    uint32_t        m_textureNum  = 0;
     bool            m_valid       = false;
 
     vkb::Swapchain             m_swapchain;
