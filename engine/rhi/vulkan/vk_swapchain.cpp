@@ -129,7 +129,8 @@ bool SwapChain::Build(uint32_t width, uint32_t height, VkSwapchainKHR oldSwapcha
     m_layouts.clear();
 
     vkb::SwapchainBuilder builder(m_physicalDevice, m_vkDevice, m_surface, m_queueFamilyIndex, m_queueFamilyIndex);
-    builder.set_desired_extent(width, height)
+    builder.set_desired_format({VK_FORMAT_B8G8R8A8_UNORM, VK_COLOR_SPACE_SRGB_NONLINEAR_KHR})
+        .set_desired_extent(width, height)
         .set_image_usage_flags(VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT)
         .set_desired_present_mode(HasFlag(m_flags, SwapChainFlags::VSync) ? VK_PRESENT_MODE_FIFO_KHR : VK_PRESENT_MODE_IMMEDIATE_KHR);
     if(m_textureNum > 0)
@@ -149,7 +150,14 @@ bool SwapChain::Build(uint32_t width, uint32_t height, VkSwapchainKHR oldSwapcha
     }
 
     vkb::Swapchain newSwapchain = swapchainResult.value();
-    auto           imagesResult = newSwapchain.get_images();
+    SPARK_LOG_INFO("[VulkanSwapChain] Swapchain format={}, colorSpace={}",
+                   static_cast<int32_t>(newSwapchain.image_format), static_cast<int32_t>(newSwapchain.color_space));
+    if(newSwapchain.image_format != VK_FORMAT_B8G8R8A8_UNORM)
+    {
+        SPARK_LOG_WARN("[VulkanSwapChain] Requested VK_FORMAT_B8G8R8A8_UNORM but got format={}, falling back to a supported surface format",
+                       static_cast<int32_t>(newSwapchain.image_format));
+    }
+    auto imagesResult = newSwapchain.get_images();
     if(!imagesResult)
     {
         LogError("Swapchain::get_images", imagesResult.error());
