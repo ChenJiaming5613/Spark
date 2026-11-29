@@ -3,8 +3,10 @@
 #include "vk_wsi.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <string>
 #include <utils/log.h>
+#include <utility>
 #include <vector>
 
 namespace spark::rhi::vk {
@@ -32,8 +34,8 @@ uint32_t ToVkApiVersion(const Version& version)
 
 }  // namespace
 
-Context::Context(const ContextDesc& desc)
-    : m_desc(desc)
+Context::Context(ContextDesc desc)
+    : m_desc(std::move(desc))
 {
 }
 
@@ -52,20 +54,15 @@ const ContextDesc& Context::GetDesc() const
     return m_desc;
 }
 
-QueueHandle Context::GetQueue(QueueType type, uint32_t index)
+IQueue& Context::GetQueue(QueueType type, uint32_t index)
 {
-    if(index != 0)
+    if(index != 0 || type != QueueType::Graphics || !m_graphicsQueue)
     {
-        return nullptr;
+        SPARK_LOG_ERROR("[VulkanContext] requested queue type {} index {} is not available", static_cast<int>(type), index);
+        std::abort();
     }
 
-    if(type == QueueType::Graphics)
-    {
-        return m_graphicsQueue;
-    }
-
-    SPARK_LOG_ERROR("[VulkanContext] requested queue type {} is not available", static_cast<int>(type));
-    return nullptr;
+    return *m_graphicsQueue;
 }
 
 void* Context::GetNativeInstance() const
@@ -143,15 +140,8 @@ bool Context::Initialize()
         addInstanceExtension(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
     }
 
-    std::vector<const char*> instanceExtensions;
-    instanceExtensions.reserve(ownedInstanceExtensions.size());
-    for(const std::string& extension : ownedInstanceExtensions)
-    {
-        instanceExtensions.push_back(extension.c_str());
-    }
-
     vkb::InstanceBuilder builder(vkGetInstanceProcAddr);
-    builder.set_app_name("Spark").set_engine_name("Spark").require_api_version(ToVkApiVersion(vkDesc.apiVersion)).enable_extensions(instanceExtensions);
+    builder.set_app_name("Spark").set_engine_name("Spark").require_api_version(ToVkApiVersion(vkDesc.apiVersion)).enable_extensions(ownedInstanceExtensions);
 
     if(vkDesc.enableValidation)
     {
@@ -193,15 +183,15 @@ bool Context::Initialize()
     }
     addDeviceExtension(VK_KHR_SWAPCHAIN_EXTENSION_NAME);
 
-    std::vector<const char*> deviceExtensions;
-    deviceExtensions.reserve(ownedDeviceExtensions.size());
-    for(const std::string& extension : ownedDeviceExtensions)
+    const auto deviceExtensionPtrs = std::make_unique<const char*[]>(ownedDeviceExtensions.size());
+    for(std::size_t i = 0; i < ownedDeviceExtensions.size(); ++i)
     {
-        deviceExtensions.push_back(extension.c_str());
+        deviceExtensionPtrs[i] = ownedDeviceExtensions[i].c_str();
     }
 
     vkb::PhysicalDeviceSelector selector(m_instance);
-    selector.defer_surface_initialization().allow_any_gpu_device_type().add_required_extensions(deviceExtensions);
+    selector.defer_surface_initialization().allow_any_gpu_device_type().add_required_extensions(ownedDeviceExtensions.size(),
+                                                                                                deviceExtensionPtrs.get());
 
     auto physicalDeviceResult = selector.select();
     if(!physicalDeviceResult)
@@ -227,7 +217,7 @@ bool Context::Initialize()
         return false;
     }
 
-    m_graphicsQueue = MakeRefCount<Queue>(graphicsResult->first, graphicsResult->second, QueueType::Graphics);
+    m_graphicsQueue = std::make_unique<Queue>(graphicsResult->first, graphicsResult->second, QueueType::Graphics);
     return true;
 }
 
@@ -253,10 +243,10 @@ void Context::Destroy()
 
 ContextHandle CreateContextVK(const ContextDesc& desc)
 {
-    auto context = MakeRefCount<Context>(desc);
+    auto context = RefCountPtr<Context>::Create(new Context(desc));
     if(!context->Initialize())
     {
-        return nullptr;
+        return {};
     }
     return context;
 }

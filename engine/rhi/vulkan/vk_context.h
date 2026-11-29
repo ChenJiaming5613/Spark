@@ -5,20 +5,23 @@
 #include <volk.h>
 #include <VkBootstrap.h>
 
+#include <memory>
+
 namespace spark::rhi::vk {
 
 class IWSI;
+class Queue;
 
-class Context final : public IContext, public std::enable_shared_from_this<Context>
+class Context final : public RefCounter<IContext>
 {
 public:
-    explicit Context(const ContextDesc& desc);
-    ~Context();
+    explicit Context(ContextDesc desc);
+    ~Context() override;
 
     GraphicsAPI        GetGraphicsAPI() const override;
     const ContextDesc& GetDesc() const override;
 
-    QueueHandle GetQueue(QueueType type, uint32_t index = 0) override;
+    IQueue& GetQueue(QueueType type, uint32_t index = 0) override;
 
     void* GetNativeInstance() const override;
     void* GetNativePhysicalDevice() const override;
@@ -35,13 +38,13 @@ public:
 private:
     void Destroy();
 
-    ContextDesc        m_desc;
-    vkb::Instance      m_instance;
+    ContextDesc         m_desc;
+    vkb::Instance       m_instance;
     vkb::PhysicalDevice m_physicalDevice;
-    vkb::Device        m_device;
+    vkb::Device         m_device;
 
-    QueueHandle       m_graphicsQueue;
-    IWSI* m_wsi = nullptr;
+    std::unique_ptr<Queue> m_graphicsQueue;
+    IWSI*                  m_wsi = nullptr;
 };
 
 ContextHandle CreateContextVK(const ContextDesc& desc);

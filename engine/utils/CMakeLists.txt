@@ -19,6 +19,7 @@ add_library(spark_utils STATIC
     event.cpp
     log.h
     log.cpp
+    ref_count.h
 )
 
 target_include_directories(spark_utils PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/..")

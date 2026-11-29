@@ -18,7 +18,7 @@ public:
 
     QueueType GetType() const override { return m_type; }
 
-    void* GetNativeObject() const override { return reinterpret_cast<void*>(m_queue); }
+    void* GetNativeQueue() const override { return reinterpret_cast<void*>(m_queue); }
 
     VkQueue  GetQueue() const { return m_queue; }
     uint32_t GetFamilyIndex() const { return m_familyIndex; }

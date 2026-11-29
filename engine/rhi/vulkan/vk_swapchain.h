@@ -11,14 +11,14 @@ namespace spark::rhi::vk {
 
 class IWSI;
 
-class SwapChain final : public ISwapChain
+class SwapChain final : public RefCounter<ISwapChain>
 {
 public:
-    SwapChain(const DeviceHandle& device, const SwapChainDesc& desc);
+    SwapChain(IDevice& device, const SwapChainDesc& desc);
     ~SwapChain();
 
-    bool Acquire(Frame& outFrame, const SemaphoreHandle& acquireSemaphore) override;
-    bool Present(const Frame& frame, const SemaphoreHandle& releaseSemaphore, uint64_t presentId) override;
+    bool Acquire(Frame& outFrame, ISemaphore& acquireSemaphore) override;
+    bool Present(const Frame& frame, ISemaphore& releaseSemaphore, uint64_t presentId) override;
     bool Resize(uint32_t width, uint32_t height) override;
 
     bool     NeedsRebuild() const override;
@@ -29,14 +29,14 @@ public:
 
 private:
     bool Build(uint32_t width, uint32_t height, VkSwapchainKHR oldSwapchain);
-    void Release();
+    void ReleaseNative();
     bool CreateSurface();
 
-    ContextHandle    m_context;
-    DeviceHandle     m_device;
-    IWindow*         m_window = nullptr;
-    QueueHandle      m_presentQueue;
-    IWSI*            m_wsi              = nullptr;
+    IDevice&  m_device;
+    IContext& m_context;
+    IWindow*  m_window = nullptr;
+    IWSI*     m_wsi    = nullptr;
+
     VkDevice         m_vkDevice         = VK_NULL_HANDLE;
     VkPhysicalDevice m_physicalDevice   = VK_NULL_HANDLE;
     VkQueue          m_queue            = VK_NULL_HANDLE;

@@ -4,8 +4,8 @@
 
 #include <array>
 #include <cstdint>
-#include <vector>
 #include <utils/log.h>
+#include <vector>
 
 namespace {
 
@@ -39,7 +39,7 @@ struct App
     spark::rhi::WindowHandle                 window;
     spark::rhi::ContextHandle                context;
     spark::rhi::DeviceHandle                 device;
-    spark::rhi::QueueHandle                  queue;
+    spark::rhi::IQueue*                      queue = nullptr;
     spark::rhi::SwapChainHandle              swapChain;
     std::array<FrameState, FrameCount>       frames;
     std::vector<spark::rhi::SemaphoreHandle> presentSemaphores;
@@ -112,19 +112,14 @@ bool Init(App& app)
         return false;
     }
 
-    app.device = spark::rhi::CreateDevice(app.context);
+    app.device = spark::rhi::CreateDevice(*app.context);
     if(!app.device)
     {
         SPARK_LOG_ERROR("Failed to create RHI device");
         return false;
     }
 
-    app.queue = app.context->GetQueue(spark::rhi::QueueType::Graphics);
-    if(!app.queue)
-    {
-        SPARK_LOG_ERROR("Failed to get graphics queue");
-        return false;
-    }
+    app.queue = &app.context->GetQueue(spark::rhi::QueueType::Graphics);
 
     uint32_t width  = 0;
     uint32_t height = 0;
@@ -139,7 +134,7 @@ bool Init(App& app)
     swapChainDesc.queuedFrames = FrameCount;
     swapChainDesc.flags        = spark::rhi::SwapChainFlags::VSync;
 
-    app.swapChain = spark::rhi::CreateSwapChain(app.device, swapChainDesc);
+    app.swapChain = spark::rhi::CreateSwapChain(*app.device, swapChainDesc);
     if(!app.swapChain)
     {
         SPARK_LOG_ERROR("Failed to create RHI swapchain");
@@ -154,7 +149,7 @@ bool Init(App& app)
     spark::rhi::FenceDesc cpuFenceDesc;
     for(FrameState& frame : app.frames)
     {
-        frame.commandList = app.device->CreateCommandList(app.queue);
+        frame.commandList = app.device->CreateCommandList(*app.queue);
         if(!frame.commandList)
         {
             SPARK_LOG_ERROR("Failed to create frame command list");
@@ -175,9 +170,10 @@ void RenderFrame(App& app)
 {
     FrameState& state = app.frames[app.frameIndex];
     state.cpuFence->Wait(1);
+    app.device->RetireSubmissions();
 
     spark::rhi::Frame frame;
-    if(!app.swapChain->Acquire(frame, state.acquireSemaphore))
+    if(!app.swapChain->Acquire(frame, *state.acquireSemaphore))
     {
         SPARK_LOG_ERROR("Failed to acquire swapchain image");
         return;
@@ -192,30 +188,21 @@ void RenderFrame(App& app)
     spark::rhi::CommandListHandle& commandList = state.commandList;
     commandList->Open();
 
-    commandList->TransitionTextureLayout(frame.texture, frame.layout, spark::rhi::TextureLayout::TransferDst);
-    commandList->ClearColorTexture(frame.texture, {1.0f, 1.0f, 0.4f, 1.0f});
-    commandList->TransitionTextureLayout(frame.texture, spark::rhi::TextureLayout::TransferDst, spark::rhi::TextureLayout::PresentSrc);
+    commandList->TransitionTextureLayout(*frame.texture, frame.layout, spark::rhi::TextureLayout::TransferDst);
+    commandList->ClearColorTexture(*frame.texture, {1.0f, 1.0f, 0.4f, 1.0f});
+    commandList->TransitionTextureLayout(*frame.texture, spark::rhi::TextureLayout::TransferDst, spark::rhi::TextureLayout::PresentSrc);
     commandList->Close();
 
     using spark::rhi::StageFlags;
-    const std::array<spark::rhi::SemaphoreSubmitDesc, 1> waits{
-        spark::rhi::SemaphoreSubmitDesc{
-            state.acquireSemaphore,
-            StageFlags::Transfer | StageFlags::ColorAttachment,
-        },
-    };
-    const std::array<spark::rhi::SemaphoreSubmitDesc, 1> signals{{{releaseSemaphore, StageFlags::None}}};
-    const std::array<spark::rhi::CommandListHandle, 1>   commandLists{{commandList}};
-
     spark::rhi::QueueSubmitDesc submitDesc;
-    submitDesc.waitSemaphores   = waits;
-    submitDesc.commandLists     = commandLists;
-    submitDesc.signalSemaphores = signals;
-    submitDesc.signalFence      = state.cpuFence;
-    app.device->Submit(app.queue, submitDesc);
+    submitDesc.waitSemaphores.push_back({state.acquireSemaphore, StageFlags::Transfer | StageFlags::ColorAttachment});
+    submitDesc.commandLists.push_back(commandList);
+    submitDesc.signalSemaphores.push_back({releaseSemaphore, StageFlags::None});
+    submitDesc.signalFence = state.cpuFence;
+    app.device->Submit(*app.queue, std::move(submitDesc));
 
     frame.layout = spark::rhi::TextureLayout::PresentSrc;
-    if(!app.swapChain->Present(frame, releaseSemaphore))
+    if(!app.swapChain->Present(frame, *releaseSemaphore))
     {
         SPARK_LOG_ERROR("Failed to present swapchain image");
     }
@@ -229,20 +216,20 @@ void Shutdown(App& app)
     {
         app.device->WaitIdle();
     }
-    app.swapChain.reset();
+    app.swapChain.Reset();
     for(FrameState& frame : app.frames)
     {
-        frame.commandList.reset();
-        frame.acquireSemaphore.reset();
-        frame.cpuFence.reset();
+        frame.commandList.Reset();
+        frame.acquireSemaphore.Reset();
+        frame.cpuFence.Reset();
     }
     for(spark::rhi::SemaphoreHandle& semaphore : app.presentSemaphores)
     {
-        semaphore.reset();
+        semaphore.Reset();
     }
     app.presentSemaphores.clear();
-    app.device.reset();
-    app.context.reset();
+    app.device.Reset();
+    app.context.Reset();
     app.window.reset();
 }
 

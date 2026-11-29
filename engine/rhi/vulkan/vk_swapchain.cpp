@@ -13,6 +13,7 @@
 #endif
 
 #include <string>
+#include <utility>
 #include <utils/log.h>
 
 namespace spark::rhi::vk {
@@ -35,25 +36,20 @@ void LogError(const char* operation, std::error_code error)
 
 }  // namespace
 
-SwapChain::SwapChain(const DeviceHandle& device, const SwapChainDesc& desc)
-    : m_context(static_cast<Device*>(device.get())->GetContextHandle())
-    , m_device(device)
+SwapChain::SwapChain(IDevice& device, const SwapChainDesc& desc)
+    : m_device(device)
+    , m_context(device.GetContext())
     , m_window(desc.window)
-    , m_presentQueue(desc.presentQueue)
-    , m_wsi(static_cast<Context*>(m_context.get())->GetWSI())
-    , m_vkDevice(static_cast<Device*>(device.get())->GetDevice())
-    , m_physicalDevice(static_cast<Context*>(m_context.get())->GetVkPhysicalDevice())
+    , m_wsi(static_cast<Context&>(m_context).GetWSI())
+    , m_vkDevice(static_cast<Device&>(device).GetDevice())
+    , m_physicalDevice(static_cast<Context&>(m_context).GetVkPhysicalDevice())
     , m_flags(desc.flags)
     , m_textureNum(desc.textureNum)
 {
-    if(!m_presentQueue)
-    {
-        m_presentQueue = m_context->GetQueue(QueueType::Graphics);
-    }
-
-    const auto* queue  = static_cast<Queue*>(m_presentQueue.get());
-    m_queue            = queue ? queue->GetQueue() : VK_NULL_HANDLE;
-    m_queueFamilyIndex = queue ? queue->GetFamilyIndex() : 0;
+    IQueue*      presentQueue = desc.presentQueue ? desc.presentQueue : &m_context.GetQueue(QueueType::Graphics);
+    const Queue& queue        = static_cast<const Queue&>(*presentQueue);
+    m_queue                   = queue.GetQueue();
+    m_queueFamilyIndex        = queue.GetFamilyIndex();
 
     if(!m_window)
     {
@@ -71,12 +67,12 @@ SwapChain::SwapChain(const DeviceHandle& device, const SwapChainDesc& desc)
 
 SwapChain::~SwapChain()
 {
-    Release();
+    ReleaseNative();
 }
 
 bool SwapChain::CreateSurface()
 {
-    const VkInstance instance = static_cast<Context*>(m_context.get())->GetVkInstance();
+    const VkInstance instance = static_cast<Context&>(m_context).GetVkInstance();
     if(instance == VK_NULL_HANDLE)
     {
         SPARK_LOG_ERROR("[VulkanSwapChain] Vulkan instance is unavailable");
@@ -169,8 +165,8 @@ bool SwapChain::Build(uint32_t width, uint32_t height, VkSwapchainKHR oldSwapcha
         textureDesc.width  = newSwapchain.extent.width;
         textureDesc.height = newSwapchain.extent.height;
         textureDesc.format = static_cast<int32_t>(newSwapchain.image_format);
-        newTextures.push_back(m_device->CreateTextureFromNativeImage(textureDesc, reinterpret_cast<void*>(image),
-                                                                     TextureLayout::Undefined));
+        newTextures.push_back(m_device.CreateTextureFromNativeImage(textureDesc, reinterpret_cast<void*>(image),
+                                                                    TextureLayout::Undefined));
     }
 
     if(m_swapchain.swapchain != VK_NULL_HANDLE)
@@ -187,15 +183,9 @@ bool SwapChain::Build(uint32_t width, uint32_t height, VkSwapchainKHR oldSwapcha
     return true;
 }
 
-bool SwapChain::Acquire(Frame& outFrame, const SemaphoreHandle& acquireSemaphore)
+bool SwapChain::Acquire(Frame& outFrame, ISemaphore& acquireSemaphore)
 {
-    if(!acquireSemaphore)
-    {
-        SPARK_LOG_ERROR("[VulkanSwapChain] acquire semaphore is null");
-        return false;
-    }
-
-    VkSemaphore semaphore = static_cast<Semaphore*>(acquireSemaphore.get())->GetSemaphore();
+    VkSemaphore semaphore = static_cast<Semaphore&>(acquireSemaphore).GetSemaphore();
     if(semaphore == VK_NULL_HANDLE)
     {
         SPARK_LOG_ERROR("[VulkanSwapChain] acquire semaphore is invalid");
@@ -227,17 +217,17 @@ bool SwapChain::Acquire(Frame& outFrame, const SemaphoreHandle& acquireSemaphore
     return true;
 }
 
-bool SwapChain::Present(const Frame& frame, const SemaphoreHandle& releaseSemaphore, uint64_t presentId)
+bool SwapChain::Present(const Frame& frame, ISemaphore& releaseSemaphore, uint64_t presentId)
 {
     (void)presentId;
 
-    if(frame.imageIndex >= m_images.size() || !releaseSemaphore)
+    if(frame.imageIndex >= m_images.size())
     {
         SPARK_LOG_ERROR("[VulkanSwapChain] invalid present frame");
         return false;
     }
 
-    VkSemaphore semaphore = static_cast<Semaphore*>(releaseSemaphore.get())->GetSemaphore();
+    VkSemaphore semaphore = static_cast<Semaphore&>(releaseSemaphore).GetSemaphore();
     if(semaphore == VK_NULL_HANDLE)
     {
         SPARK_LOG_ERROR("[VulkanSwapChain] release semaphore is invalid");
@@ -266,7 +256,7 @@ bool SwapChain::Present(const Frame& frame, const SemaphoreHandle& releaseSemaph
 
 bool SwapChain::Resize(uint32_t width, uint32_t height)
 {
-    m_device->WaitIdle();
+    m_device.WaitIdle();
 
     m_textures.clear();
     m_images.clear();
@@ -278,9 +268,9 @@ bool SwapChain::Resize(uint32_t width, uint32_t height)
         m_swapchain = vkb::Swapchain{};
     }
 
-    if(m_surface != VK_NULL_HANDLE && m_context)
+    if(m_surface != VK_NULL_HANDLE)
     {
-        const VkInstance instance = static_cast<Context*>(m_context.get())->GetVkInstance();
+        const VkInstance instance = static_cast<Context&>(m_context).GetVkInstance();
         if(m_wsi)
         {
             m_wsi->DestroyVulkanSurface(instance, m_surface);
@@ -326,7 +316,7 @@ Extent2D SwapChain::GetExtent() const
     return {m_width, m_height};
 }
 
-void SwapChain::Release()
+void SwapChain::ReleaseNative()
 {
     m_textures.clear();
     m_images.clear();
@@ -338,9 +328,9 @@ void SwapChain::Release()
         m_swapchain = vkb::Swapchain{};
     }
 
-    if(m_surface != VK_NULL_HANDLE && m_context)
+    if(m_surface != VK_NULL_HANDLE)
     {
-        const VkInstance instance = static_cast<Context*>(m_context.get())->GetVkInstance();
+        const VkInstance instance = static_cast<Context&>(m_context).GetVkInstance();
         if(m_wsi)
         {
             m_wsi->DestroyVulkanSurface(instance, m_surface);

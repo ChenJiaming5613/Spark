@@ -6,17 +6,17 @@
 
 namespace spark::rhi::vk {
 
-class Semaphore final : public ISemaphore
+class Semaphore final : public RefCounter<ISemaphore>
 {
 public:
-    Semaphore(const DeviceHandle& device, const SemaphoreDesc& desc);
+    Semaphore(IDevice& device, const SemaphoreDesc& desc);
     ~Semaphore();
 
     VkSemaphore GetSemaphore() const { return m_semaphore; }
 
 private:
-    DeviceHandle m_device;
-    VkSemaphore  m_semaphore = VK_NULL_HANDLE;
+    IDevice&    m_device;
+    VkSemaphore m_semaphore = VK_NULL_HANDLE;
 };
 
 }  // namespace spark::rhi::vk

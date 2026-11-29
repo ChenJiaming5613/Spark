@@ -1,14 +1,17 @@
 #include "vk_texture.h"
-#include "vk_device.h"
 
 namespace spark::rhi::vk {
 
-Texture::Texture(const DeviceHandle& device, const TextureDesc& desc, VkImage image, TextureLayout initialLayout)
-    : m_device(device)
-    , m_desc(desc)
+Texture::Texture(const TextureDesc& desc, VkImage image, TextureLayout initialLayout)
+    : m_desc(desc)
     , m_image(image)
     , m_layout(initialLayout)
 {
+}
+
+void* Texture::GetNativeImage() const
+{
+    return reinterpret_cast<void*>(m_image);
 }
 
 }  // namespace spark::rhi::vk

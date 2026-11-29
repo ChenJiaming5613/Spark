@@ -2,36 +2,15 @@
 
 #include "graphics_api.h"
 #include "window.h"
+#include "utils/ref_count.h"
 
 #include <cstdint>
-#include <memory>
-#include <span>
-#include <utility>
+#include <vector>
 
 namespace spark::rhi {
 
-template <class T>
-using RefCountPtr = std::shared_ptr<T>;
-
-template <class T, class... Args>
-RefCountPtr<T> MakeRefCount(Args&&... args)
-{
-    return std::make_shared<T>(std::forward<Args>(args)...);
-}
-
-class IResource
-{
-public:
-    virtual ~IResource() = default;
-
-    virtual void* GetNativeObject() const { return nullptr; }
-
-    IResource(const IResource&)            = delete;
-    IResource& operator=(const IResource&) = delete;
-
-protected:
-    IResource() = default;
-};
+using spark::IRefCounted;
+using spark::RefCountPtr;
 
 struct Color
 {
@@ -97,19 +76,35 @@ struct FenceDesc
 {
 };
 
-struct SemaphoreSubmitDesc
+class IQueue
 {
-    RefCountPtr<class ISemaphore> semaphore;
-    StageFlags                    stages = StageFlags::None;
+public:
+    virtual ~IQueue() = default;
+
+    virtual QueueType GetType() const        = 0;
+    virtual void*     GetNativeQueue() const = 0;
 };
 
-struct QueueSubmitDesc
-{
-    std::span<const SemaphoreSubmitDesc>             waitSemaphores;
-    std::span<const RefCountPtr<class ICommandList>> commandLists;
-    std::span<const SemaphoreSubmitDesc>             signalSemaphores;
-    RefCountPtr<class IFence>                        signalFence;
-};
+class IContext;
+using ContextHandle = RefCountPtr<IContext>;
+
+class IDevice;
+using DeviceHandle = RefCountPtr<IDevice>;
+
+class ICommandList;
+using CommandListHandle = RefCountPtr<ICommandList>;
+
+class ITexture;
+using TextureHandle = RefCountPtr<ITexture>;
+
+class IFence;
+using FenceHandle = RefCountPtr<IFence>;
+
+class ISemaphore;
+using SemaphoreHandle = RefCountPtr<ISemaphore>;
+
+class ISwapChain;
+using SwapChainHandle = RefCountPtr<ISwapChain>;
 
 enum class SwapChainFormat : uint8_t
 {
@@ -135,43 +130,27 @@ inline bool HasFlag(SwapChainFlags value, SwapChainFlags flag)
     return (static_cast<uint32_t>(value) & static_cast<uint32_t>(flag)) != 0;
 }
 
-class IQueue;
-using QueueHandle = RefCountPtr<IQueue>;
-
-class IContext;
-using ContextHandle = RefCountPtr<IContext>;
-
-class IDevice;
-using DeviceHandle = RefCountPtr<IDevice>;
-
-class ICommandList;
-using CommandListHandle = RefCountPtr<ICommandList>;
-
-class ITexture;
-using TextureHandle = RefCountPtr<ITexture>;
-
-class IFence;
-using FenceHandle = RefCountPtr<IFence>;
-
-class ISemaphore;
-using SemaphoreHandle = RefCountPtr<ISemaphore>;
-
-class ISwapChain;
-using SwapChainHandle = RefCountPtr<ISwapChain>;
-
-class IQueue : public IResource
+struct SemaphoreSubmitDesc
 {
-public:
-    virtual QueueType GetType() const = 0;
+    SemaphoreHandle semaphore;
+    StageFlags      stages = StageFlags::None;
 };
 
-class IContext : public IResource
+struct QueueSubmitDesc
+{
+    std::vector<CommandListHandle>   commandLists;
+    std::vector<SemaphoreSubmitDesc> waitSemaphores;
+    std::vector<SemaphoreSubmitDesc> signalSemaphores;
+    FenceHandle                      signalFence;
+};
+
+class IContext : public IRefCounted
 {
 public:
     virtual GraphicsAPI        GetGraphicsAPI() const = 0;
     virtual const ContextDesc& GetDesc() const        = 0;
 
-    virtual QueueHandle GetQueue(QueueType type, uint32_t index = 0) = 0;
+    virtual IQueue& GetQueue(QueueType type, uint32_t index = 0) = 0;
 
     virtual void* GetNativeInstance() const       = 0;
     virtual void* GetNativePhysicalDevice() const = 0;
@@ -180,8 +159,8 @@ public:
 
 struct SwapChainDesc
 {
-    IWindow*    window = nullptr;
-    QueueHandle presentQueue;
+    IWindow* window       = nullptr;
+    IQueue*  presentQueue = nullptr;
 
     uint32_t width        = 0;
     uint32_t height       = 0;
@@ -192,49 +171,52 @@ struct SwapChainDesc
     SwapChainFlags  flags  = SwapChainFlags::VSync;
 };
 
-class IDevice : public IResource
+class IDevice : public IRefCounted
 {
 public:
-    virtual CommandListHandle CreateCommandList(const QueueHandle& queue)      = 0;
+    virtual CommandListHandle CreateCommandList(IQueue& queue)                 = 0;
     virtual SemaphoreHandle   CreateBinarySemaphore(const SemaphoreDesc& desc) = 0;
     virtual FenceHandle       CreateFence(const FenceDesc& desc)               = 0;
     virtual SwapChainHandle   CreateSwapChain(const SwapChainDesc& desc)       = 0;
 
     virtual TextureHandle CreateTextureFromNativeImage(const TextureDesc& desc, void* nativeImage, TextureLayout initialLayout) = 0;
 
-    virtual void Submit(const QueueHandle& queue, const QueueSubmitDesc& desc) = 0;
-    virtual void WaitIdle()                                                    = 0;
+    virtual void Submit(IQueue& queue, QueueSubmitDesc&& desc) = 0;
+    virtual void RetireSubmissions()                           = 0;
+    virtual void WaitIdle()                                    = 0;
 
     virtual IContext& GetContext() = 0;
+
+    virtual void* GetNativeDevice() const = 0;
 };
 
-class ICommandList : public IResource
+class ICommandList : public IRefCounted
 {
 public:
     virtual void Open()  = 0;
     virtual void Close() = 0;
 
-    virtual void ClearColorTexture(const TextureHandle& texture, const Color& clearValue) = 0;
+    virtual void ClearColorTexture(ITexture& texture, const Color& clearValue) = 0;
 
-    virtual void TransitionTextureLayout(const TextureHandle& texture, TextureLayout oldLayout, TextureLayout newLayout) = 0;
+    virtual void TransitionTextureLayout(ITexture& texture, TextureLayout oldLayout, TextureLayout newLayout) = 0;
 };
 
-class ITexture : public IResource
+class ITexture : public IRefCounted
 {
 public:
     virtual const TextureDesc& GetDesc() const        = 0;
-    virtual void*              GetNativeImage() const = 0;
     virtual TextureLayout      GetLayout() const      = 0;
+    virtual void*              GetNativeImage() const = 0;
 };
 
-class IFence : public IResource
+class IFence : public IRefCounted
 {
 public:
     virtual uint64_t GetCompletedValue() const = 0;
     virtual void     Wait(uint64_t value)      = 0;
 };
 
-class ISemaphore : public IResource
+class ISemaphore : public IRefCounted
 {
 };
 
@@ -245,12 +227,12 @@ struct Frame
     uint32_t      imageIndex = 0;
 };
 
-class ISwapChain : public IResource
+class ISwapChain : public IRefCounted
 {
 public:
-    virtual bool Acquire(Frame& outFrame, const SemaphoreHandle& acquireSemaphore) = 0;
+    virtual bool Acquire(Frame& outFrame, ISemaphore& acquireSemaphore) = 0;
 
-    virtual bool Present(const Frame& frame, const SemaphoreHandle& releaseSemaphore, uint64_t presentId = 0) = 0;
+    virtual bool Present(const Frame& frame, ISemaphore& releaseSemaphore, uint64_t presentId = 0) = 0;
 
     virtual bool Resize(uint32_t width, uint32_t height) = 0;
 
@@ -261,7 +243,7 @@ public:
 };
 
 ContextHandle   CreateContext(const ContextDesc& desc);
-DeviceHandle    CreateDevice(const ContextHandle& context);
-SwapChainHandle CreateSwapChain(const DeviceHandle& device, const SwapChainDesc& desc);
+DeviceHandle    CreateDevice(IContext& context);
+SwapChainHandle CreateSwapChain(IDevice& device, const SwapChainDesc& desc);
 
 }  // namespace spark::rhi

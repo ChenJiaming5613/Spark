@@ -6,10 +6,10 @@
 
 namespace spark::rhi::vk {
 
-class Fence final : public IFence
+class Fence final : public RefCounter<IFence>
 {
 public:
-    Fence(const DeviceHandle& device, const FenceDesc& desc);
+    Fence(IDevice& device, const FenceDesc& desc);
     ~Fence();
 
     uint64_t GetCompletedValue() const override;
@@ -18,8 +18,8 @@ public:
     VkFence GetFence() const { return m_fence; }
 
 private:
-    DeviceHandle m_device;
-    VkFence      m_fence = VK_NULL_HANDLE;
+    IDevice& m_device;
+    VkFence  m_fence = VK_NULL_HANDLE;
 };
 
 }  // namespace spark::rhi::vk
