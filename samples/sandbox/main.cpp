@@ -1,6 +1,7 @@
 #include <application/application.h>
 #include <rhi.h>
 
+#include <cmath>
 #include <cstdint>
 
 namespace {
@@ -26,10 +27,36 @@ public:
     }
 
 protected:
-    void OnFrame(spark::rhi::ICommandList& commandList, const spark::rhi::Frame& frame) override
+    void RenderFrame(double deltaTime) override
     {
-        commandList.ClearColorTexture(*frame.texture, {.r = 1.0F, .g = 0.2F, .b = 0.4F, .a = 1.0F});
+        constexpr double PhaseStep = 2.0 * 3.14159265358979323846 / 3.0;
+
+        m_elapsed += deltaTime;
+        const float r = static_cast<float>(0.5 + (0.5 * std::sin(m_elapsed)));
+        const float g = static_cast<float>(0.5 + (0.5 * std::sin(m_elapsed + PhaseStep)));
+        const float b = static_cast<float>(0.5 + (0.5 * std::sin(m_elapsed + (2.0 * PhaseStep))));
+
+        spark::rhi::IDevice* device = GetDevice();
+        spark::rhi::Frame&   frame  = GetCurrentFrame();
+
+        auto cmd = device->RequestCommandList();
+        if(cmd.Get() == nullptr)
+        {
+            return;
+        }
+
+        cmd->Open();
+        cmd->TransitionTextureLayout(*frame.texture, frame.layout, spark::rhi::TextureLayout::TransferDst);
+        cmd->ClearColorTexture(*frame.texture, {.r = r, .g = g, .b = b, .a = 1.0F});
+        cmd->TransitionTextureLayout(*frame.texture, spark::rhi::TextureLayout::TransferDst, spark::rhi::TextureLayout::PresentSrc);
+        cmd->Close();
+
+        frame.layout = spark::rhi::TextureLayout::PresentSrc;
+        device->Submit(cmd);
     }
+
+private:
+    double m_elapsed = 0.0;
 };
 
 int SparkMain(int argc, char* argv[])

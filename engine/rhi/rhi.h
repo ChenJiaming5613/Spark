@@ -185,6 +185,14 @@ public:
     virtual void RetireSubmissions()                           = 0;
     virtual void WaitIdle()                                    = 0;
 
+    virtual void BeginFrame(uint32_t frameIndex, SemaphoreHandle acquireSemaphore, SemaphoreHandle releaseSemaphore, FenceHandle frameFence) = 0;
+
+    virtual CommandListHandle RequestCommandList() = 0;
+
+    virtual void Submit(CommandListHandle& cmd) = 0;
+
+    virtual void EndFrame() = 0;
+
     virtual IContext& GetContext() = 0;
 
     virtual void* GetNativeDevice() const = 0;

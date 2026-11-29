@@ -2,6 +2,7 @@
 
 #include <rhi.h>
 
+#include <chrono>
 #include <cstdint>
 #include <vector>
 
@@ -44,12 +45,7 @@ public:
     int  Run();
 
 protected:
-    // Called after the swapchain image is transitioned to TransferDst and before it is transitioned to PresentSrc.
-    virtual void OnFrame(rhi::ICommandList& commandList, const rhi::Frame& frame)
-    {
-        (void)commandList;
-        (void)frame;
-    }
+    virtual void RenderFrame(double deltaTime) { (void)deltaTime; }
 
     virtual void OnResize(uint32_t width, uint32_t height)
     {
@@ -65,36 +61,39 @@ protected:
     rhi::ISwapChain*       GetSwapChain() const { return m_swapChain; }
     const ApplicationDesc& GetDesc() const { return m_desc; }
 
+    rhi::Frame& GetCurrentFrame() { return m_frame; }
+
     void Stop() { m_running = false; }
 
 private:
     struct FrameState
     {
-        rhi::SemaphoreHandle   acquireSemaphore;
-        rhi::FenceHandle       cpuFence;
-        rhi::CommandListHandle commandList;
+        rhi::SemaphoreHandle acquireSemaphore;
+        rhi::FenceHandle     cpuFence;
     };
 
     bool CreateFrameResources();
     bool CreateSwapChain();
     bool CreateSemaphores();
     void HandleResize();
-    void RenderFrame();
+    void RenderNextFrame();
     void ShutdownRHI();
     bool HandleWindowClose(const rhi::WindowCloseEvent& event);
 
-    ApplicationDesc                   m_desc;
-    rhi::WindowHandle                 m_window;
-    rhi::ContextHandle                m_context;
-    rhi::DeviceHandle                 m_device;
-    rhi::IQueue*                      m_queue = nullptr;
-    rhi::SwapChainHandle              m_swapChain;
-    std::vector<FrameState>           m_frames;
-    std::vector<rhi::SemaphoreHandle> m_presentSemaphores;
-    uint32_t                          m_frameIndex = 0;
-    EventDispatcher                   m_events;
-    bool                              m_running     = true;
-    bool                              m_initialized = false;
+    ApplicationDesc                       m_desc;
+    rhi::WindowHandle                     m_window;
+    rhi::ContextHandle                    m_context;
+    rhi::DeviceHandle                     m_device;
+    rhi::IQueue*                          m_queue = nullptr;
+    rhi::SwapChainHandle                  m_swapChain;
+    rhi::Frame                            m_frame;
+    std::vector<FrameState>               m_frames;
+    std::vector<rhi::SemaphoreHandle>     m_presentSemaphores;
+    uint32_t                              m_frameIndex = 0;
+    std::chrono::steady_clock::time_point m_lastFrameTime;
+    EventDispatcher                       m_events;
+    bool                                  m_running     = true;
+    bool                                  m_initialized = false;
 };
 
 }  // namespace spark::application

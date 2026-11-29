@@ -26,9 +26,25 @@ public:
     }
 
 protected:
-    void OnFrame(spark::rhi::ICommandList& commandList, const spark::rhi::Frame& frame) override
+    void RenderFrame(double) override
     {
-        commandList.ClearColorTexture(*frame.texture, {.r = 1.0F, .g = 1.0F, .b = 0.4F, .a = 1.0F});
+        spark::rhi::IDevice* device = GetDevice();
+        spark::rhi::Frame&   frame  = GetCurrentFrame();
+
+        auto cmd = device->RequestCommandList();
+        if(cmd.Get() == nullptr)
+        {
+            return;
+        }
+
+        cmd->Open();
+        cmd->TransitionTextureLayout(*frame.texture, frame.layout, spark::rhi::TextureLayout::TransferDst);
+        cmd->ClearColorTexture(*frame.texture, {.r = 1.0F, .g = 1.0F, .b = 0.4F, .a = 1.0F});
+        cmd->TransitionTextureLayout(*frame.texture, spark::rhi::TextureLayout::TransferDst, spark::rhi::TextureLayout::PresentSrc);
+        cmd->Close();
+
+        frame.layout = spark::rhi::TextureLayout::PresentSrc;
+        device->Submit(cmd);
     }
 };
 

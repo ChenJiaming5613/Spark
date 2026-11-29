@@ -4,12 +4,16 @@
 #include "vk_context.h"
 #include "vk_queue.h"
 
+#include <utils/log.h>
+
+#include <algorithm>
 #include <utility>
 
 namespace spark::rhi::vk {
 
 Device::Device(IContext& context)
     : m_context(context)
+    , m_graphicsQueue(context.GetQueue(QueueType::Graphics))
     , m_device(static_cast<Context&>(context).GetVkDevice())
 {
     const Queue&   queue       = static_cast<const Queue&>(context.GetQueue(QueueType::Graphics));
@@ -23,6 +27,8 @@ Device::Device(IContext& context)
 Device::~Device()
 {
     ClearSubmissions();
+
+    m_frameContexts.clear();
 
     if(m_commandPool != VK_NULL_HANDLE)
     {
@@ -135,6 +141,7 @@ void Device::Submit(IQueue& queue, QueueSubmitDesc&& desc)
     pending.submissionId = m_nextSubmissionId++;
     pending.commandLists = std::move(desc.commandLists);
     pending.signalFence  = std::move(desc.signalFence);
+    pending.queue        = &queue;
 
     for(auto& wait : desc.waitSemaphores)
     {
@@ -153,8 +160,14 @@ void Device::RetireSubmissions()
 {
     for(auto it = m_pendingSubmissions.begin(); it != m_pendingSubmissions.end();)
     {
-        const bool complete = !it->signalFence || it->signalFence->GetCompletedValue() != 0;
-        if(complete)
+        uint64_t& completedId = m_completedSubmissionIds[it->queue];
+
+        if(it->signalFence && it->signalFence->GetCompletedValue() != 0)
+        {
+            completedId = std::max(completedId, it->submissionId);
+        }
+
+        if(it->submissionId <= completedId)
         {
             it = m_pendingSubmissions.erase(it);
         }
@@ -169,6 +182,89 @@ void Device::WaitIdle()
 {
     VK_CHECK(vkDeviceWaitIdle(m_device));
     m_pendingSubmissions.clear();
+}
+
+void Device::BeginFrame(uint32_t frameIndex, SemaphoreHandle acquireSemaphore, SemaphoreHandle releaseSemaphore, FenceHandle frameFence)
+{
+    if(m_frameActive)
+    {
+        SPARK_LOG_ERROR("[VulkanDevice] BeginFrame called while a frame is still active");
+        return;
+    }
+    if(!acquireSemaphore || !releaseSemaphore || !frameFence)
+    {
+        SPARK_LOG_ERROR("[VulkanDevice] BeginFrame requires valid frame semaphores and fence");
+        return;
+    }
+
+    if(m_frameContexts.size() <= frameIndex)
+    {
+        m_frameContexts.resize(static_cast<size_t>(frameIndex) + 1);
+    }
+
+    FrameContext& frame = m_frameContexts[frameIndex];
+    frame.pendingCommandLists.clear();
+    frame.usedCommandListCount = 0;
+    frame.acquireSemaphore     = std::move(acquireSemaphore);
+    frame.releaseSemaphore     = std::move(releaseSemaphore);
+    frame.frameFence           = std::move(frameFence);
+
+    m_currentFrameIndex = frameIndex;
+    m_frameActive       = true;
+}
+
+CommandListHandle Device::RequestCommandList()
+{
+    if(!m_frameActive)
+    {
+        SPARK_LOG_ERROR("[VulkanDevice] RequestCommandList called outside a frame");
+        return {};
+    }
+
+    FrameContext& frame = m_frameContexts[m_currentFrameIndex];
+    if(frame.usedCommandListCount == frame.commandLists.size())
+    {
+        frame.commandLists.push_back(CreateCommandList(m_graphicsQueue));
+        if(!frame.commandLists.back())
+        {
+            return {};
+        }
+    }
+    return frame.commandLists[frame.usedCommandListCount++];
+}
+
+void Device::Submit(CommandListHandle& cmd)
+{
+    if(!m_frameActive || !cmd)
+    {
+        SPARK_LOG_ERROR("[VulkanDevice] Submit requires an active frame and a valid command list");
+        return;
+    }
+
+    FrameContext& frame = m_frameContexts[m_currentFrameIndex];
+    frame.pendingCommandLists.push_back(cmd);
+    cmd.Reset();
+}
+
+void Device::EndFrame()
+{
+    if(!m_frameActive)
+    {
+        return;
+    }
+
+    FrameContext&   frame = m_frameContexts[m_currentFrameIndex];
+    QueueSubmitDesc desc;
+    desc.waitSemaphores.push_back({frame.acquireSemaphore, StageFlags::Transfer | StageFlags::ColorAttachment});
+    desc.commandLists = std::move(frame.pendingCommandLists);
+    desc.signalSemaphores.push_back({frame.releaseSemaphore, StageFlags::None});
+    desc.signalFence = frame.frameFence;
+
+    Submit(m_graphicsQueue, std::move(desc));
+
+    frame.pendingCommandLists.clear();
+    frame.usedCommandListCount = 0;
+    m_frameActive              = false;
 }
 
 IContext& Device::GetContext()

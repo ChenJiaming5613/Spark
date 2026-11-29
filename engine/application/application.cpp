@@ -122,6 +122,7 @@ bool Application::Init()
     }
 
     m_events.RegisterHandler<rhi::WindowCloseEvent, Application, &Application::HandleWindowClose>(this);
+    m_lastFrameTime = std::chrono::steady_clock::now();
     return true;
 }
 
@@ -161,7 +162,7 @@ int Application::Run()
             break;
         }
 
-        RenderFrame();
+        RenderNextFrame();
     }
 
     Shutdown();
@@ -175,13 +176,6 @@ bool Application::CreateFrameResources()
     const rhi::FenceDesc fenceDesc;
     for(FrameState& frame : m_frames)
     {
-        frame.commandList = m_device->CreateCommandList(*m_queue);
-        if(!frame.commandList)
-        {
-            SPARK_LOG_ERROR("[Application] Failed to create frame command list");
-            return false;
-        }
-
         frame.cpuFence = m_device->CreateFence(fenceDesc);
         if(!frame.cpuFence)
         {
@@ -284,46 +278,38 @@ void Application::HandleResize()
     OnResize(width, height);
 }
 
-void Application::RenderFrame()
+void Application::RenderNextFrame()
 {
     if(m_frames.empty() || !m_swapChain)
     {
         return;
     }
 
+    const auto   now       = std::chrono::steady_clock::now();
+    const double deltaTime = std::chrono::duration<double>(now - m_lastFrameTime).count();
+    m_lastFrameTime        = now;
+
     FrameState& state = m_frames[m_frameIndex];
     state.cpuFence->Wait(1);
     m_device->RetireSubmissions();
 
-    rhi::Frame frame;
-    if(!m_swapChain->Acquire(frame, *state.acquireSemaphore))
+    if(!m_swapChain->Acquire(m_frame, *state.acquireSemaphore))
     {
         SPARK_LOG_ERROR("[Application] Failed to acquire swapchain image");
         return;
     }
-    if(frame.imageIndex >= m_presentSemaphores.size())
+    if(m_frame.imageIndex >= m_presentSemaphores.size())
     {
         SPARK_LOG_ERROR("[Application] Missing present semaphore for swapchain image");
         return;
     }
-    rhi::SemaphoreHandle& releaseSemaphore = m_presentSemaphores[frame.imageIndex];
+    rhi::SemaphoreHandle& releaseSemaphore = m_presentSemaphores[m_frame.imageIndex];
 
-    state.commandList->Open();
-    state.commandList->TransitionTextureLayout(*frame.texture, frame.layout, rhi::TextureLayout::TransferDst);
-    OnFrame(*state.commandList, frame);
-    state.commandList->TransitionTextureLayout(*frame.texture, rhi::TextureLayout::TransferDst, rhi::TextureLayout::PresentSrc);
-    state.commandList->Close();
+    m_device->BeginFrame(m_frameIndex, state.acquireSemaphore, releaseSemaphore, state.cpuFence);
+    RenderFrame(deltaTime);
+    m_device->EndFrame();
 
-    using rhi::StageFlags;
-    rhi::QueueSubmitDesc submitDesc;
-    submitDesc.waitSemaphores.push_back({state.acquireSemaphore, StageFlags::Transfer | StageFlags::ColorAttachment});
-    submitDesc.commandLists.push_back(state.commandList);
-    submitDesc.signalSemaphores.push_back({releaseSemaphore, StageFlags::None});
-    submitDesc.signalFence = state.cpuFence;
-    m_device->Submit(*m_queue, std::move(submitDesc));
-
-    frame.layout = rhi::TextureLayout::PresentSrc;
-    if(!m_swapChain->Present(frame, *releaseSemaphore))
+    if(!m_swapChain->Present(m_frame, *releaseSemaphore))
     {
         SPARK_LOG_ERROR("[Application] Failed to present swapchain image");
     }
@@ -341,7 +327,6 @@ void Application::ShutdownRHI()
     m_swapChain.Reset();
     for(FrameState& frame : m_frames)
     {
-        frame.commandList.Reset();
         frame.acquireSemaphore.Reset();
         frame.cpuFence.Reset();
     }
