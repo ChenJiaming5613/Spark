@@ -40,6 +40,38 @@ android {
             version = "3.22.1"
         }
     }
+
+    flavorDimensions += "sample"
+
+    productFlavors {
+        create("spark_sandbox") {
+            dimension = "sample"
+
+            externalNativeBuild {
+                cmake {
+                    targets += "spark_sandbox"
+                }
+            }
+
+            buildConfigField("String", "NATIVE_LIB_NAME", "\"spark_sandbox\"")
+        }
+        create("spark_clear") {
+            dimension = "sample"
+
+            externalNativeBuild {
+                cmake {
+                    targets += "spark_clear"
+                }
+            }
+
+            buildConfigField("String", "NATIVE_LIB_NAME", "\"spark_clear\"")
+        }
+    }
+
+    buildFeatures {
+        buildConfig = true
+    }
+
     sourceSets {
         getByName("main") {
             java.directories.add("../../third_party/SDL/android-project/app/src/main/java")

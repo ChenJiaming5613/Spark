@@ -10,4 +10,5 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 add_subdirectory(engine)
 
+add_subdirectory(samples/clear)
 add_subdirectory(samples/sandbox)
