@@ -15,6 +15,8 @@ public:
 
     void* GetNativeWindow() const override;
 
+    void SetTitle(const char* title);
+
     void GetSize(uint32_t& width, uint32_t& height) const override;
 
     bool ShouldResize() const override;

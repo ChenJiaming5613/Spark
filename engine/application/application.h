@@ -8,6 +8,8 @@
 
 namespace spark::application {
 
+class SDLWindow;
+
 struct WindowDesc
 {
     const char* title  = "Spark";
@@ -47,6 +49,8 @@ public:
 protected:
     virtual void RenderFrame(double deltaTime) { (void)deltaTime; }
 
+    virtual void UpdateWindowTitle(double deltaTime);
+
     virtual void OnResize(uint32_t width, uint32_t height)
     {
         (void)width;
@@ -82,6 +86,7 @@ private:
 
     ApplicationDesc                       m_desc;
     rhi::WindowHandle                     m_window;
+    SDLWindow*                            m_sdlWindow = nullptr;
     rhi::ContextHandle                    m_context;
     rhi::DeviceHandle                     m_device;
     rhi::IQueue*                          m_queue = nullptr;

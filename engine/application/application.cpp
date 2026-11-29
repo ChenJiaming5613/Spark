@@ -5,10 +5,31 @@
 #include <utils/log.h>
 #include <vulkan/vk_wsi.h>
 
+#include <iomanip>
+#include <sstream>
+#include <string>
 #include <utility>
 #include <variant>
 
 namespace spark::application {
+
+namespace {
+
+const char* GetGraphicsAPIName(rhi::GraphicsAPI api)
+{
+    switch(api)
+    {
+        case rhi::GraphicsAPI::Vulkan:
+            return "Vulkan";
+        case rhi::GraphicsAPI::D3D12:
+            return "D3D12";
+        case rhi::GraphicsAPI::Unknown:
+        default:
+            return "Unknown";
+    }
+}
+
+}  // namespace
 
 void Initialize()
 {
@@ -90,6 +111,7 @@ bool Application::Init()
     {
         return false;
     }
+    m_sdlWindow = dynamic_cast<SDLWindow*>(m_window.get());
 
     rhi::ContextDesc contextDesc = m_desc.contextDesc;
     if(contextDesc.api == rhi::GraphicsAPI::Vulkan)
@@ -289,6 +311,8 @@ void Application::RenderNextFrame()
     const double deltaTime = std::chrono::duration<double>(now - m_lastFrameTime).count();
     m_lastFrameTime        = now;
 
+    UpdateWindowTitle(deltaTime);
+
     FrameState& state = m_frames[m_frameIndex];
     state.cpuFence->Wait(1);
     m_device->RetireSubmissions();
@@ -317,6 +341,23 @@ void Application::RenderNextFrame()
     m_frameIndex = (m_frameIndex + 1) % static_cast<uint32_t>(m_frames.size());
 }
 
+void Application::UpdateWindowTitle(double deltaTime)
+{
+    if(m_sdlWindow == nullptr)
+    {
+        return;
+    }
+
+    const double       fps = deltaTime > 0.0 ? 1.0 / deltaTime : 0.0;
+    std::ostringstream stream;
+    stream << (m_desc.windowDesc.title != nullptr ? m_desc.windowDesc.title : "Spark") << " | "
+           << (m_context.Get() != nullptr ? GetGraphicsAPIName(m_context->GetGraphicsAPI()) : "Unknown") << " | "
+           << std::fixed << std::setprecision(0) << fps << " FPS"
+           << " | " << std::setprecision(1) << deltaTime * 1000.0 << " ms";
+    const std::string title = stream.str();
+    m_sdlWindow->SetTitle(title.c_str());
+}
+
 void Application::ShutdownRHI()
 {
     if(m_device)
@@ -339,6 +380,7 @@ void Application::ShutdownRHI()
     m_queue = nullptr;
     m_device.Reset();
     m_context.Reset();
+    m_sdlWindow = nullptr;
     m_window.reset();
 }
 

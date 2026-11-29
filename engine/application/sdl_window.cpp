@@ -37,6 +37,18 @@ void* SDLWindow::GetNativeWindow() const
 #endif
 }
 
+void SDLWindow::SetTitle(const char* title)
+{
+    if(m_window == nullptr || title == nullptr)
+    {
+        return;
+    }
+    if(!SDL_SetWindowTitle(m_window, title))
+    {
+        SPARK_LOG_ERROR("[Application] SDL_SetWindowTitle failed: {}", SDL_GetError());
+    }
+}
+
 void SDLWindow::GetSize(uint32_t& width, uint32_t& height) const
 {
     int w = 0;
@@ -68,7 +80,7 @@ bool SDLWindow::IsAlive() const
 
 std::vector<std::string> SDLWindow::GetVulkanInstanceExtensions() const
 {
-    uint32_t count = 0;
+    uint32_t           count      = 0;
     const char* const* extensions = SDL_Vulkan_GetInstanceExtensions(&count);
     if(extensions == nullptr || count == 0)
     {
