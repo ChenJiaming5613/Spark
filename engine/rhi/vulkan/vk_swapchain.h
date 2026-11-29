@@ -32,26 +32,26 @@ private:
     void Release();
     bool CreateSurface();
 
-    ContextHandle   m_context;
-    DeviceHandle    m_device;
-    IWindow*        m_window      = nullptr;
-    QueueHandle       m_presentQueue;
-    IWSI* m_wsi = nullptr;
-    VkDevice        m_vkDevice    = VK_NULL_HANDLE;
-    VkPhysicalDevice m_physicalDevice = VK_NULL_HANDLE;
-    VkQueue         m_queue       = VK_NULL_HANDLE;
-    VkSurfaceKHR    m_surface     = VK_NULL_HANDLE;
-    uint32_t        m_queueFamilyIndex = 0;
-    SwapChainFlags  m_flags       = SwapChainFlags::eVSync;
-    uint32_t        m_textureNum  = 0;
-    bool            m_valid       = false;
+    ContextHandle    m_context;
+    DeviceHandle     m_device;
+    IWindow*         m_window = nullptr;
+    QueueHandle      m_presentQueue;
+    IWSI*            m_wsi              = nullptr;
+    VkDevice         m_vkDevice         = VK_NULL_HANDLE;
+    VkPhysicalDevice m_physicalDevice   = VK_NULL_HANDLE;
+    VkQueue          m_queue            = VK_NULL_HANDLE;
+    VkSurfaceKHR     m_surface          = VK_NULL_HANDLE;
+    uint32_t         m_queueFamilyIndex = 0;
+    SwapChainFlags   m_flags            = SwapChainFlags::VSync;
+    uint32_t         m_textureNum       = 0;
+    bool             m_valid            = false;
 
     vkb::Swapchain             m_swapchain;
     std::vector<VkImage>       m_images;
     std::vector<TextureHandle> m_textures;
     std::vector<TextureLayout> m_layouts;
-    uint32_t                   m_width  = 0;
-    uint32_t                   m_height = 0;
+    uint32_t                   m_width        = 0;
+    uint32_t                   m_height       = 0;
     bool                       m_needsRebuild = false;
 };
 

@@ -9,9 +9,9 @@ namespace spark::rhi {
 
 enum class GraphicsAPI
 {
-    eUnknown,
-    eVulkan,
-    eD3D12,
+    Unknown,
+    Vulkan,
+    D3D12,
 };
 
 struct Version
@@ -38,15 +38,15 @@ struct VulkanContextDesc
 
 enum class D3D12FeatureLevel
 {
-    e11_0,
-    e12_0,
-    e12_1,
-    e12_2,
+    Level_11_0,
+    Level_12_0,
+    Level_12_1,
+    Level_12_2,
 };
 
 struct D3D12ContextDesc
 {
-    D3D12FeatureLevel featureLevel = D3D12FeatureLevel::e12_0;
+    D3D12FeatureLevel featureLevel = D3D12FeatureLevel::Level_12_0;
 
     bool enableDebugLayer    = false;
     bool enableGpuValidation = false;
@@ -59,7 +59,7 @@ struct D3D12ContextDesc
 
 struct ContextDesc
 {
-    GraphicsAPI api = GraphicsAPI::eVulkan;
+    GraphicsAPI api = GraphicsAPI::Vulkan;
 
     std::variant<VulkanContextDesc, D3D12ContextDesc> backendDesc = VulkanContextDesc{};
 };

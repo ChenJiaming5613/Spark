@@ -48,10 +48,10 @@ SwapChain::SwapChain(const DeviceHandle& device, const SwapChainDesc& desc)
 {
     if(!m_presentQueue)
     {
-        m_presentQueue = m_context->GetQueue(QueueType::eGraphics);
+        m_presentQueue = m_context->GetQueue(QueueType::Graphics);
     }
 
-    const auto* queue = static_cast<Queue*>(m_presentQueue.get());
+    const auto* queue  = static_cast<Queue*>(m_presentQueue.get());
     m_queue            = queue ? queue->GetQueue() : VK_NULL_HANDLE;
     m_queueFamilyIndex = queue ? queue->GetFamilyIndex() : 0;
 
@@ -113,7 +113,7 @@ bool SwapChain::CreateSurface()
 #elif defined(__ANDROID__)
     const VkAndroidSurfaceCreateInfoKHR surfaceInfo = {VK_STRUCTURE_TYPE_ANDROID_SURFACE_CREATE_INFO_KHR, nullptr, 0,
                                                        reinterpret_cast<ANativeWindow*>(nativeWindow)};
-    const VkResult result = vkCreateAndroidSurfaceKHR(instance, &surfaceInfo, nullptr, &m_surface);
+    const VkResult                      result = vkCreateAndroidSurfaceKHR(instance, &surfaceInfo, nullptr, &m_surface);
     if(result != VK_SUCCESS)
     {
         SPARK_LOG_ERROR("[VulkanSwapChain] vkCreateAndroidSurfaceKHR failed: {}", static_cast<int>(result));
@@ -135,8 +135,7 @@ bool SwapChain::Build(uint32_t width, uint32_t height, VkSwapchainKHR oldSwapcha
     vkb::SwapchainBuilder builder(m_physicalDevice, m_vkDevice, m_surface, m_queueFamilyIndex, m_queueFamilyIndex);
     builder.set_desired_extent(width, height)
         .set_image_usage_flags(VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT)
-        .set_desired_present_mode(HasFlag(m_flags, SwapChainFlags::eVSync) ? VK_PRESENT_MODE_FIFO_KHR
-                                                                          : VK_PRESENT_MODE_IMMEDIATE_KHR);
+        .set_desired_present_mode(HasFlag(m_flags, SwapChainFlags::VSync) ? VK_PRESENT_MODE_FIFO_KHR : VK_PRESENT_MODE_IMMEDIATE_KHR);
     if(m_textureNum > 0)
     {
         builder.set_desired_min_image_count(m_textureNum);
@@ -154,7 +153,7 @@ bool SwapChain::Build(uint32_t width, uint32_t height, VkSwapchainKHR oldSwapcha
     }
 
     vkb::Swapchain newSwapchain = swapchainResult.value();
-    auto imagesResult = newSwapchain.get_images();
+    auto           imagesResult = newSwapchain.get_images();
     if(!imagesResult)
     {
         LogError("Swapchain::get_images", imagesResult.error());
@@ -171,7 +170,7 @@ bool SwapChain::Build(uint32_t width, uint32_t height, VkSwapchainKHR oldSwapcha
         textureDesc.height = newSwapchain.extent.height;
         textureDesc.format = static_cast<int32_t>(newSwapchain.image_format);
         newTextures.push_back(m_device->CreateTextureFromNativeImage(textureDesc, reinterpret_cast<void*>(image),
-                                                                     TextureLayout::eUndefined));
+                                                                     TextureLayout::Undefined));
     }
 
     if(m_swapchain.swapchain != VK_NULL_HANDLE)
@@ -182,7 +181,7 @@ bool SwapChain::Build(uint32_t width, uint32_t height, VkSwapchainKHR oldSwapcha
     m_swapchain = newSwapchain;
     m_images    = imagesResult.value();
     m_textures  = std::move(newTextures);
-    m_layouts.assign(m_textures.size(), TextureLayout::eUndefined);
+    m_layouts.assign(m_textures.size(), TextureLayout::Undefined);
     m_width  = newSwapchain.extent.width;
     m_height = newSwapchain.extent.height;
     return true;
@@ -203,9 +202,9 @@ bool SwapChain::Acquire(Frame& outFrame, const SemaphoreHandle& acquireSemaphore
         return false;
     }
 
-    uint32_t imageIndex = 0;
-    const VkResult result = vkAcquireNextImageKHR(m_vkDevice, m_swapchain.swapchain, UINT64_MAX, semaphore,
-                                                  VK_NULL_HANDLE, &imageIndex);
+    uint32_t       imageIndex = 0;
+    const VkResult result =
+        vkAcquireNextImageKHR(m_vkDevice, m_swapchain.swapchain, UINT64_MAX, semaphore, VK_NULL_HANDLE, &imageIndex);
     if(result != VK_SUCCESS && result != VK_SUBOPTIMAL_KHR)
     {
         m_needsRebuild = true;
@@ -246,9 +245,9 @@ bool SwapChain::Present(const Frame& frame, const SemaphoreHandle& releaseSemaph
     }
 
     const VkSwapchainKHR   swapchain   = m_swapchain.swapchain;
-    const VkPresentInfoKHR presentInfo = {VK_STRUCTURE_TYPE_PRESENT_INFO_KHR, nullptr, 1, &semaphore, 1, &swapchain,
-                                          &frame.imageIndex, nullptr};
-    const VkResult result = vkQueuePresentKHR(m_queue, &presentInfo);
+    const VkPresentInfoKHR presentInfo = {
+        VK_STRUCTURE_TYPE_PRESENT_INFO_KHR, nullptr, 1, &semaphore, 1, &swapchain, &frame.imageIndex, nullptr};
+    const VkResult result       = vkQueuePresentKHR(m_queue, &presentInfo);
     m_layouts[frame.imageIndex] = frame.layout;
 
     if(result == VK_SUBOPTIMAL_KHR)

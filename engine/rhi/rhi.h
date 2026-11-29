@@ -41,12 +41,12 @@ struct Color
     float a;
 };
 
-enum class TextureLayout
+enum class TextureLayout : uint8_t
 {
-    eUndefined,
-    eTransferDst,
-    ePresentSrc,
-    eColorAttachment,
+    Undefined,
+    TransferDst,
+    PresentSrc,
+    ColorAttachment,
 };
 
 struct TextureDesc
@@ -64,11 +64,11 @@ struct Extent2D
     uint32_t height = 0;
 };
 
-enum class StageFlags : uint32_t
+enum class StageFlags : uint8_t
 {
-    eNone            = 0,
-    eTransfer        = 1u << 0,
-    eColorAttachment = 1u << 1,
+    None            = 0,
+    Transfer        = 1U << 0,
+    ColorAttachment = 1U << 1,
 };
 
 inline StageFlags operator|(StageFlags a, StageFlags b)
@@ -76,21 +76,21 @@ inline StageFlags operator|(StageFlags a, StageFlags b)
     return static_cast<StageFlags>(static_cast<uint32_t>(a) | static_cast<uint32_t>(b));
 }
 
-enum class QueueType
+enum class QueueType : uint8_t
 {
-    eGraphics,
-    eCompute,
-    eTransfer,
+    Graphics,
+    Compute,
+    Transfer,
 };
 
 enum class SemaphoreType : uint8_t
 {
-    eBinary,
+    Binary,
 };
 
 struct SemaphoreDesc
 {
-    SemaphoreType type = SemaphoreType::eBinary;
+    SemaphoreType type = SemaphoreType::Binary;
 };
 
 struct FenceDesc
@@ -100,29 +100,29 @@ struct FenceDesc
 struct SemaphoreSubmitDesc
 {
     RefCountPtr<class ISemaphore> semaphore;
-    StageFlags                    stages = StageFlags::eNone;
+    StageFlags                    stages = StageFlags::None;
 };
 
 struct QueueSubmitDesc
 {
-    std::span<const SemaphoreSubmitDesc>      waitSemaphores;
+    std::span<const SemaphoreSubmitDesc>             waitSemaphores;
     std::span<const RefCountPtr<class ICommandList>> commandLists;
-    std::span<const SemaphoreSubmitDesc>      signalSemaphores;
-    RefCountPtr<class IFence>                 signalFence;
+    std::span<const SemaphoreSubmitDesc>             signalSemaphores;
+    RefCountPtr<class IFence>                        signalFence;
 };
 
-enum class SwapChainFormat
+enum class SwapChainFormat : uint8_t
 {
-    eBT709_G22_8BIT,
-    eBT709_G22_10BIT,
-    eBT2020_G2084_10BIT,
+    BT709_G22_8BIT,
+    BT709_G22_10BIT,
+    BT2020_G2084_10BIT,
 };
 
-enum class SwapChainFlags : uint32_t
+enum class SwapChainFlags : uint8_t
 {
-    eNone   = 0,
-    eVSync  = 1u << 0,
-    eTearing = 1u << 1,
+    None    = 0,
+    VSync   = 1U << 0,
+    Tearing = 1U << 1,
 };
 
 inline SwapChainFlags operator|(SwapChainFlags a, SwapChainFlags b)
@@ -168,8 +168,8 @@ public:
 class IContext : public IResource
 {
 public:
-    virtual GraphicsAPI       GetGraphicsAPI() const     = 0;
-    virtual const ContextDesc& GetDesc() const           = 0;
+    virtual GraphicsAPI        GetGraphicsAPI() const = 0;
+    virtual const ContextDesc& GetDesc() const        = 0;
 
     virtual QueueHandle GetQueue(QueueType type, uint32_t index = 0) = 0;
 
@@ -180,31 +180,30 @@ public:
 
 struct SwapChainDesc
 {
-    IWindow*    window         = nullptr;
+    IWindow*    window = nullptr;
     QueueHandle presentQueue;
 
-    uint32_t        width        = 0;
-    uint32_t        height       = 0;
-    uint32_t        textureNum   = 3;
-    uint32_t        queuedFrames = 2;
+    uint32_t width        = 0;
+    uint32_t height       = 0;
+    uint32_t textureNum   = 3;
+    uint32_t queuedFrames = 2;
 
-    SwapChainFormat format = SwapChainFormat::eBT709_G22_8BIT;
-    SwapChainFlags  flags  = SwapChainFlags::eVSync;
+    SwapChainFormat format = SwapChainFormat::BT709_G22_8BIT;
+    SwapChainFlags  flags  = SwapChainFlags::VSync;
 };
 
 class IDevice : public IResource
 {
 public:
-    virtual CommandListHandle CreateCommandList(const QueueHandle& queue) = 0;
+    virtual CommandListHandle CreateCommandList(const QueueHandle& queue)      = 0;
     virtual SemaphoreHandle   CreateBinarySemaphore(const SemaphoreDesc& desc) = 0;
-    virtual FenceHandle       CreateFence(const FenceDesc& desc)          = 0;
-    virtual SwapChainHandle   CreateSwapChain(const SwapChainDesc& desc)  = 0;
+    virtual FenceHandle       CreateFence(const FenceDesc& desc)               = 0;
+    virtual SwapChainHandle   CreateSwapChain(const SwapChainDesc& desc)       = 0;
 
-    virtual TextureHandle CreateTextureFromNativeImage(const TextureDesc& desc, void* nativeImage,
-                                                       TextureLayout initialLayout) = 0;
+    virtual TextureHandle CreateTextureFromNativeImage(const TextureDesc& desc, void* nativeImage, TextureLayout initialLayout) = 0;
 
     virtual void Submit(const QueueHandle& queue, const QueueSubmitDesc& desc) = 0;
-    virtual void WaitIdle() = 0;
+    virtual void WaitIdle()                                                    = 0;
 
     virtual IContext& GetContext() = 0;
 };
@@ -217,8 +216,7 @@ public:
 
     virtual void ClearColorTexture(const TextureHandle& texture, const Color& clearValue) = 0;
 
-    virtual void TransitionTextureLayout(const TextureHandle& texture, TextureLayout oldLayout,
-                                         TextureLayout newLayout) = 0;
+    virtual void TransitionTextureLayout(const TextureHandle& texture, TextureLayout oldLayout, TextureLayout newLayout) = 0;
 };
 
 class ITexture : public IResource
@@ -243,7 +241,7 @@ class ISemaphore : public IResource
 struct Frame
 {
     TextureHandle texture;
-    TextureLayout layout     = TextureLayout::eUndefined;
+    TextureLayout layout     = TextureLayout::Undefined;
     uint32_t      imageIndex = 0;
 };
 

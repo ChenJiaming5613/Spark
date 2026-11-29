@@ -1,7 +1,6 @@
 #pragma once
 #include <volk.h>
 #include <utils/log.h>
-#include <cstdlib>
 
 #define VK_CHECK(expr)                                                                                                 \
     do                                                                                                                 \

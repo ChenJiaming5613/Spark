@@ -17,8 +17,8 @@ Device::Device(const ContextHandle& context)
     : m_context(context)
     , m_device(static_cast<Context*>(context.get())->GetVkDevice())
 {
-    const auto queue = context->GetQueue(QueueType::eGraphics);
-    const auto* vkQueue = static_cast<Queue*>(queue.get());
+    const auto     queue       = context->GetQueue(QueueType::Graphics);
+    const auto*    vkQueue     = static_cast<Queue*>(queue.get());
     const uint32_t familyIndex = vkQueue ? vkQueue->GetFamilyIndex() : 0;
 
     const VkCommandPoolCreateInfo poolInfo = {VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO, nullptr,
@@ -79,7 +79,7 @@ void Device::Submit(const QueueHandle& queue, const QueueSubmitDesc& desc)
         return;
     }
 
-    std::vector<VkSemaphore> waitSemaphores;
+    std::vector<VkSemaphore>          waitSemaphores;
     std::vector<VkPipelineStageFlags> waitStages;
     waitSemaphores.reserve(desc.waitSemaphores.size());
     waitStages.reserve(desc.waitSemaphores.size());
@@ -164,7 +164,7 @@ void* Device::GetNativeObject() const
 
 DeviceHandle CreateDeviceVK(const ContextHandle& context)
 {
-    if(!context || context->GetGraphicsAPI() != GraphicsAPI::eVulkan)
+    if(!context || context->GetGraphicsAPI() != GraphicsAPI::Vulkan)
     {
         return nullptr;
     }

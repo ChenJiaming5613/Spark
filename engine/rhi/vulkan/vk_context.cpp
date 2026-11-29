@@ -59,7 +59,7 @@ QueueHandle Context::GetQueue(QueueType type, uint32_t index)
         return nullptr;
     }
 
-    if(type == QueueType::eGraphics)
+    if(type == QueueType::Graphics)
     {
         return m_graphicsQueue;
     }
@@ -100,7 +100,7 @@ VkDevice Context::GetVkDevice() const
 
 bool Context::Initialize()
 {
-    if(m_desc.api != GraphicsAPI::eVulkan || !std::holds_alternative<VulkanContextDesc>(m_desc.backendDesc))
+    if(m_desc.api != GraphicsAPI::Vulkan || !std::holds_alternative<VulkanContextDesc>(m_desc.backendDesc))
     {
         SPARK_LOG_ERROR("[VulkanContext] ContextDesc is not configured for Vulkan");
         return false;
@@ -117,9 +117,9 @@ bool Context::Initialize()
     m_wsi = static_cast<IWSI*>(vkDesc.wsi);
 
     std::vector<std::string> ownedInstanceExtensions;
-    const auto addInstanceExtension = [&ownedInstanceExtensions](const std::string& extension) {
-        if(std::find(ownedInstanceExtensions.begin(), ownedInstanceExtensions.end(), extension) ==
-           ownedInstanceExtensions.end())
+    const auto               addInstanceExtension = [&ownedInstanceExtensions](const std::string& extension) {
+        if(std::find(ownedInstanceExtensions.begin(), ownedInstanceExtensions.end(), extension)
+           == ownedInstanceExtensions.end())
         {
             ownedInstanceExtensions.push_back(extension);
         }
@@ -151,10 +151,7 @@ bool Context::Initialize()
     }
 
     vkb::InstanceBuilder builder(vkGetInstanceProcAddr);
-    builder.set_app_name("Spark")
-        .set_engine_name("Spark")
-        .require_api_version(ToVkApiVersion(vkDesc.apiVersion))
-        .enable_extensions(instanceExtensions);
+    builder.set_app_name("Spark").set_engine_name("Spark").require_api_version(ToVkApiVersion(vkDesc.apiVersion)).enable_extensions(instanceExtensions);
 
     if(vkDesc.enableValidation)
     {
@@ -176,9 +173,8 @@ bool Context::Initialize()
     volkLoadInstance(m_instance.instance);
 
     std::vector<std::string> ownedDeviceExtensions;
-    const auto addDeviceExtension = [&ownedDeviceExtensions](const std::string& extension) {
-        if(std::find(ownedDeviceExtensions.begin(), ownedDeviceExtensions.end(), extension) ==
-           ownedDeviceExtensions.end())
+    const auto               addDeviceExtension = [&ownedDeviceExtensions](const std::string& extension) {
+        if(std::find(ownedDeviceExtensions.begin(), ownedDeviceExtensions.end(), extension) == ownedDeviceExtensions.end())
         {
             ownedDeviceExtensions.push_back(extension);
         }
@@ -205,9 +201,7 @@ bool Context::Initialize()
     }
 
     vkb::PhysicalDeviceSelector selector(m_instance);
-    selector.defer_surface_initialization()
-        .allow_any_gpu_device_type()
-        .add_required_extensions(deviceExtensions);
+    selector.defer_surface_initialization().allow_any_gpu_device_type().add_required_extensions(deviceExtensions);
 
     auto physicalDeviceResult = selector.select();
     if(!physicalDeviceResult)
@@ -233,7 +227,7 @@ bool Context::Initialize()
         return false;
     }
 
-    m_graphicsQueue = MakeRefCount<Queue>(graphicsResult->first, graphicsResult->second, QueueType::eGraphics);
+    m_graphicsQueue = MakeRefCount<Queue>(graphicsResult->first, graphicsResult->second, QueueType::Graphics);
     return true;
 }
 

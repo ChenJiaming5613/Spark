@@ -7,12 +7,12 @@ namespace spark::rhi::vk {
 inline VkPipelineStageFlags ToVkStageFlags(StageFlags flags)
 {
     VkPipelineStageFlags result = 0;
-    const uint32_t value = static_cast<uint32_t>(flags);
-    if(value & static_cast<uint32_t>(StageFlags::eTransfer))
+    const uint32_t       value  = static_cast<uint32_t>(flags);
+    if(value & static_cast<uint32_t>(StageFlags::Transfer))
     {
         result |= VK_PIPELINE_STAGE_TRANSFER_BIT;
     }
-    if(value & static_cast<uint32_t>(StageFlags::eColorAttachment))
+    if(value & static_cast<uint32_t>(StageFlags::ColorAttachment))
     {
         result |= VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
     }
@@ -23,13 +23,13 @@ inline VkImageLayout ToVkImageLayout(TextureLayout layout)
 {
     switch(layout)
     {
-        case TextureLayout::eUndefined:
+        case TextureLayout::Undefined:
             return VK_IMAGE_LAYOUT_UNDEFINED;
-        case TextureLayout::eTransferDst:
+        case TextureLayout::TransferDst:
             return VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-        case TextureLayout::ePresentSrc:
+        case TextureLayout::PresentSrc:
             return VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
-        case TextureLayout::eColorAttachment:
+        case TextureLayout::ColorAttachment:
             return VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
     }
     return VK_IMAGE_LAYOUT_UNDEFINED;
@@ -45,11 +45,11 @@ struct BarrierParams
 
 inline BarrierParams GetBarrierParams(TextureLayout oldLayout, TextureLayout newLayout)
 {
-    if(oldLayout == TextureLayout::eUndefined && newLayout == TextureLayout::eTransferDst)
+    if(oldLayout == TextureLayout::Undefined && newLayout == TextureLayout::TransferDst)
     {
         return {VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, 0, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT};
     }
-    if(oldLayout == TextureLayout::eTransferDst && newLayout == TextureLayout::ePresentSrc)
+    if(oldLayout == TextureLayout::TransferDst && newLayout == TextureLayout::PresentSrc)
     {
         return {VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0};
     }

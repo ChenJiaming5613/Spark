@@ -1,7 +1,6 @@
 #include "rhi.h"
 #include "vulkan/vk_context.h"
 #include "vulkan/vk_device.h"
-#include "vulkan/vk_swapchain.h"
 
 #include <utils/log.h>
 
@@ -11,12 +10,12 @@ ContextHandle CreateContext(const ContextDesc& desc)
 {
     switch(desc.api)
     {
-        case GraphicsAPI::eVulkan:
+        case GraphicsAPI::Vulkan:
             return vk::CreateContextVK(desc);
-        case GraphicsAPI::eD3D12:
+        case GraphicsAPI::D3D12:
             SPARK_LOG_ERROR("[RHI] D3D12 backend is not implemented yet");
             return nullptr;
-        case GraphicsAPI::eUnknown:
+        case GraphicsAPI::Unknown:
         default:
             SPARK_LOG_ERROR("[RHI] invalid GraphicsAPI");
             return nullptr;
@@ -32,7 +31,7 @@ DeviceHandle CreateDevice(const ContextHandle& context)
 
     switch(context->GetGraphicsAPI())
     {
-        case GraphicsAPI::eVulkan:
+        case GraphicsAPI::Vulkan:
             return vk::CreateDeviceVK(context);
         default:
             SPARK_LOG_ERROR("[RHI] unsupported graphics API for device creation");
@@ -49,7 +48,7 @@ SwapChainHandle CreateSwapChain(const DeviceHandle& device, const SwapChainDesc&
 
     switch(device->GetContext().GetGraphicsAPI())
     {
-        case GraphicsAPI::eVulkan:
+        case GraphicsAPI::Vulkan:
             return device->CreateSwapChain(desc);
         default:
             SPARK_LOG_ERROR("[RHI] unsupported graphics API for swapchain creation");

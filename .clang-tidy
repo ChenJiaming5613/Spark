@@ -53,7 +53,6 @@ CheckOptions:
   - { key: readability-identifier-naming.GlobalVariablePrefix,   value: g_         }
   - { key: readability-identifier-naming.StaticVariableCase,     value: camelBack  }
   - { key: readability-identifier-naming.StaticVariablePrefix,   value: s_         }  
-  - { key: readability-identifier-naming.EnumConstantPrefix,     value: e          }
   - { key: misc-non-private-member-variables-in-classes.IgnoreClassesWithAllMemberVariablesBeingPublic, value: '1' }
 
 FormatStyle: 'file'
