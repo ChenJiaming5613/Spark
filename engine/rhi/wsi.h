@@ -1,0 +1,61 @@
+#pragma once
+
+#include <vector>
+#include <volk.h>
+#include "context.h"
+#include "device.h"
+
+namespace spark::rhi {
+
+class WSIPlatform
+{
+public:
+    virtual ~WSIPlatform() = default;
+
+    virtual VkSurfaceKHR CreateSurface(VkInstance instance, VkPhysicalDevice physicalDevice) = 0;
+
+    virtual void DestroySurface(VkInstance instance, VkSurfaceKHR surface);
+
+    virtual std::vector<const char*> GetInstanceExtensions() = 0;
+
+    virtual std::vector<const char*> GetDeviceExtensions() { return {"VK_KHR_swapchain"}; }
+
+    virtual VkFormat GetPreferredSwapchainFormat() { return VK_FORMAT_B8G8R8A8_SRGB; }
+};
+
+class WSI
+{
+public:
+    WSI() = default;
+
+    ~WSI();
+
+    void SetWSIPlatform(WSIPlatform* wsiPlatform) { m_wsiPlatform = wsiPlatform; }
+
+    bool Init();
+
+    WSIPlatform& GetWSIPlatform() { return *m_wsiPlatform; }
+
+    Context& GetContext() { return *m_context; }
+
+    Device& GetDevice() { return *m_device; }
+
+    bool BeginFrame() {}
+
+    bool EndFrame() {}
+
+private:
+    bool InitContext();
+
+    bool InitDevice();
+
+    bool InitSurfaceAndSwapchain();
+
+    WSIPlatform*   m_wsiPlatform = nullptr;
+    ContextHandle  m_context;
+    DeviceHandle   m_device;
+    VkSurfaceKHR   m_surface   = VK_NULL_HANDLE;
+    VkSwapchainKHR m_swapchain = VK_NULL_HANDLE;
+};
+
+}  // namespace spark::rhi

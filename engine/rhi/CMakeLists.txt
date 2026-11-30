@@ -62,6 +62,12 @@ add_library(spark_rhi STATIC
     vulkan/vk_swapchain.cpp
     vulkan/vk_context.h
     vulkan/vk_context.cpp
+    wsi.h
+    wsi.cpp
+    context.h
+    context.cpp
+    device.h
+    device.cpp
 )
 
 target_include_directories(spark_rhi PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
