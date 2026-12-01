@@ -18,7 +18,7 @@ struct QueueInfo
 {
     QueueInfo();
     VkQueue  queues[static_cast<uint8_t>(QueueType::Count)];
-    uint32_t familyIndices[static_cast<uint8_t>(QueueType::Count)];
+    uint32_t queueFamilyIndices[static_cast<uint8_t>(QueueType::Count)];
 };
 
 struct DeviceFeatures

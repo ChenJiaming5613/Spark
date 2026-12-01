@@ -40,28 +40,6 @@ if(ANDROID)
 endif()
 
 add_library(spark_rhi STATIC
-    rhi.h
-    graphics_api.h
-    window.h
-    rhi_factory.cpp
-    vulkan/vk_common.h
-    vulkan/vk_conversion.h
-    vulkan/vk_device.h
-    vulkan/vk_device.cpp
-    vulkan/vk_commandlist.h
-    vulkan/vk_commandlist.cpp
-    vulkan/vk_texture.h
-    vulkan/vk_texture.cpp
-    vulkan/vk_fence.h
-    vulkan/vk_fence.cpp
-    vulkan/vk_semaphore.h
-    vulkan/vk_semaphore.cpp
-    vulkan/vk_queue.h
-    vulkan/vk_wsi.h
-    vulkan/vk_swapchain.h
-    vulkan/vk_swapchain.cpp
-    vulkan/vk_context.h
-    vulkan/vk_context.cpp
     wsi.h
     wsi.cpp
     context.h
@@ -70,6 +48,8 @@ add_library(spark_rhi STATIC
     device.cpp
     semaphore.h
     semaphore.cpp
+    command_pool.h
+    command_pool.cpp
 )
 
 target_include_directories(spark_rhi PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")

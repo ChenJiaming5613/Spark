@@ -1,4 +1,5 @@
 #include "device.h"
+#include <cstdint>
 
 namespace spark::rhi {
 
@@ -15,6 +16,14 @@ Device::PerFrame::PerFrame(Device* device, uint8_t frameIndex)
     : device(*device)
     , frameIndex(frameIndex)
 {
+    for(uint8_t i = 0; i < static_cast<uint8_t>(QueueType::Count); ++i)
+    {
+        commandPools[i].reserve(device->m_threadCount);
+        for(uint32_t j = 0; j < device->m_threadCount; ++j)
+        {
+            commandPools[i].emplace_back(device, device->GetQueueInfo().queueFamilyIndices[i]);
+        }
+    }
 }
 
 }  // namespace spark::rhi

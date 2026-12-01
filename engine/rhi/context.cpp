@@ -7,8 +7,8 @@ QueueInfo::QueueInfo()
 {
     for(uint8_t i = 0; i < static_cast<uint8_t>(QueueType::Count); ++i)
     {
-        queues[i]        = VK_NULL_HANDLE;
-        familyIndices[i] = VK_QUEUE_FAMILY_IGNORED;
+        queues[i]             = VK_NULL_HANDLE;
+        queueFamilyIndices[i] = VK_QUEUE_FAMILY_IGNORED;
     }
 }
 
