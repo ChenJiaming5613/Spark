@@ -4,6 +4,7 @@
 #include <volk.h>
 #include "context.h"
 #include "device.h"
+#include "semaphore.h"
 
 namespace spark::rhi {
 
@@ -51,11 +52,13 @@ private:
 
     bool InitSurfaceAndSwapchain();
 
-    WSIPlatform*   m_wsiPlatform = nullptr;
-    ContextHandle  m_context;
-    DeviceHandle   m_device;
-    VkSurfaceKHR   m_surface   = VK_NULL_HANDLE;
-    VkSwapchainKHR m_swapchain = VK_NULL_HANDLE;
+    WSIPlatform*                 m_wsiPlatform = nullptr;
+    ContextHandle                m_context;
+    DeviceHandle                 m_device;
+    VkSurfaceKHR                 m_surface   = VK_NULL_HANDLE;
+    VkSwapchainKHR               m_swapchain = VK_NULL_HANDLE;
+    std::vector<VkImage>         m_swapchainImages;
+    std::vector<SemaphoreHandle> m_renderFinishedSemaphores;
 };
 
 }  // namespace spark::rhi

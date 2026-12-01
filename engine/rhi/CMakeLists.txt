@@ -68,6 +68,8 @@ add_library(spark_rhi STATIC
     context.cpp
     device.h
     device.cpp
+    semaphore.h
+    semaphore.cpp
 )
 
 target_include_directories(spark_rhi PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")

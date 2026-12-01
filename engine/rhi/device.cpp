@@ -11,4 +11,10 @@ void Device::SetContext(const Context& context)
     m_queueInfo      = context.GetQueueInfo();
 }
 
+Device::PerFrame::PerFrame(Device* device, uint8_t frameIndex)
+    : device(*device)
+    , frameIndex(frameIndex)
+{
+}
+
 }  // namespace spark::rhi
