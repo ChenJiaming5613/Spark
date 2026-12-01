@@ -19,7 +19,7 @@ public:
 
     virtual std::vector<const char*> GetInstanceExtensions() = 0;
 
-    virtual std::vector<const char*> GetDeviceExtensions() { return {"VK_KHR_swapchain"}; }
+    virtual std::vector<const char*> GetDeviceExtensions() { return {VK_KHR_SWAPCHAIN_EXTENSION_NAME}; }
 
     virtual VkFormat GetPreferredSwapchainFormat() { return VK_FORMAT_B8G8R8A8_SRGB; }
 };

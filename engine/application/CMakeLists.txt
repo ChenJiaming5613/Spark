@@ -8,15 +8,15 @@ add_subdirectory("${SDL_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/SDL" EXCLUDE_F
 add_library(spark_application STATIC
         application.h
         application.cpp
-        sdl_window.h
-        sdl_window.cpp
+        application_sdl3.h
+        application_sdl3.cpp
 )
 
 target_include_directories(spark_application PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/..")
 
 target_link_libraries(spark_application PUBLIC
-    spark_rhi
-    spark_utils
-    SDL3::SDL3
-    Vulkan::Headers
+        spark_rhi
+        spark_utils
+        SDL3::SDL3
+        Vulkan::Headers
 )
