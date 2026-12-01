@@ -19,9 +19,6 @@
 [submodule "third_party/ShaderMake"]
 	path = third_party/ShaderMake
 	url = https://github.com/NVIDIA-RTX/ShaderMake.git
-[submodule "third_party/vk-bootstrap"]
-	path = third_party/vk-bootstrap
-	url = https://github.com/charles-lunarg/vk-bootstrap
 [submodule "third_party/catch2"]
 	path = third_party/catch2
 	url = https://github.com/catchorg/Catch2.git
