@@ -22,6 +22,7 @@ struct QueueInfo
     QueueInfo();
     std::array<VkQueue, static_cast<uint8_t>(QueueType::Count)>  queues{};
     std::array<uint32_t, static_cast<uint8_t>(QueueType::Count)> queueFamilyIndices{};
+    uint32_t                                                     presentableQueueMask = 0;
 };
 
 struct DeviceFeatures

@@ -8,6 +8,13 @@
 
 namespace spark::rhi {
 
+struct SurfaceInfo
+{
+    VkSurfaceCapabilitiesKHR        surfaceCapabilities;
+    std::vector<VkSurfaceFormatKHR> surfaceFormats;
+    std::vector<VkPresentModeKHR>   presentModes;
+};
+
 class WSIPlatform
 {
 public:
@@ -22,6 +29,10 @@ public:
     virtual std::vector<const char*> GetDeviceExtensions() { return {VK_KHR_SWAPCHAIN_EXTENSION_NAME}; }
 
     virtual VkFormat GetPreferredSwapchainFormat() { return VK_FORMAT_B8G8R8A8_SRGB; }
+
+    virtual uint32_t GetSurfaceWidth() = 0;
+
+    virtual uint32_t GetSurfaceHeight() = 0;
 };
 
 class WSI
@@ -50,7 +61,7 @@ private:
 
     bool InitDevice();
 
-    bool InitSurfaceAndSwapchain();
+    bool InitSwapchain();
 
     WSIPlatform*                 m_wsiPlatform = nullptr;
     ContextHandle                m_context;

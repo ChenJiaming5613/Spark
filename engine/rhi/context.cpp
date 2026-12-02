@@ -1,3 +1,5 @@
+#include <algorithm>
+#include <cstring>
 #include "context.h"
 #include "utils/log.h"
 
@@ -50,6 +52,87 @@ VKAPI_ATTR VkBool32 VKAPI_CALL DebugMessengerCallback(VkDebugUtilsMessageSeverit
     return VK_FALSE;
 }
 #endif
+
+bool CheckInstanceExtensionsSupport(const std::vector<const char*>& requiredInstanceExtensions)
+{
+    uint32_t extensionCount = 0;
+    if(vkEnumerateInstanceExtensionProperties(nullptr, &extensionCount, nullptr) != VK_SUCCESS)
+    {
+        SPARK_LOG_ERROR("[RHI] Failed to enumerate instance extension properties.");
+        return false;
+    }
+
+    std::vector<VkExtensionProperties> extensions(extensionCount);
+    if(extensionCount > 0)
+    {
+        if(vkEnumerateInstanceExtensionProperties(nullptr, &extensionCount, extensions.data()) != VK_SUCCESS)
+        {
+            SPARK_LOG_ERROR("[RHI] Failed to enumerate instance extension properties.");
+            return false;
+        }
+    }
+
+    for(const char* requiredExtension : requiredInstanceExtensions)
+    {
+        if(requiredExtension == nullptr)
+        {
+            SPARK_LOG_ERROR("[RHI] Required instance extension name is null.");
+            return false;
+        }
+
+        const bool supported =
+            std::any_of(extensions.begin(), extensions.end(), [requiredExtension](const VkExtensionProperties& extension) {
+                return std::strcmp(extension.extensionName, requiredExtension) == 0;
+            });
+        if(!supported)
+        {
+            SPARK_LOG_ERROR("[RHI] Required instance extension is not supported: {}.", requiredExtension);
+            return false;
+        }
+    }
+
+    return true;
+}
+
+bool CheckInstanceLayersSupport(const std::vector<const char*>& requiredInstanceLayers)
+{
+    uint32_t layerCount = 0;
+    if(vkEnumerateInstanceLayerProperties(&layerCount, nullptr) != VK_SUCCESS)
+    {
+        SPARK_LOG_ERROR("[RHI] Failed to enumerate instance layer properties.");
+        return false;
+    }
+
+    std::vector<VkLayerProperties> layers(layerCount);
+    if(layerCount > 0)
+    {
+        if(vkEnumerateInstanceLayerProperties(&layerCount, layers.data()) != VK_SUCCESS)
+        {
+            SPARK_LOG_ERROR("[RHI] Failed to enumerate instance layer properties.");
+            return false;
+        }
+    }
+
+    for(const char* requiredLayer : requiredInstanceLayers)
+    {
+        if(requiredLayer == nullptr)
+        {
+            SPARK_LOG_ERROR("[RHI] Required instance layer name is null.");
+            return false;
+        }
+
+        const bool supported = std::any_of(layers.begin(), layers.end(), [requiredLayer](const VkLayerProperties& layer) {
+            return std::strcmp(layer.layerName, requiredLayer) == 0;
+        });
+        if(!supported)
+        {
+            SPARK_LOG_ERROR("[RHI] Required instance layer is not supported: {}.", requiredLayer);
+            return false;
+        }
+    }
+
+    return true;
+}
 
 int32_t CalcPhysicalDeviceScore(VkPhysicalDevice physicalDevice, VkSurfaceKHR surface)
 {
@@ -169,6 +252,11 @@ bool Context::CreateInstance(const char* const* instanceExtensions, uint32_t ins
         .ppEnabledExtensionNames = extensions.data(),
     };
 
+    if(!CheckInstanceExtensionsSupport(extensions))
+    {
+        return false;
+    }
+
 #ifdef _DEBUG
     VkDebugUtilsMessengerCreateInfoEXT debugMessengerCreateInfo{
         .sType = VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CREATE_INFO_EXT,
@@ -184,6 +272,11 @@ bool Context::CreateInstance(const char* const* instanceExtensions, uint32_t ins
     createInfo.enabledLayerCount       = static_cast<uint32_t>(validationLayers.size());
     createInfo.ppEnabledLayerNames     = validationLayers.data();
     createInfo.pNext                   = &debugMessengerCreateInfo;
+
+    if(!CheckInstanceLayersSupport(validationLayers))
+    {
+        return false;
+    }
 #endif
 
     if(vkCreateInstance(&createInfo, nullptr, &m_instance) != VK_SUCCESS)
@@ -440,6 +533,7 @@ void Context::QueueCreationHelper::FillQueueInfo(VkDevice device, QueueInfo& que
     queueInfo.queueFamilyIndices = m_queueFamilyIndices;
     queueInfo.queues.fill(VK_NULL_HANDLE);
 
+    uint32_t presentableQueueMask = 0;
     for(uint8_t queueType = 0; queueType < QueueTypeCount; ++queueType)
     {
         const uint32_t queueFamilyIndex = m_queueFamilyIndices[queueType];
@@ -449,7 +543,16 @@ void Context::QueueCreationHelper::FillQueueInfo(VkDevice device, QueueInfo& que
         }
 
         vkGetDeviceQueue(device, queueFamilyIndex, m_queueIndices[queueType], &queueInfo.queues[queueType]);
+        VkBool32 supported = VK_FALSE;
+        if(m_surface != VK_NULL_HANDLE
+           && vkGetPhysicalDeviceSurfaceSupportKHR(m_physicalDevice, queueFamilyIndex, m_surface, &supported) == VK_SUCCESS
+           && supported == VK_TRUE)
+        {
+            presentableQueueMask |= 1U << queueType;
+        }
     }
+
+    queueInfo.presentableQueueMask = presentableQueueMask;
 }
 
 }  // namespace spark::rhi

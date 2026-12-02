@@ -11,10 +11,12 @@ namespace spark::application {
 class WSIPlatformSDL3 : public rhi::WSIPlatform
 {
 public:
-    ~WSIPlatformSDL3();
+    ~WSIPlatformSDL3() override;
     bool                     Init(const std::string& title, uint32_t width, uint32_t height);
     VkSurfaceKHR             CreateSurface(VkInstance instance) override;
     std::vector<const char*> GetInstanceExtensions() override;
+    uint32_t                 GetSurfaceWidth() override { return m_width; }
+    uint32_t                 GetSurfaceHeight() override { return m_height; }
 
 private:
     SDL_Window* m_window = nullptr;
