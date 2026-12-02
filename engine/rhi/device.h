@@ -1,6 +1,5 @@
 #pragma once
 
-#include <cstdint>
 #include <vector>
 #include <volk.h>
 #include "utils/intrusive.h"
@@ -36,8 +35,8 @@ private:
         Device& device;
         uint8_t frameIndex;
 
-        std::vector<CommandPool> commandPools[static_cast<uint8_t>(QueueType::Count)];
-        VkFence                  fences[static_cast<uint8_t>(QueueType::Count)];
+        std::array<std::vector<CommandPool>, QueueTypeCount> commandPools;
+        std::array<VkFence, QueueTypeCount>                  fences;
     };
 
 

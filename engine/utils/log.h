@@ -17,15 +17,15 @@ void ShutdownLog();
 #define SPARK_LOG_CRITICAL(...) SPDLOG_CRITICAL(__VA_ARGS__)
 
 #ifdef _DEBUG
-#define SPARK_ASSERT(x)                                                                                                \
+#define SPARK_ASSERT(...)                                                                                              \
     do                                                                                                                 \
     {                                                                                                                  \
-        if(!bool(x))                                                                                                   \
+        if(!bool(__VA_ARGS__))                                                                                         \
         {                                                                                                              \
-            SPARK_LOG_CRITICAL("Error at %s:%d.\n", __FILE__, __LINE__);                                               \
-            abort();                                                                                                   \
+            SPARK_LOG_CRITICAL("Error at {}:{}.", __FILE__, __LINE__);                                                 \
+            std::abort();                                                                                              \
         }                                                                                                              \
     } while(0)
 #else
-#define SPARK_ASSERT(x) ((void)0)
+#define SPARK_ASSERT(...) ((void)0)
 #endif

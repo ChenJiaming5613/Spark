@@ -87,14 +87,14 @@ private:
         void FillQueueInfo(VkDevice device, QueueInfo& queueInfo) const;
 
     private:
-        VkPhysicalDevice physicalDevice = VK_NULL_HANDLE;
-        VkSurfaceKHR     surface        = VK_NULL_HANDLE;
+        VkPhysicalDevice m_physicalDevice = VK_NULL_HANDLE;
+        VkSurfaceKHR     m_surface        = VK_NULL_HANDLE;
 
-        std::vector<VkQueueFamilyProperties> queueFamilyProperties;
-        std::vector<std::vector<float>>      queuePriorities;
+        std::vector<VkQueueFamilyProperties> m_queueFamilyProperties;
+        std::vector<std::vector<float>>      m_queuePriorities;
 
-        std::array<uint32_t, QueueTypeCount> queueFamilyIndices{};
-        std::array<uint32_t, QueueTypeCount> queueIndices{};  // queue index in queueFamily
+        std::array<uint32_t, QueueTypeCount> m_queueFamilyIndices{};
+        std::array<uint32_t, QueueTypeCount> m_queueIndices{};  // queue index in queueFamily
     };
 
 

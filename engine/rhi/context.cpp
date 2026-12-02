@@ -8,9 +8,104 @@ VKAPI_ATTR VkBool32 VKAPI_CALL DebugMessengerCallback(VkDebugUtilsMessageSeverit
                                                       const VkDebugUtilsMessengerCallbackDataEXT* pCallbackData,
                                                       void*                                       pUserData)
 {
+    static_cast<void>(pUserData);
+
+    if(pCallbackData == nullptr)
+    {
+        return VK_FALSE;
+    }
+
+    const char* messageIdName = pCallbackData->pMessageIdName != nullptr ? pCallbackData->pMessageIdName : "N/A";
+    const char* message       = pCallbackData->pMessage != nullptr ? pCallbackData->pMessage : "";
+
+    const char* messageTypeName = "General";
+    if((messageType & VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT) != 0)
+    {
+        messageTypeName = "Validation";
+    }
+    else if((messageType & VK_DEBUG_UTILS_MESSAGE_TYPE_PERFORMANCE_BIT_EXT) != 0)
+    {
+        messageTypeName = "Performance";
+    }
+
+    switch(messageSeverity)
+    {
+        case VK_DEBUG_UTILS_MESSAGE_SEVERITY_VERBOSE_BIT_EXT:
+            SPARK_LOG_TRACE("[RHI][{}][{}: {}] {}", messageTypeName, messageIdName, pCallbackData->messageIdNumber, message);
+            break;
+        case VK_DEBUG_UTILS_MESSAGE_SEVERITY_INFO_BIT_EXT:
+            SPARK_LOG_INFO("[RHI][{}][{}: {}] {}", messageTypeName, messageIdName, pCallbackData->messageIdNumber, message);
+            break;
+        case VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT:
+            SPARK_LOG_WARN("[RHI][{}][{}: {}] {}", messageTypeName, messageIdName, pCallbackData->messageIdNumber, message);
+            break;
+        case VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT:
+            SPARK_LOG_ERROR("[RHI][{}][{}: {}] {}", messageTypeName, messageIdName, pCallbackData->messageIdNumber, message);
+            break;
+        default:
+            SPARK_LOG_DEBUG("[RHI][{}][{}: {}] {}", messageTypeName, messageIdName, pCallbackData->messageIdNumber, message);
+            break;
+    }
+
     return VK_FALSE;
 }
 #endif
+
+int32_t CalcPhysicalDeviceScore(VkPhysicalDevice physicalDevice, VkSurfaceKHR surface)
+{
+    VkPhysicalDeviceProperties properties;
+    vkGetPhysicalDeviceProperties(physicalDevice, &properties);
+    if(properties.apiVersion < VK_API_VERSION_1_1)
+    {
+        return -1;
+    }
+
+    uint32_t queueFamilyCount = 0;
+    vkGetPhysicalDeviceQueueFamilyProperties(physicalDevice, &queueFamilyCount, nullptr);
+    std::vector<VkQueueFamilyProperties> queueFamilyProperties(queueFamilyCount);
+    vkGetPhysicalDeviceQueueFamilyProperties(physicalDevice, &queueFamilyCount, queueFamilyProperties.data());
+
+    bool supported = false;
+    for(uint32_t queueFamilyIndex = 0; queueFamilyIndex < queueFamilyCount; ++queueFamilyIndex)
+    {
+        if((queueFamilyProperties[queueFamilyIndex].queueFlags & VK_QUEUE_GRAPHICS_BIT) != 0)
+        {
+            VkBool32 surfaceSupport = VK_FALSE;
+            if(surface == VK_NULL_HANDLE
+               || (vkGetPhysicalDeviceSurfaceSupportKHR(physicalDevice, queueFamilyIndex, surface, &surfaceSupport) == VK_SUCCESS
+                   && surfaceSupport == VK_TRUE))
+            {
+                supported = true;
+                break;
+            }
+        }
+    }
+
+    if(!supported)
+    {
+        return -1;
+    }
+
+    int32_t deviceScore = 0;
+    switch(properties.deviceType)
+    {
+        case VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU:
+            deviceScore = 3;
+            break;
+        case VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU:
+            deviceScore = 2;
+            break;
+        case VK_PHYSICAL_DEVICE_TYPE_CPU:
+            deviceScore = 1;
+            break;
+        default:
+            deviceScore = 0;
+            break;
+    }
+
+    return deviceScore;
+}
+
 }  // namespace
 
 namespace spark::rhi {
@@ -109,7 +204,7 @@ bool Context::CreateInstance(const char* const* instanceExtensions, uint32_t ins
     }
 #endif
 
-    return false;
+    return true;
 }
 
 VkPhysicalDevice Context::PickPhysicalDevice(VkSurfaceKHR surface) const
@@ -133,55 +228,16 @@ VkPhysicalDevice Context::PickPhysicalDevice(VkSurfaceKHR surface) const
         return VK_NULL_HANDLE;
     }
 
-    uint32_t maxDeviceScore  = 0;
+    int32_t  maxDeviceScore  = 0;
     uint32_t bestDeviceIndex = deviceCount;
     for(uint32_t deviceIndex = 0; deviceIndex < deviceCount; ++deviceIndex)
     {
-        VkPhysicalDevice           physicalDevice = physicalDevices[deviceIndex];
-        VkPhysicalDeviceProperties properties;
-        vkGetPhysicalDeviceProperties(physicalDevice, &properties);
-        if(properties.apiVersion < VK_API_VERSION_1_1)
+        VkPhysicalDevice physicalDevice = physicalDevices[deviceIndex];
+
+        const int32_t deviceScore = CalcPhysicalDeviceScore(physicalDevice, surface);
+        if(deviceScore < 0)
         {
             continue;
-        }
-
-        uint32_t queueFamilyCount = 0;
-        vkGetPhysicalDeviceQueueFamilyProperties(physicalDevice, &queueFamilyCount, nullptr);
-        std::vector<VkQueueFamilyProperties> queueFamilyProperties(queueFamilyCount);
-        vkGetPhysicalDeviceQueueFamilyProperties(physicalDevice, &queueFamilyCount, queueFamilyProperties.data());
-
-        bool supported = false;
-        for(uint32_t queueFamilyIndex = 0; queueFamilyIndex < queueFamilyCount; ++queueFamilyIndex)
-        {
-            if((queueFamilyProperties[queueFamilyIndex].queueFlags & VK_QUEUE_GRAPHICS_BIT) != 0)
-            {
-                VkBool32 surfaceSupport = VK_FALSE;
-                if(surface == VK_NULL_HANDLE
-                   || (vkGetPhysicalDeviceSurfaceSupportKHR(physicalDevice, queueFamilyIndex, surface, &surfaceSupport) == VK_SUCCESS
-                       && surfaceSupport == VK_TRUE))
-                {
-                    supported = true;
-                    break;
-                }
-            }
-        }
-
-        if(!supported)
-        {
-            continue;
-        }
-
-        uint32_t deviceScore = 0;
-        switch(properties.deviceType)
-        {
-            case VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU:
-                deviceScore = 3;
-            case VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU:
-                deviceScore = 2;
-            case VK_PHYSICAL_DEVICE_TYPE_CPU:
-                deviceScore = 1;
-            default:
-                deviceScore = 0;
         }
 
         if(deviceScore > maxDeviceScore)
@@ -223,14 +279,14 @@ bool Context::CreateDevice(const char* const* deviceExtensions, uint32_t deviceE
         return false;
     }
 
-    // 优先选择非 Graphics 的 Compute 队列，再尝试其他空闲 Compute 队列
+    // Prefer a compute queue without graphics capability, then any other free compute queue; fall back to reusing the graphics queue.
     if(!queueCreationHelper.FindSuitableQueue(QueueType::Compute, VK_QUEUE_COMPUTE_BIT, VK_QUEUE_GRAPHICS_BIT, QueuePriority)
        && !queueCreationHelper.FindSuitableQueue(QueueType::Compute, VK_QUEUE_COMPUTE_BIT, 0, QueuePriority))
     {
         queueCreationHelper.ReuseQueue(QueueType::Compute, QueueType::Graphics);
     }
 
-    // 优先选择专用 Transfer 队列，再尝试非 Graphics 的空闲 Compute 队列
+    // Prefer a dedicated transfer queue, then a free compute queue without graphics capability; fall back to reusing the compute queue.
     if(!queueCreationHelper.FindSuitableQueue(QueueType::Transfer, VK_QUEUE_TRANSFER_BIT,
                                               VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT, QueuePriority)
        && !queueCreationHelper.FindSuitableQueue(QueueType::Transfer, VK_QUEUE_COMPUTE_BIT, VK_QUEUE_GRAPHICS_BIT, QueuePriority))
@@ -256,40 +312,65 @@ bool Context::CreateDevice(const char* const* deviceExtensions, uint32_t deviceE
     }
 
     volkLoadDevice(m_device);  // single device only
-    return false;
+
+    queueCreationHelper.FillQueueInfo(m_device, m_queueInfo);
+    return true;
 }
 
 
-void Context::DestroyDevice() {}
+void Context::DestroyDevice()
+{
+    if(m_device != VK_NULL_HANDLE)
+    {
+        vkDeviceWaitIdle(m_device);
+        vkDestroyDevice(m_device, nullptr);
+        m_device = VK_NULL_HANDLE;
+    }
+}
 
-void Context::DestroyInstance() {}
+void Context::DestroyInstance()
+{
+#ifdef _DEBUG
+    if(m_debugMessenger != VK_NULL_HANDLE)
+    {
+        vkDestroyDebugUtilsMessengerEXT(m_instance, m_debugMessenger, nullptr);
+        m_debugMessenger = VK_NULL_HANDLE;
+    }
+#endif
+
+    if(m_instance != VK_NULL_HANDLE)
+    {
+        vkDestroyInstance(m_instance, nullptr);
+        m_instance = VK_NULL_HANDLE;
+    }
+}
 
 Context::QueueCreationHelper::QueueCreationHelper(VkPhysicalDevice physicalDevice, VkSurfaceKHR surface)
-    : physicalDevice(physicalDevice)
-    , surface(surface)
+    : m_physicalDevice(physicalDevice)
+    , m_surface(surface)
 {
     uint32_t queueFamilyCount = 0;
     vkGetPhysicalDeviceQueueFamilyProperties(physicalDevice, &queueFamilyCount, nullptr);
-    queueFamilyProperties.resize(queueFamilyCount);
-    vkGetPhysicalDeviceQueueFamilyProperties(physicalDevice, &queueFamilyCount, queueFamilyProperties.data());
-    queueFamilyProperties.resize(queueFamilyCount);
+    m_queueFamilyProperties.resize(queueFamilyCount);
+    vkGetPhysicalDeviceQueueFamilyProperties(physicalDevice, &queueFamilyCount, m_queueFamilyProperties.data());
+    m_queueFamilyProperties.resize(queueFamilyCount);
 
-    queuePriorities.resize(queueFamilyCount);
-    queueFamilyIndices.fill(VK_QUEUE_FAMILY_IGNORED);
-    queueIndices.fill(0);
+    m_queuePriorities.resize(queueFamilyCount);
+    m_queueFamilyIndices.fill(VK_QUEUE_FAMILY_IGNORED);
+    m_queueIndices.fill(0);
 }
 
 bool Context::QueueCreationHelper::FindSuitableQueue(QueueType queueType, VkQueueFlags requiredFlags, VkQueueFlags ignoredFlags, float queuePriority)
 {
     SPARK_ASSERT(static_cast<std::size_t>(queueType) < QueueTypeCount);
-    SPARK_ASSERT(queueFamilyIndices[static_cast<std::size_t>(queueType)] == VK_QUEUE_FAMILY_IGNORED);
+    SPARK_ASSERT(m_queueFamilyIndices[static_cast<std::size_t>(queueType)] == VK_QUEUE_FAMILY_IGNORED);
 
-    const bool requiresPresent = surface != VK_NULL_HANDLE && (requiredFlags & VK_QUEUE_GRAPHICS_BIT) != 0;
+    const bool requiresPresent = m_surface != VK_NULL_HANDLE && (requiredFlags & VK_QUEUE_GRAPHICS_BIT) != 0;
 
-    for(uint32_t queueFamilyIndex = 0; queueFamilyIndex < queueFamilyProperties.size(); ++queueFamilyIndex)
+    for(uint32_t queueFamilyIndex = 0; queueFamilyIndex < m_queueFamilyProperties.size(); ++queueFamilyIndex)
     {
-        const auto& properties = queueFamilyProperties[queueFamilyIndex];
-        auto&       priorities = queuePriorities[queueFamilyIndex];
+        const auto& properties = m_queueFamilyProperties[queueFamilyIndex];
+        auto&       priorities = m_queuePriorities[queueFamilyIndex];
 
         if((properties.queueFlags & requiredFlags) != requiredFlags || (properties.queueFlags & ignoredFlags) != 0
            || priorities.size() >= properties.queueCount)
@@ -300,17 +381,19 @@ bool Context::QueueCreationHelper::FindSuitableQueue(QueueType queueType, VkQueu
         if(requiresPresent)
         {
             VkBool32 supported = VK_FALSE;
-            const VkResult result = vkGetPhysicalDeviceSurfaceSupportKHR(physicalDevice, queueFamilyIndex, surface, &supported);
 
-            if(result != VK_SUCCESS || supported == VK_FALSE)
+            if(const VkResult result = vkGetPhysicalDeviceSurfaceSupportKHR(m_physicalDevice, queueFamilyIndex, m_surface, &supported);
+               result != VK_SUCCESS || supported == VK_FALSE)
+            {
                 continue;
+            }
         }
 
         const auto queueIndex = static_cast<uint32_t>(priorities.size());
         priorities.push_back(queuePriority);
 
-        queueFamilyIndices[static_cast<std::size_t>(queueType)] = queueFamilyIndex;
-        queueIndices[static_cast<std::size_t>(queueType)]       = queueIndex;
+        m_queueFamilyIndices[static_cast<std::size_t>(queueType)] = queueFamilyIndex;
+        m_queueIndices[static_cast<std::size_t>(queueType)]       = queueIndex;
         return true;
     }
 
@@ -323,20 +406,20 @@ void Context::QueueCreationHelper::ReuseQueue(QueueType target, QueueType source
     const auto sourceIndex = static_cast<std::size_t>(source);
 
     SPARK_ASSERT(targetIndex < QueueTypeCount && sourceIndex < QueueTypeCount);
-    SPARK_ASSERT(queueFamilyIndices[targetIndex] == VK_QUEUE_FAMILY_IGNORED);
-    SPARK_ASSERT(queueFamilyIndices[sourceIndex] != VK_QUEUE_FAMILY_IGNORED);
+    SPARK_ASSERT(m_queueFamilyIndices[targetIndex] == VK_QUEUE_FAMILY_IGNORED);
+    SPARK_ASSERT(m_queueFamilyIndices[sourceIndex] != VK_QUEUE_FAMILY_IGNORED);
 
-    queueFamilyIndices[targetIndex] = queueFamilyIndices[sourceIndex];
-    queueIndices[targetIndex]       = queueIndices[sourceIndex];
+    m_queueFamilyIndices[targetIndex] = m_queueFamilyIndices[sourceIndex];
+    m_queueIndices[targetIndex]       = m_queueIndices[sourceIndex];
 }
 
 std::vector<VkDeviceQueueCreateInfo> Context::QueueCreationHelper::MakeQueueCreateInfos() const
 {
     std::vector<VkDeviceQueueCreateInfo> queueCreateInfos;
 
-    for(uint32_t queueFamilyIndex = 0; queueFamilyIndex < queuePriorities.size(); ++queueFamilyIndex)
+    for(uint32_t queueFamilyIndex = 0; queueFamilyIndex < m_queuePriorities.size(); ++queueFamilyIndex)
     {
-        const auto& priorities = queuePriorities[queueFamilyIndex];
+        const auto& priorities = m_queuePriorities[queueFamilyIndex];
         if(priorities.empty())
         {
             continue;
@@ -354,18 +437,18 @@ std::vector<VkDeviceQueueCreateInfo> Context::QueueCreationHelper::MakeQueueCrea
 
 void Context::QueueCreationHelper::FillQueueInfo(VkDevice device, QueueInfo& queueInfo) const
 {
-    queueInfo.queueFamilyIndices = queueFamilyIndices;
+    queueInfo.queueFamilyIndices = m_queueFamilyIndices;
     queueInfo.queues.fill(VK_NULL_HANDLE);
 
     for(uint8_t queueType = 0; queueType < QueueTypeCount; ++queueType)
     {
-        const uint32_t queueFamilyIndex = queueFamilyIndices[queueType];
+        const uint32_t queueFamilyIndex = m_queueFamilyIndices[queueType];
         if(queueFamilyIndex == VK_QUEUE_FAMILY_IGNORED)
         {
             continue;
         }
 
-        vkGetDeviceQueue(device, queueFamilyIndex, queueIndices[queueType], &queueInfo.queues[queueType]);
+        vkGetDeviceQueue(device, queueFamilyIndex, m_queueIndices[queueType], &queueInfo.queues[queueType]);
     }
 }
 

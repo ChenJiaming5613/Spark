@@ -1,5 +1,4 @@
 #include "device.h"
-#include <cstdint>
 
 namespace spark::rhi {
 
@@ -25,5 +24,7 @@ Device::PerFrame::PerFrame(Device* device, uint8_t frameIndex)
         }
     }
 }
+
+Device::PerFrame::~PerFrame() {}
 
 }  // namespace spark::rhi

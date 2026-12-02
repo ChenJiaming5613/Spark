@@ -35,7 +35,7 @@ public:
 
     bool Init();
 
-    WSIPlatform& GetWSIPlatform() { return *m_wsiPlatform; }
+    WSIPlatform& GetWSIPlatform() const { return *m_wsiPlatform; }
 
     Context& GetContext() { return *m_context; }
 
