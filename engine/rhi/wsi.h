@@ -13,7 +13,7 @@ class WSIPlatform
 public:
     virtual ~WSIPlatform() = default;
 
-    virtual VkSurfaceKHR CreateSurface(VkInstance instance, VkPhysicalDevice physicalDevice) = 0;
+    virtual VkSurfaceKHR CreateSurface(VkInstance instance) = 0;
 
     virtual void DestroySurface(VkInstance instance, VkSurfaceKHR surface);
 

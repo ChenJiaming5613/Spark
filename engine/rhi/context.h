@@ -97,7 +97,6 @@ private:
         std::array<uint32_t, QueueTypeCount> m_queueIndices{};  // queue index in queueFamily
     };
 
-
     VkApplicationInfo m_applicationInfo{
         .sType              = VK_STRUCTURE_TYPE_APPLICATION_INFO,
         .pNext              = nullptr,

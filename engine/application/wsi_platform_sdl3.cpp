@@ -1,4 +1,4 @@
-#include "application_sdl3.h"
+#include "wsi_platform_sdl3.h"
 
 #include "utils/log.h"
 
@@ -6,6 +6,16 @@
 #include <SDL3/SDL_vulkan.h>
 
 namespace spark::application {
+
+WSIPlatformSDL3::~WSIPlatformSDL3()
+{
+    if(m_window != nullptr)
+    {
+        SDL_DestroyWindow(m_window);
+    }
+
+    SDL_Quit();
+}
 
 bool WSIPlatformSDL3::Init(const std::string& title, uint32_t width, uint32_t height)
 {
@@ -32,11 +42,12 @@ bool WSIPlatformSDL3::Init(const std::string& title, uint32_t width, uint32_t he
     return true;
 }
 
-VkSurfaceKHR WSIPlatformSDL3::CreateSurface(VkInstance instance, VkPhysicalDevice physicalDevice)
+VkSurfaceKHR WSIPlatformSDL3::CreateSurface(VkInstance instance)
 {
     VkSurfaceKHR surface = VK_NULL_HANDLE;
     if(!SDL_Vulkan_CreateSurface(m_window, instance, nullptr, &surface))
     {
+        SPARK_LOG_ERROR("Failed to create SDL surface.");
         return VK_NULL_HANDLE;
     }
 

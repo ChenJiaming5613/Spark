@@ -11,8 +11,9 @@ namespace spark::application {
 class WSIPlatformSDL3 : public rhi::WSIPlatform
 {
 public:
+    ~WSIPlatformSDL3();
     bool                     Init(const std::string& title, uint32_t width, uint32_t height);
-    VkSurfaceKHR             CreateSurface(VkInstance instance, VkPhysicalDevice physicalDevice) override;
+    VkSurfaceKHR             CreateSurface(VkInstance instance) override;
     std::vector<const char*> GetInstanceExtensions() override;
 
 private:

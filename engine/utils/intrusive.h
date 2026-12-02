@@ -213,7 +213,7 @@ private:
 template <typename T, typename... P>
 IntrusivePtr<T> MakeHandle(P&&... p)
 {
-    return DerivedIntrusivePtrType<T>(new T(std::forward<P>(p)...));
+    return IntrusivePtr<T>(new T(std::forward<P>(p)...));
 }
 
 template <typename Base, typename Derived, typename... P>
