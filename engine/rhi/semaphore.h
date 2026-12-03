@@ -17,9 +17,12 @@ class Semaphore : public IntrusivePtrEnabled<Semaphore, SemaphoreDeleter, MultiT
 public:
     friend struct SemaphoreDeleter;
 
+    const VkSemaphore& GetSemaphore() const { return m_semaphore; }
+
     ~Semaphore();
 
 private:
+    friend class Device;
     Device*            m_device;
     VkSemaphore        m_semaphore     = VK_NULL_HANDLE;
     VkSemaphoreTypeKHR m_semaphoreType = VK_SEMAPHORE_TYPE_BINARY_KHR;

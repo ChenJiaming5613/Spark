@@ -5,27 +5,22 @@
 
 namespace {
 
-void QuerySurfaceInfo(VkPhysicalDevice device, VkSurfaceKHR surface, spark::rhi::SurfaceInfo& surfaceInfo)
+bool QuerySurfaceInfo(VkPhysicalDevice device, VkSurfaceKHR surface, spark::rhi::SurfaceInfo& info)
 {
-    vkGetPhysicalDeviceSurfaceCapabilitiesKHR(device, surface, &surfaceInfo.surfaceCapabilities);
-
-    uint32_t formatCount = 0;
-    vkGetPhysicalDeviceSurfaceFormatsKHR(device, surface, &formatCount, nullptr);
-
-    if(formatCount != 0)
-    {
-        surfaceInfo.surfaceFormats.resize(formatCount);
-        vkGetPhysicalDeviceSurfaceFormatsKHR(device, surface, &formatCount, surfaceInfo.surfaceFormats.data());
-    }
-
-    uint32_t presentModeCount = 0;
-    vkGetPhysicalDeviceSurfacePresentModesKHR(device, surface, &presentModeCount, nullptr);
-
-    if(presentModeCount != 0)
-    {
-        surfaceInfo.presentModes.resize(presentModeCount);
-        vkGetPhysicalDeviceSurfacePresentModesKHR(device, surface, &presentModeCount, surfaceInfo.presentModes.data());
-    }
+    uint32_t formats = 0;
+    uint32_t modes   = 0;
+    if(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(device, surface, &info.surfaceCapabilities) != VK_SUCCESS
+       || vkGetPhysicalDeviceSurfaceFormatsKHR(device, surface, &formats, nullptr) != VK_SUCCESS || !formats
+       || vkGetPhysicalDeviceSurfacePresentModesKHR(device, surface, &modes, nullptr) != VK_SUCCESS || !modes)
+        return false;
+    info.surfaceFormats.resize(formats);
+    info.presentModes.resize(modes);
+    if(vkGetPhysicalDeviceSurfaceFormatsKHR(device, surface, &formats, info.surfaceFormats.data()) != VK_SUCCESS
+       || vkGetPhysicalDeviceSurfacePresentModesKHR(device, surface, &modes, info.presentModes.data()) != VK_SUCCESS)
+        return false;
+    info.surfaceFormats.resize(formats);
+    info.presentModes.resize(modes);
+    return formats && modes;
 }
 
 VkSurfaceFormatKHR ChooseSurfaceFormat(const std::vector<VkSurfaceFormatKHR>& availableSurfaceFormats)
@@ -79,7 +74,26 @@ void WSIPlatform::DestroySurface(VkInstance instance, VkSurfaceKHR surface)
 
 WSI::~WSI()
 {
-    vkDestroySwapchainKHR(m_context->GetDevice(), m_swapchain, nullptr);
+    if(m_device)
+    {
+        auto device = m_device->GetDevice();
+        // An acquired image may have no rendering submission on the error path.
+        if(m_device->m_acquireSemaphore)
+        {
+            VkPipelineStageFlags stage = VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT;
+            VkSubmitInfo         wait{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+            wait.waitSemaphoreCount = 1;
+            wait.pWaitSemaphores    = &m_device->m_acquireSemaphore->GetSemaphore();
+            wait.pWaitDstStageMask  = &stage;
+            if(vkQueueSubmit(m_device->GetQueueInfo().queues[static_cast<size_t>(QueueType::Graphics)], 1, &wait, VK_NULL_HANDLE) != VK_SUCCESS)
+                SPARK_LOG_ERROR("Failed to drain acquire semaphore.");
+        }
+        if(vkDeviceWaitIdle(device) != VK_SUCCESS)
+            SPARK_LOG_ERROR("Failed to wait for device during cleanup.");
+        m_device->DeinitSwapchain();
+        vkDestroySwapchainKHR(device, m_swapchain, nullptr);
+        m_presentWaitSemaphores.clear();
+    }
 
     m_device.Reset();
 
@@ -112,6 +126,63 @@ bool WSI::Init()
     return true;
 }
 
+bool WSI::BeginFrame()
+{
+    if(m_swapchain == VK_NULL_HANDLE || m_device->m_swapchainImageIndex != UINT32_MAX)
+    {
+        return false;
+    }
+
+    m_device->NextFrameContext();
+    if(!m_device->m_frameReady)
+        return false;
+
+    SemaphoreHandle acquireSemaphore = m_device->RequestSemaphore(VK_SEMAPHORE_TYPE_BINARY_KHR);
+    if(!acquireSemaphore)
+    {
+        return false;
+    }
+
+    VkResult result = vkAcquireNextImageKHR(m_device->GetDevice(), m_swapchain, UINT64_MAX,
+                                            acquireSemaphore->GetSemaphore(), VK_NULL_HANDLE, &m_swapchainImageIndex);
+    if(result != VK_SUCCESS && result != VK_SUBOPTIMAL_KHR)
+    {
+        SPARK_LOG_ERROR("[RHI] Swapchain acquire failed ({})", static_cast<int>(result));
+        return false;
+    }
+    m_device->SetAcquireSemaphore(m_swapchainImageIndex, std::move(acquireSemaphore));
+    return true;
+}
+
+bool WSI::EndFrame()
+{
+    if(m_swapchain == VK_NULL_HANDLE)
+        return false;
+
+    auto release = m_device->ConsumeReleaseSemaphore();
+    if(!release)
+        return false;
+
+    // Keep the handle even when present fails. Teardown drains the queue before releasing it.
+    auto& presentWait = m_presentWaitSemaphores[m_swapchainImageIndex];
+    presentWait       = std::move(release);
+
+    VkPresentInfoKHR presentInfo{.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};
+    presentInfo.waitSemaphoreCount = 1;
+    presentInfo.pWaitSemaphores    = &presentWait->GetSemaphore();
+    presentInfo.swapchainCount     = 1;
+    presentInfo.pSwapchains        = &m_swapchain;
+    presentInfo.pImageIndices      = &m_swapchainImageIndex;
+    VkResult result = vkQueuePresentKHR(m_device->GetQueueInfo().queues[static_cast<uint8_t>(QueueType::Graphics)], &presentInfo);
+    if(result == VK_SUCCESS || result == VK_SUBOPTIMAL_KHR)
+    {
+        return true;
+    }
+
+    SPARK_LOG_ERROR("[RHI] Swapchain present failed ({})", static_cast<int>(result));
+    return false;
+}
+
 bool WSI::InitContext()
 {
     SPARK_ASSERT(m_wsiPlatform != nullptr);
@@ -124,6 +195,11 @@ bool WSI::InitContext()
     }
 
     m_surface = m_wsiPlatform->CreateSurface(m_context->GetInstance());
+
+    if(m_surface == VK_NULL_HANDLE)
+    {
+        return false;
+    }
 
     if(!m_context->InitDevice(deviceExtensions.data(), deviceExtensions.size(), m_surface))
     {
@@ -149,7 +225,8 @@ bool WSI::InitSwapchain()
     SPARK_ASSERT(m_device);
 
     SurfaceInfo surfaceInfo;
-    QuerySurfaceInfo(m_context->GetPhysicalDevice(), m_surface, surfaceInfo);
+    if(!QuerySurfaceInfo(m_context->GetPhysicalDevice(), m_surface, surfaceInfo))
+        return false;
     const VkSurfaceFormatKHR surfaceFormat = ChooseSurfaceFormat(surfaceInfo.surfaceFormats);
     const VkPresentModeKHR   presentMode   = ChoosePresentMode(surfaceInfo.presentModes);
     const VkExtent2D         surfaceExtent =
@@ -175,7 +252,8 @@ bool WSI::InitSwapchain()
     createInfo.imageUsage       = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
     createInfo.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
     createInfo.preTransform     = surfaceInfo.surfaceCapabilities.currentTransform;
-    createInfo.compositeAlpha   = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
+    auto alpha                  = surfaceInfo.surfaceCapabilities.supportedCompositeAlpha;
+    createInfo.compositeAlpha   = static_cast<VkCompositeAlphaFlagBitsKHR>(alpha & (~alpha + 1u));
     createInfo.presentMode      = presentMode;
     createInfo.clipped          = VK_TRUE;
     createInfo.oldSwapchain     = oldSwapchain;
@@ -187,11 +265,16 @@ bool WSI::InitSwapchain()
         return false;
     }
 
-    vkGetSwapchainImagesKHR(m_context->GetDevice(), m_swapchain, &imageCount, nullptr);
-    m_swapchainImages.resize(imageCount);
-    m_renderFinishedSemaphores.resize(imageCount);
-    vkGetSwapchainImagesKHR(m_context->GetDevice(), m_swapchain, &imageCount, m_swapchainImages.data());
-
+    auto device = m_device->GetDevice();
+    if(vkGetSwapchainImagesKHR(device, m_swapchain, &imageCount, nullptr) != VK_SUCCESS || !imageCount)
+        return false;
+    std::vector<VkImage> images(imageCount);
+    if(vkGetSwapchainImagesKHR(device, m_swapchain, &imageCount, images.data()) != VK_SUCCESS)
+        return false;
+    images.resize(imageCount);
+    if(!m_device->InitSwapchain(images, surfaceExtent, surfaceFormat.format, createInfo.preTransform, createInfo.imageUsage))
+        return false;
+    m_presentWaitSemaphores.resize(imageCount);
     return true;
 }
 

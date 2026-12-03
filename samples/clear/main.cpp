@@ -1,60 +1,56 @@
-#include <application/application.h>
-#include <rhi.h>
-
-#include <cstdint>
+#include <numbers>
+#include <cmath>
+#include "application/application.h"
+#include "rhi/wsi.h"
 
 namespace {
-
-constexpr uint32_t WindowWidth  = 640;
-constexpr uint32_t WindowHeight = 480;
-
-spark::application::ApplicationDesc CreateAppDesc()
-{
-    spark::application::ApplicationDesc desc;
-    desc.windowDesc.title  = "Spark Sample: Clear";
-    desc.windowDesc.width  = WindowWidth;
-    desc.windowDesc.height = WindowHeight;
-    return desc;
-}
 
 class ClearApp final : public spark::application::Application
 {
 public:
-    ClearApp()
-        : Application(CreateAppDesc())
-    {
-    }
+    std::string GetName() override { return "Spark Sample: Clear"; }
+    uint32_t    GetDefaultWidth() override { return 640; }
+    uint32_t    GetDefaultHeight() override { return 480; }
 
 protected:
-    void RenderFrame(double) override
+    bool RenderFrame(double, double elapsedTime) override
     {
-        spark::rhi::IDevice* device = GetDevice();
-        spark::rhi::Frame&   frame  = GetCurrentFrame();
-
-        auto cmd = device->RequestCommandList();
-        if(cmd.Get() == nullptr)
+        auto& device = GetWSI().GetDevice();
+        auto  cmd    = device.RequestCommandBuffer();
+        if(!cmd)
         {
-            return;
+            return false;
         }
 
-        cmd->Open();
-        cmd->TransitionTextureLayout(*frame.texture, frame.layout, spark::rhi::TextureLayout::TransferDst);
-        cmd->ClearColorTexture(*frame.texture, {.r = 1.0F, .g = 1.0F, .b = 0.4F, .a = 1.0F});
-        cmd->TransitionTextureLayout(*frame.texture, spark::rhi::TextureLayout::TransferDst, spark::rhi::TextureLayout::PresentSrc);
-        cmd->Close();
+        auto pass          = device.GetSwapchainRenderPass(spark::rhi::SwapchainRenderPassType::ColorOnly);
+        pass.clearColor[0] = CalcClearColor(elapsedTime);
+        if(!cmd->BeginRenderPass(pass))
+            return false;
+        cmd->EndRenderPass();
+        return device.Submit(cmd);
+    }
 
-        frame.layout = spark::rhi::TextureLayout::PresentSrc;
-        device->Submit(cmd);
+private:
+    static VkClearColorValue CalcClearColor(double elapsedTime)
+    {
+        constexpr double  CycleSeconds = 6.0;
+        constexpr double  Turn         = 2.0 * std::numbers::pi;
+        const double      phase        = Turn * elapsedTime / CycleSeconds;
+        VkClearColorValue clearColor{};
+        for(uint32_t channel = 0; channel < 3; ++channel)
+        {
+            clearColor.float32[channel] = static_cast<float>(0.5F + (0.5F * std::sin(phase + (channel * Turn / 3.0F))));
+        }
+
+        clearColor.float32[3] = 1.0F;
+        return clearColor;
     }
 };
 
-int SparkMain(int argc, char* argv[])
+int SparkMain(int, char**)
 {
-    (void)argc;
-    (void)argv;
-
     ClearApp app;
-    return app.Run();
+    return app.Run() ? 0 : 1;
 }
 
 }  // namespace

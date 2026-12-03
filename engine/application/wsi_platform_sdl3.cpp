@@ -42,6 +42,20 @@ bool WSIPlatformSDL3::Init(const std::string& title, uint32_t width, uint32_t he
     return true;
 }
 
+bool WSIPlatformSDL3::PollEvents()
+{
+    SDL_Event event;
+    while(SDL_PollEvent(&event))
+    {
+        if(event.type == SDL_EVENT_QUIT || event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED)
+        {
+            return false;
+        }
+    }
+
+    return true;
+}
+
 VkSurfaceKHR WSIPlatformSDL3::CreateSurface(VkInstance instance)
 {
     VkSurfaceKHR surface = VK_NULL_HANDLE;

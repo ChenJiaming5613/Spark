@@ -12,7 +12,8 @@ class WSIPlatformSDL3 : public rhi::WSIPlatform
 {
 public:
     ~WSIPlatformSDL3() override;
-    bool                     Init(const std::string& title, uint32_t width, uint32_t height);
+    bool                     Init(const std::string& title, uint32_t width, uint32_t height) override;
+    bool                     PollEvents() override;
     VkSurfaceKHR             CreateSurface(VkInstance instance) override;
     std::vector<const char*> GetInstanceExtensions() override;
     uint32_t                 GetSurfaceWidth() override { return m_width; }

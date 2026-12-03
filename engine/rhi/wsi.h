@@ -1,5 +1,6 @@
 #pragma once
 
+#include <string>
 #include <vector>
 #include <volk.h>
 #include "context.h"
@@ -19,6 +20,10 @@ class WSIPlatform
 {
 public:
     virtual ~WSIPlatform() = default;
+
+    virtual bool Init(const std::string& title, uint32_t width, uint32_t height) = 0;
+
+    virtual bool PollEvents() = 0;
 
     virtual VkSurfaceKHR CreateSurface(VkInstance instance) = 0;
 
@@ -52,9 +57,9 @@ public:
 
     Device& GetDevice() { return *m_device; }
 
-    bool BeginFrame() {}
+    bool BeginFrame();
 
-    bool EndFrame() {}
+    bool EndFrame();
 
 private:
     bool InitContext();
@@ -68,8 +73,7 @@ private:
     DeviceHandle                 m_device;
     VkSurfaceKHR                 m_surface   = VK_NULL_HANDLE;
     VkSwapchainKHR               m_swapchain = VK_NULL_HANDLE;
-    std::vector<VkImage>         m_swapchainImages;
-    std::vector<SemaphoreHandle> m_renderFinishedSemaphores;
+    std::vector<SemaphoreHandle> m_presentWaitSemaphores;
     uint32_t                     m_swapchainImageIndex = 0;
 };
 

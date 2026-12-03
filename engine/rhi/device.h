@@ -1,12 +1,14 @@
 #pragma once
 
 #include <memory>
+#include <span>
 #include <vector>
 #include <volk.h>
 #include "utils/intrusive.h"
 #include "context.h"
 #include "command_pool.h"
 #include "command_buffer.h"
+#include "image.h"
 #include "semaphore.h"
 
 namespace spark::rhi {
@@ -33,13 +35,37 @@ public:
 
     SemaphoreHandle RequestSemaphore(VkSemaphoreTypeKHR semaphoreType);
 
-    void SetAcquireSemaphore(uint32_t swapchainImageIndex, Semaphore acquireSemaphore);
+    const ImageView& GetSwapchainView() const;
+    RenderPassInfo   GetSwapchainRenderPass(SwapchainRenderPassType type) const;
 
     CommandBufferHandle RequestCommandBuffer(CommandBufferType commandBufferType = CommandBufferType::Generic);
 
-    void Submit(CommandBufferHandle& cmd);
+    bool Submit(CommandBufferHandle& cmd);
 
 private:
+    friend class WSI;
+    friend class CommandBuffer;
+    bool InitSwapchain(std::span<const VkImage> images, VkExtent2D extent, VkFormat format, VkSurfaceTransformFlagBitsKHR transform, VkImageUsageFlags usage);
+    void            DeinitSwapchain();
+    void            SetAcquireSemaphore(uint32_t imageIndex, SemaphoreHandle acquire);
+    SemaphoreHandle ConsumeReleaseSemaphore();
+    VkRenderPass    RequestRenderPass(const RenderPassInfo& info);
+    VkFramebuffer   RequestFramebuffer(const RenderPassInfo& info);
+
+    struct Backbuffer
+    {
+        ImageHandle     image;
+        VkFramebuffer   framebuffer = VK_NULL_HANDLE;
+        SemaphoreHandle release;
+    };
+
+    std::vector<Backbuffer> m_backbuffers;
+    VkRenderPass            m_swapchainRenderPass = VK_NULL_HANDLE;
+    uint32_t                m_swapchainImageIndex = UINT32_MAX;
+    SemaphoreHandle         m_acquireSemaphore;
+    SemaphoreHandle         m_releaseSemaphore;
+    uint64_t                m_frameSerial = 0;
+
     struct FrameContext
     {
         FrameContext(Device* device, uint32_t frameContextIndex);
@@ -47,13 +73,15 @@ private:
         FrameContext(const FrameContext&)            = delete;
         FrameContext& operator=(const FrameContext&) = delete;
 
-        void Begin();
+        bool Begin();
 
         Device&  device;
         uint32_t frameContextIndex;
 
         std::array<std::vector<CommandPool>, QueueTypeCount> commandPools;
-        std::array<VkFence, QueueTypeCount>                  fences;
+        VkFence                                              fence   = VK_NULL_HANDLE;
+        bool                                                 pending = false;
+        SemaphoreHandle                                      waitedAcquire;
     };
 
     FrameContext& GetFrameContext() const;
@@ -64,6 +92,7 @@ private:
     const Context*   m_context        = nullptr;
     QueueInfo        m_queueInfo;
 
+    bool                                       m_frameReady  = false;
     uint32_t                                   m_threadCount = 1;
     std::vector<std::unique_ptr<FrameContext>> m_frameContexts;
     uint32_t                                   m_frameContextIndex = 0;

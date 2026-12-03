@@ -21,9 +21,9 @@ public:
 
     VkCommandBuffer RequestCommandBuffer();
 
-    void Reset();
+    [[nodiscard]] bool Reset();
 
-    void Clear();
+    [[nodiscard]] bool Clear();
 
 private:
     Device*                      m_device;

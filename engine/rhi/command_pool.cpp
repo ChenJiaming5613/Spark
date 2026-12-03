@@ -16,7 +16,10 @@ CommandPool::CommandPool(Device* device, uint32_t queueFamilyIndex)
 
     if(queueFamilyIndex != VK_QUEUE_FAMILY_IGNORED)
     {
-        vkCreateCommandPool(m_device->GetDevice(), &createInfo, nullptr, &m_commandPool);
+        if(vkCreateCommandPool(m_device->GetDevice(), &createInfo, nullptr, &m_commandPool) != VK_SUCCESS)
+        {
+            SPARK_LOG_ERROR("[RHI] Failed to create command pool.");
+        }
     }
 };
 
@@ -43,7 +46,6 @@ CommandPool& CommandPool::operator=(CommandPool&& other) noexcept
 {
     if(this != &other)
     {
-        m_device = other.m_device;
         if(!m_commandBuffers.empty())
         {
             vkFreeCommandBuffers(m_device->GetDevice(), m_commandPool, static_cast<uint32_t>(m_commandBuffers.size()),
@@ -54,6 +56,7 @@ CommandPool& CommandPool::operator=(CommandPool&& other) noexcept
 
         m_commandPool = VK_NULL_HANDLE;
         m_commandBuffers.clear();
+        m_device = other.m_device;
         std::swap(m_commandPool, other.m_commandPool);
         std::swap(m_commandBuffers, other.m_commandBuffers);
         m_commandBufferIndex       = other.m_commandBufferIndex;
@@ -64,7 +67,11 @@ CommandPool& CommandPool::operator=(CommandPool&& other) noexcept
 
 VkCommandBuffer CommandPool::RequestCommandBuffer()
 {
-    SPARK_ASSERT(m_commandPool != VK_NULL_HANDLE);
+    if(m_commandPool == VK_NULL_HANDLE)
+    {
+        return VK_NULL_HANDLE;
+    }
+
     if(m_commandBufferIndex < m_commandBuffers.size())
     {
         return m_commandBuffers[m_commandBufferIndex++];
@@ -78,31 +85,46 @@ VkCommandBuffer CommandPool::RequestCommandBuffer()
         .commandBufferCount = 1,
     };
 
-    vkAllocateCommandBuffers(m_device->GetDevice(), &allocInfo, &commandBuffer);
+    if(vkAllocateCommandBuffers(m_device->GetDevice(), &allocInfo, &commandBuffer) != VK_SUCCESS)
+    {
+        return VK_NULL_HANDLE;
+    }
+
     m_commandBuffers.push_back(commandBuffer);
     m_commandBufferIndex++;
     return commandBuffer;
 }
 
-void CommandPool::Reset()
+bool CommandPool::Reset()
 {
-    if(m_commandPool == VK_NULL_HANDLE)
-        return;
-
-    if(m_commandBufferIndex > 0)
+    if(m_commandPool == VK_NULL_HANDLE || m_commandBufferIndex == 0)
     {
-        vkResetCommandPool(m_device->GetDevice(), m_commandPool, 0);
+        return true;
+    }
+
+    if(vkResetCommandPool(m_device->GetDevice(), m_commandPool, 0) != VK_SUCCESS)
+    {
+        SPARK_LOG_ERROR("[RHI] Failed to reset command pool.");
+        return false;
     }
 
     m_commandBufferIndex = 0;
+    return true;
 }
 
-void CommandPool::Clear()
+bool CommandPool::Clear()
 {
     if(m_commandPool == VK_NULL_HANDLE)
-        return;
+    {
+        return true;
+    }
 
-    vkResetCommandPool(m_device->GetDevice(), m_commandPool, VK_COMMAND_POOL_RESET_RELEASE_RESOURCES_BIT);
+    if(vkResetCommandPool(m_device->GetDevice(), m_commandPool, VK_COMMAND_POOL_RESET_RELEASE_RESOURCES_BIT) != VK_SUCCESS)
+    {
+        SPARK_LOG_ERROR("[RHI] Failed to clear command pool.");
+        return false;
+    }
+
     if(!m_commandBuffers.empty())
     {
         vkFreeCommandBuffers(m_device->GetDevice(), m_commandPool, static_cast<uint32_t>(m_commandBuffers.size()),
@@ -112,6 +134,7 @@ void CommandPool::Clear()
     m_commandBuffers.clear();
     m_commandBufferIndex = 0;
     vkTrimCommandPool(m_device->GetDevice(), m_commandPool, 0);
+    return true;
 }
 
 }  // namespace spark::rhi
