@@ -70,6 +70,7 @@ private:
     VkSwapchainKHR               m_swapchain = VK_NULL_HANDLE;
     std::vector<VkImage>         m_swapchainImages;
     std::vector<SemaphoreHandle> m_renderFinishedSemaphores;
+    uint32_t                     m_swapchainImageIndex = 0;
 };
 
 }  // namespace spark::rhi

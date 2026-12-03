@@ -15,6 +15,14 @@ enum class QueueType : uint8_t
     Count,
 };
 
+enum class CommandBufferType : std::uint8_t
+{
+    Generic       = static_cast<uint8_t>(QueueType::Graphics),
+    AsyncCompute  = static_cast<uint8_t>(QueueType::Compute),
+    AsyncTransfer = static_cast<uint8_t>(QueueType::Transfer),
+    Count         = static_cast<uint8_t>(QueueType::Count),
+};
+
 inline constexpr std::size_t QueueTypeCount = static_cast<uint8_t>(QueueType::Count);
 
 struct QueueInfo
