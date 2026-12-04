@@ -1,5 +1,7 @@
 #include "wsi.h"
 #include <algorithm>
+#include <chrono>
+#include <thread>
 #include "utils/intrusive.h"
 #include "utils/log.h"
 
@@ -63,6 +65,11 @@ VkExtent2D ChooseSurfaceExtent(const VkSurfaceCapabilitiesKHR& surfaceCapabiliti
     return actualSurfaceExtent;
 }
 
+bool IsSurfaceSuspended(const VkSurfaceCapabilitiesKHR& surfaceCapabilities)
+{
+    return surfaceCapabilities.maxImageExtent.width == 0 && surfaceCapabilities.maxImageExtent.height == 0;
+}
+
 }  // namespace
 
 namespace spark::rhi {
@@ -76,20 +83,7 @@ WSI::~WSI()
 {
     if(m_device)
     {
-        auto device = m_device->GetDevice();
-        // An acquired image may have no rendering submission on the error path.
-        if(m_device->m_acquireSemaphore)
-        {
-            VkPipelineStageFlags stage = VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT;
-            VkSubmitInfo         wait{VK_STRUCTURE_TYPE_SUBMIT_INFO};
-            wait.waitSemaphoreCount = 1;
-            wait.pWaitSemaphores    = &m_device->m_acquireSemaphore->GetSemaphore();
-            wait.pWaitDstStageMask  = &stage;
-            if(vkQueueSubmit(m_device->GetQueueInfo().queues[static_cast<size_t>(QueueType::Graphics)], 1, &wait, VK_NULL_HANDLE) != VK_SUCCESS)
-                SPARK_LOG_ERROR("Failed to drain acquire semaphore.");
-        }
-        if(vkDeviceWaitIdle(device) != VK_SUCCESS)
-            SPARK_LOG_ERROR("Failed to wait for device during cleanup.");
+        WaitSwapchainIdle();
         DestroySwapchain();
     }
 
@@ -135,22 +129,51 @@ bool WSI::BeginFrame()
     if(!m_device->NextFrameContext())
         return false;
 
-    SemaphoreHandle acquireSemaphore = m_device->RequestSemaphore(VK_SEMAPHORE_TYPE_BINARY_KHR);
-    if(!acquireSemaphore)
+    if(m_swapchainDirty || m_wsiPlatform->ShouldResize())
     {
-        return false;
+        if(!RebuildSwapchain())
+            return false;
     }
 
-    uint32_t imageIndex = UINT32_MAX;
-    VkResult result     = vkAcquireNextImageKHR(m_device->GetDevice(), m_swapchain, UINT64_MAX,
-                                                acquireSemaphore->GetSemaphore(), VK_NULL_HANDLE, &imageIndex);
-    if(result != VK_SUCCESS && result != VK_SUBOPTIMAL_KHR)
+    VkResult result;
+    do
     {
-        SPARK_LOG_ERROR("[RHI] Swapchain acquire failed ({})", static_cast<int>(result));
-        return false;
-    }
-    m_swapchainImageIndex = imageIndex;
-    m_device->SetAcquireSemaphore(imageIndex, std::move(acquireSemaphore));
+        SemaphoreHandle acquireSemaphore = m_device->RequestSemaphore(VK_SEMAPHORE_TYPE_BINARY_KHR);
+        if(!acquireSemaphore)
+            return false;
+
+        uint32_t imageIndex = UINT32_MAX;
+        result = vkAcquireNextImageKHR(m_device->GetDevice(), m_swapchain, UINT64_MAX, acquireSemaphore->GetSemaphore(),
+                                       VK_NULL_HANDLE, &imageIndex);
+
+        if(result == VK_SUBOPTIMAL_KHR)
+        {
+            SPARK_LOG_WARN("[RHI] Swapchain acquire is suboptimal; rebuilding next frame.");
+            m_swapchainDirty = true;
+        }
+
+        if(result >= 0)
+        {
+            m_swapchainImageIndex = imageIndex;
+            m_device->SetAcquireSemaphore(imageIndex, std::move(acquireSemaphore));
+            return true;
+        }
+
+        const bool isOutOfDate = result == VK_ERROR_OUT_OF_DATE_KHR || result == VK_ERROR_FULL_SCREEN_EXCLUSIVE_MODE_LOST_EXT;
+        if(isOutOfDate)
+        {
+            acquireSemaphore.Reset();
+            SPARK_LOG_WARN("[RHI] Swapchain is out of date; rebuilding.");
+            if(!RebuildSwapchain())
+                return false;
+        }
+        else
+        {
+            SPARK_LOG_ERROR("[RHI] Swapchain acquire failed ({})", static_cast<int>(result));
+            return false;
+        }
+    } while(result < 0);
+
     return true;
 }
 
@@ -173,13 +196,19 @@ bool WSI::EndFrame()
     // No present fence is available, so keep the wait semaphore alive until swapchain teardown.
     // Destroying it when the image is re-acquired is still too early for the validation layer.
     m_releaseSemaphores.push_back(std::move(release));
-    if(result == VK_SUCCESS || result == VK_SUBOPTIMAL_KHR)
+    m_swapchainImageIndex = UINT32_MAX;
+
+    if(result == VK_SUCCESS)
+        return true;
+
+    if(result == VK_SUBOPTIMAL_KHR || result == VK_ERROR_OUT_OF_DATE_KHR || result == VK_ERROR_FULL_SCREEN_EXCLUSIVE_MODE_LOST_EXT)
     {
-        m_swapchainImageIndex = UINT32_MAX;
+        SPARK_LOG_WARN("[RHI] Swapchain present requires rebuild.");
+        m_swapchainDirty = true;
         return true;
     }
 
-    SPARK_LOG_ERROR("[RHI] Swapchain present failed ({})", static_cast<int>(result));
+    SPARK_LOG_ERROR("[RHI] Swapchain present failed.");
     return false;
 }
 
@@ -227,13 +256,32 @@ bool WSI::InitSwapchain()
     SurfaceInfo surfaceInfo;
     if(!QuerySurfaceInfo(m_context->GetPhysicalDevice(), m_surface, surfaceInfo))
         return false;
+
+    // Windows reports all-zero extents when the window is minimized. The surface cannot host a swapchain
+    // in that state, so pump events and wait until the platform reports a usable size again.
+    if(IsSurfaceSuspended(surfaceInfo.surfaceCapabilities))
+    {
+        SPARK_LOG_WARN("[RHI] Swapchain suspended while the window is minimized; waiting for restore.");
+        do
+        {
+            if(!m_wsiPlatform->PollEvents())
+                return false;
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            if(!QuerySurfaceInfo(m_context->GetPhysicalDevice(), m_surface, surfaceInfo))
+                return false;
+        } while(IsSurfaceSuspended(surfaceInfo.surfaceCapabilities));
+        SPARK_LOG_INFO("[RHI] Swapchain restore detected; resuming initialization.");
+    }
+
     const VkSurfaceFormatKHR surfaceFormat = ChooseSurfaceFormat(surfaceInfo.surfaceFormats);
     const VkPresentModeKHR   presentMode   = ChoosePresentMode(surfaceInfo.presentModes);
-    const VkExtent2D         surfaceExtent =
+    VkExtent2D               surfaceExtent =
         ChooseSurfaceExtent(surfaceInfo.surfaceCapabilities, {
                                                                  .width  = m_wsiPlatform->GetSurfaceWidth(),
                                                                  .height = m_wsiPlatform->GetSurfaceHeight(),
                                                              });
+    m_swapchainExtent = surfaceExtent;
+
     uint32_t imageCount = surfaceInfo.surfaceCapabilities.minImageCount + 1;
     if(surfaceInfo.surfaceCapabilities.maxImageCount > 0 && imageCount > surfaceInfo.surfaceCapabilities.maxImageCount)
     {
@@ -266,14 +314,23 @@ bool WSI::InitSwapchain()
 
     auto device = m_device->GetDevice();
     if(vkGetSwapchainImagesKHR(device, m_swapchain, &imageCount, nullptr) != VK_SUCCESS || !imageCount)
+    {
+        DestroySwapchain();
         return false;
+    }
     m_swapchainImages.resize(imageCount);
     if(vkGetSwapchainImagesKHR(device, m_swapchain, &imageCount, m_swapchainImages.data()) != VK_SUCCESS)
+    {
+        DestroySwapchain();
         return false;
+    }
     m_swapchainImages.resize(imageCount);
     if(!m_device->InitSwapchain(m_swapchainImages, surfaceExtent, surfaceFormat.format, createInfo.preTransform,
                                 createInfo.imageUsage))
+    {
+        DestroySwapchain();
         return false;
+    }
     m_releaseSemaphores.resize(imageCount);
     return true;
 }
@@ -289,6 +346,47 @@ void WSI::DestroySwapchain()
     m_swapchainImages.clear();
     m_releaseSemaphores.clear();
     m_swapchainImageIndex = UINT32_MAX;
+}
+
+void WSI::WaitSwapchainIdle()
+{
+    if(!m_device)
+        return;
+
+    // An acquired image may have no rendering submission on the error path.
+    if(m_device->m_acquireSemaphore)
+    {
+        VkPipelineStageFlags stage = VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT;
+        VkSubmitInfo         wait{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+        wait.waitSemaphoreCount = 1;
+        wait.pWaitSemaphores    = &m_device->m_acquireSemaphore->GetSemaphore();
+        wait.pWaitDstStageMask  = &stage;
+        if(vkQueueSubmit(m_device->GetQueueInfo().queues[static_cast<size_t>(QueueType::Graphics)], 1, &wait, VK_NULL_HANDLE) != VK_SUCCESS)
+        {
+            SPARK_LOG_ERROR("Failed to drain acquire semaphore.");
+        }
+    }
+
+    VkQueue graphicsQueue = m_device->GetQueueInfo().queues[static_cast<size_t>(QueueType::Graphics)];
+    if(graphicsQueue != VK_NULL_HANDLE)
+        vkQueueWaitIdle(graphicsQueue);
+    if(vkDeviceWaitIdle(m_device->GetDevice()) != VK_SUCCESS)
+        SPARK_LOG_ERROR("Failed to wait for device during swapchain cleanup.");
+}
+
+bool WSI::RebuildSwapchain()
+{
+    WaitSwapchainIdle();
+    DestroySwapchain();
+    if(!InitSwapchain())
+    {
+        DestroySwapchain();
+        return false;
+    }
+
+    m_swapchainDirty = false;
+    m_wsiPlatform->NotifyCurrentSwapchainDimensions(m_swapchainExtent.width, m_swapchainExtent.height);
+    return true;
 }
 
 }  // namespace spark::rhi

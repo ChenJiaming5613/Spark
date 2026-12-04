@@ -38,6 +38,14 @@ public:
     virtual uint32_t GetSurfaceWidth() = 0;
 
     virtual uint32_t GetSurfaceHeight() = 0;
+
+    virtual bool ShouldResize() const { return false; }
+
+    virtual void NotifyCurrentSwapchainDimensions(uint32_t width, uint32_t height)
+    {
+        (void)width;
+        (void)height;
+    }
 };
 
 class WSI
@@ -68,6 +76,8 @@ private:
 
     bool InitSwapchain();
     void DestroySwapchain();
+    bool RebuildSwapchain();
+    void WaitSwapchainIdle();
 
     WSIPlatform*                 m_wsiPlatform = nullptr;
     ContextHandle                m_context;
@@ -77,6 +87,8 @@ private:
     std::vector<VkImage>         m_swapchainImages;
     std::vector<SemaphoreHandle> m_releaseSemaphores;
     uint32_t                     m_swapchainImageIndex = UINT32_MAX;
+    VkExtent2D                   m_swapchainExtent{};
+    bool                         m_swapchainDirty = false;
 };
 
 }  // namespace spark::rhi

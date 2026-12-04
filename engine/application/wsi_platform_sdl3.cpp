@@ -39,6 +39,11 @@ bool WSIPlatformSDL3::Init(const std::string& title, uint32_t width, uint32_t he
         return false;
     }
 
+    m_width           = width;
+    m_height          = height;
+    m_swapchainWidth  = 0;
+    m_swapchainHeight = 0;
+    m_resizeRequested = false;
     return true;
 }
 
@@ -51,9 +56,29 @@ bool WSIPlatformSDL3::PollEvents()
         {
             return false;
         }
+
+        const bool isResizeEvent = event.type == SDL_EVENT_WINDOW_RESIZED;
+        if(isResizeEvent && m_window != nullptr && event.window.windowID == SDL_GetWindowID(m_window))
+        {
+            const uint32_t width  = static_cast<uint32_t>(event.window.data1);
+            const uint32_t height = static_cast<uint32_t>(event.window.data2);
+            if(width != m_width || height != m_height)
+            {
+                m_width           = width;
+                m_height          = height;
+                m_resizeRequested = true;
+            }
+        }
     }
 
     return true;
+}
+
+void WSIPlatformSDL3::NotifyCurrentSwapchainDimensions(uint32_t width, uint32_t height)
+{
+    m_swapchainWidth  = width;
+    m_swapchainHeight = height;
+    m_resizeRequested = false;
 }
 
 VkSurfaceKHR WSIPlatformSDL3::CreateSurface(VkInstance instance)
