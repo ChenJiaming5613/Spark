@@ -4,6 +4,16 @@
 
 namespace spark::rhi {
 
+Device::Device()
+    : m_framebufferAllocator(*this)
+{
+}
+
+Device::~Device()
+{
+    CleanupSwapchain();
+}
+
 void Device::SetContext(const Context& context)
 {
     m_context        = &context;
@@ -88,24 +98,16 @@ bool Device::InitSwapchain(std::span<const VkImage> images, VkExtent2D extent, V
         swapchainImages.push_back(std::move(backbuffer));
     }
     m_swapchainImages = std::move(swapchainImages);
-    m_framebuffers.reserve(m_swapchainImages.size());
     return true;
 }
 
-void Device::DeinitSwapchain()
+void Device::CleanupSwapchain()
 {
     m_swapchainImageIndex = UINT32_MAX;
     m_acquireSemaphore.Reset();
     m_presentWaitSemaphore.Reset();
     m_releaseSemaphore.Reset();
-    for(const auto& framebuffer : m_framebuffers)
-        vkDestroyFramebuffer(m_device, framebuffer.framebuffer, nullptr);
-    m_framebuffers.clear();
-    if(m_swapchainRenderPass != VK_NULL_HANDLE)
-    {
-        vkDestroyRenderPass(m_device, m_swapchainRenderPass, nullptr);
-        m_swapchainRenderPass = VK_NULL_HANDLE;
-    }
+    m_framebufferAllocator.Clear();
     m_swapchainImages.clear();
 }
 
@@ -113,8 +115,8 @@ void Device::SetSwapchainSync(uint32_t imageIndex, SemaphoreHandle acquire, Sema
 {
     SPARK_ASSERT(imageIndex < m_swapchainImages.size() && acquire && presentWait);
     SPARK_ASSERT(m_swapchainImageIndex == UINT32_MAX && !m_acquireSemaphore && !m_presentWaitSemaphore && !m_releaseSemaphore);
-    m_swapchainImageIndex   = imageIndex;
-    m_acquireSemaphore      = std::move(acquire);
+    m_swapchainImageIndex  = imageIndex;
+    m_acquireSemaphore     = std::move(acquire);
     m_presentWaitSemaphore = std::move(presentWait);
     ++m_frameSerial;
 }
@@ -145,81 +147,22 @@ RenderPassInfo Device::GetSwapchainRenderPass(SwapchainRenderPassType type) cons
     return info;
 }
 
-VkRenderPass Device::RequestRenderPass(const RenderPassInfo& info)
+const RenderPass& Device::RequestRenderPass(const RenderPassInfo& renderPassInfo)
 {
-    if(m_swapchainRenderPass != VK_NULL_HANDLE)
-        return m_swapchainRenderPass;
+    const utils::Hash hash = RenderPass::CalculateHash(renderPassInfo);
+    auto              it   = m_renderPasses.find(hash);
+    if(it != m_renderPasses.end())
+        return *it->second;
 
-    VkAttachmentDescription color{};
-    color.format         = info.colorAttachments[0]->GetImage().GetFormat();
-    color.samples        = VK_SAMPLE_COUNT_1_BIT;
-    color.loadOp         = VK_ATTACHMENT_LOAD_OP_CLEAR;
-    color.storeOp        = VK_ATTACHMENT_STORE_OP_STORE;
-    color.stencilLoadOp  = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
-    color.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
-    color.initialLayout  = VK_IMAGE_LAYOUT_UNDEFINED;
-    color.finalLayout    = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
-
-    VkAttachmentReference ref{0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
-    VkSubpassDescription  subpass{};
-    subpass.pipelineBindPoint    = VK_PIPELINE_BIND_POINT_GRAPHICS;
-    subpass.colorAttachmentCount = 1;
-    subpass.pColorAttachments    = &ref;
-
-    VkSubpassDependency dependency{};
-    dependency.srcSubpass    = VK_SUBPASS_EXTERNAL;
-    dependency.dstSubpass    = 0;
-    dependency.srcStageMask  = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
-    dependency.dstStageMask  = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
-    dependency.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
-
-    VkRenderPassCreateInfo pass{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};
-    pass.attachmentCount = 1;
-    pass.pAttachments    = &color;
-    pass.subpassCount    = 1;
-    pass.pSubpasses      = &subpass;
-    pass.dependencyCount = 1;
-    pass.pDependencies   = &dependency;
-
-    VkRenderPass   handle = VK_NULL_HANDLE;
-    const VkResult result = vkCreateRenderPass(m_device, &pass, nullptr, &handle);
-    if(result != VK_SUCCESS)
-    {
-        SPARK_LOG_ERROR("vkCreateRenderPass failed ({})", static_cast<int>(result));
-        return VK_NULL_HANDLE;
-    }
-    m_swapchainRenderPass = handle;
-    return handle;
+    auto renderPass = std::unique_ptr<RenderPass>(new RenderPass(hash, m_device, renderPassInfo));
+    if(renderPass->GetRenderPass() == VK_NULL_HANDLE)
+        return RenderPass::Null();
+    return *m_renderPasses.emplace(hash, std::move(renderPass)).first->second;
 }
 
-VkFramebuffer Device::RequestFramebuffer(VkRenderPass renderPass, const RenderPassInfo& info)
+const Framebuffer& Device::RequestFramebuffer(const RenderPassInfo& renderPassInfo)
 {
-    const auto              extent = info.colorAttachments[0]->GetImage().GetExtent();
-    const auto              view   = info.colorAttachments[0]->GetView();
-    for(const auto& cached : m_framebuffers)
-    {
-        if(cached.renderPass == renderPass && cached.attachment == view
-           && cached.extent.width == extent.width && cached.extent.height == extent.height)
-            return cached.framebuffer;
-    }
-
-    VkFramebufferCreateInfo framebuffer{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
-    framebuffer.renderPass      = renderPass;
-    framebuffer.attachmentCount = 1;
-    framebuffer.pAttachments    = &view;
-    framebuffer.width           = extent.width;
-    framebuffer.height          = extent.height;
-    framebuffer.layers          = 1;
-
-    VkFramebuffer  handle = VK_NULL_HANDLE;
-    const VkResult result = vkCreateFramebuffer(m_device, &framebuffer, nullptr, &handle);
-    if(result != VK_SUCCESS)
-    {
-        SPARK_LOG_ERROR("vkCreateFramebuffer failed ({})", static_cast<int>(result));
-        return VK_NULL_HANDLE;
-    }
-    m_framebuffers.push_back({renderPass, view, extent, handle});
-    return handle;
+    return m_framebufferAllocator.RequestFramebuffer(renderPassInfo);
 }
 
 CommandBufferHandle Device::RequestCommandBuffer(CommandBufferType commandBufferType)

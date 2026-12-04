@@ -143,8 +143,8 @@ bool WSI::BeginFrame()
     }
 
     uint32_t imageIndex = UINT32_MAX;
-    VkResult result = vkAcquireNextImageKHR(m_device->GetDevice(), m_swapchain, UINT64_MAX,
-                                            acquireSemaphore->GetSemaphore(), VK_NULL_HANDLE, &imageIndex);
+    VkResult result     = vkAcquireNextImageKHR(m_device->GetDevice(), m_swapchain, UINT64_MAX,
+                                                acquireSemaphore->GetSemaphore(), VK_NULL_HANDLE, &imageIndex);
     if(result != VK_SUCCESS && result != VK_SUBOPTIMAL_KHR)
     {
         SPARK_LOG_ERROR("[RHI] Swapchain acquire failed ({})", static_cast<int>(result));
@@ -269,7 +269,8 @@ bool WSI::InitSwapchain()
     if(vkGetSwapchainImagesKHR(device, m_swapchain, &imageCount, m_swapchainImages.data()) != VK_SUCCESS)
         return false;
     m_swapchainImages.resize(imageCount);
-    if(!m_device->InitSwapchain(m_swapchainImages, surfaceExtent, surfaceFormat.format, createInfo.preTransform, createInfo.imageUsage))
+    if(!m_device->InitSwapchain(m_swapchainImages, surfaceExtent, surfaceFormat.format, createInfo.preTransform,
+                                createInfo.imageUsage))
         return false;
     m_presentWaitSemaphores.reserve(imageCount);
     for(uint32_t index = 0; index < imageCount; ++index)
@@ -287,7 +288,7 @@ bool WSI::InitSwapchain()
 
 void WSI::DestroySwapchain()
 {
-    m_device->DeinitSwapchain();
+    m_device->CleanupSwapchain();
     if(m_swapchain != VK_NULL_HANDLE)
     {
         vkDestroySwapchainKHR(m_device->GetDevice(), m_swapchain, nullptr);

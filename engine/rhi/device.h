@@ -2,6 +2,7 @@
 
 #include <memory>
 #include <span>
+#include <unordered_map>
 #include <vector>
 #include <volk.h>
 #include "utils/intrusive.h"
@@ -9,6 +10,7 @@
 #include "command_pool.h"
 #include "command_buffer.h"
 #include "image.h"
+#include "render_pass.h"
 #include "semaphore.h"
 
 namespace spark::rhi {
@@ -16,12 +18,12 @@ namespace spark::rhi {
 class Device : public IntrusivePtrEnabled<Device, std::default_delete<Device>, MultiThreadCounter>
 {
 public:
-    Device() = default;
+    Device();
 
     Device(Device&&)            = delete;
     Device& operator=(Device&&) = delete;
 
-    ~Device() = default;
+    ~Device();
 
     void SetContext(const Context& context);
 
@@ -45,29 +47,24 @@ public:
 private:
     friend class WSI;
     friend class CommandBuffer;
+    friend class FramebufferAllocator;
     bool InitSwapchain(std::span<const VkImage> images, VkExtent2D extent, VkFormat format, VkSurfaceTransformFlagBitsKHR transform, VkImageUsageFlags usage);
-    void            DeinitSwapchain();
-    void            SetSwapchainSync(uint32_t imageIndex, SemaphoreHandle acquire, SemaphoreHandle presentWait);
-    SemaphoreHandle ConsumeReleaseSemaphore();
-    VkRenderPass    RequestRenderPass(const RenderPassInfo& info);
-    VkFramebuffer   RequestFramebuffer(VkRenderPass renderPass, const RenderPassInfo& info);
+    void               CleanupSwapchain();
+    void               SetSwapchainSync(uint32_t imageIndex, SemaphoreHandle acquire, SemaphoreHandle presentWait);
+    SemaphoreHandle    ConsumeReleaseSemaphore();
+    const RenderPass&  RequestRenderPass(const RenderPassInfo& renderPassInfo);
+    const Framebuffer& RequestFramebuffer(const RenderPassInfo& renderPassInfo);
 
-    struct CachedFramebuffer
-    {
-        VkRenderPass   renderPass;
-        VkImageView    attachment;
-        VkExtent2D     extent;
-        VkFramebuffer framebuffer;
-    };
-
-    std::vector<ImageHandle>       m_swapchainImages;
-    std::vector<CachedFramebuffer> m_framebuffers;
-    VkRenderPass                   m_swapchainRenderPass = VK_NULL_HANDLE;
-    uint32_t                       m_swapchainImageIndex = UINT32_MAX;
-    SemaphoreHandle                m_acquireSemaphore;
-    SemaphoreHandle                m_presentWaitSemaphore;
-    SemaphoreHandle                m_releaseSemaphore;
-    uint64_t                       m_frameSerial = 0;
+    std::vector<ImageHandle> m_swapchainImages;
+    // Render pass identity is hash-only (Granite style). A 64-bit hash collision
+    // would reuse the wrong pass; add a full key comparison if that becomes a concern.
+    std::unordered_map<utils::Hash, std::unique_ptr<RenderPass>> m_renderPasses;
+    FramebufferAllocator                                         m_framebufferAllocator;
+    uint32_t                                                     m_swapchainImageIndex = UINT32_MAX;
+    SemaphoreHandle                                              m_acquireSemaphore;
+    SemaphoreHandle                                              m_presentWaitSemaphore;
+    SemaphoreHandle                                              m_releaseSemaphore;
+    uint64_t                                                     m_frameSerial = 0;
 
     struct FrameContext
     {

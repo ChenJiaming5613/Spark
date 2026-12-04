@@ -41,6 +41,8 @@ add_library(spark_rhi STATIC
         command_buffer.cpp
         image.h
         image.cpp
+        render_pass.cpp
+        render_pass.h
 )
 
 target_include_directories(spark_rhi PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")

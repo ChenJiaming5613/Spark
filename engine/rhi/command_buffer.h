@@ -3,26 +3,15 @@
 #include <array>
 #include <volk.h>
 #include "utils/intrusive.h"
+#include "render_pass.h"
 
 namespace spark::rhi {
 
 class Device;
-class ImageView;
 
 enum class SwapchainRenderPassType
 {
     ColorOnly
-};
-
-struct RenderPassInfo
-{
-    std::array<const ImageView*, 1>  colorAttachments{};
-    uint32_t                         numColorAttachments = 0;
-    uint32_t                         clearAttachments    = 0;
-    uint32_t                         loadAttachments     = 0;
-    uint32_t                         storeAttachments    = 0;
-    VkRect2D                         renderArea{};
-    std::array<VkClearColorValue, 1> clearColor{};
 };
 
 class CommandBuffer;
@@ -34,7 +23,7 @@ struct CommandBufferDeleter
 class CommandBuffer : public IntrusivePtrEnabled<CommandBuffer, CommandBufferDeleter, MultiThreadCounter>
 {
 public:
-    bool BeginRenderPass(const RenderPassInfo& info);
+    bool BeginRenderPass(const RenderPassInfo& renderPassInfo, VkSubpassContents subPassContents = VK_SUBPASS_CONTENTS_INLINE);
     void EndRenderPass();
 
 private:
