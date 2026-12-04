@@ -132,8 +132,7 @@ bool WSI::BeginFrame()
         return false;
     }
 
-    m_device->NextFrameContext();
-    if(!m_device->m_frameReady)
+    if(!m_device->NextFrameContext())
         return false;
 
     SemaphoreHandle acquireSemaphore = m_device->RequestSemaphore(VK_SEMAPHORE_TYPE_BINARY_KHR);
@@ -171,7 +170,9 @@ bool WSI::EndFrame()
     presentInfo.pSwapchains        = &m_swapchain;
     presentInfo.pImageIndices      = &m_swapchainImageIndex;
     VkResult result = vkQueuePresentKHR(m_device->GetQueueInfo().queues[static_cast<uint8_t>(QueueType::Graphics)], &presentInfo);
-    m_releaseSemaphores[m_swapchainImageIndex] = std::move(release);
+    // No present fence is available, so keep the wait semaphore alive until swapchain teardown.
+    // Destroying it when the image is re-acquired is still too early for the validation layer.
+    m_releaseSemaphores.push_back(std::move(release));
     if(result == VK_SUCCESS || result == VK_SUBOPTIMAL_KHR)
     {
         m_swapchainImageIndex = UINT32_MAX;

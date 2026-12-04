@@ -33,7 +33,7 @@ public:
 
     void InitFrameContexts(uint32_t frameContextCount);
 
-    void NextFrameContext();
+    bool NextFrameContext();
 
     SemaphoreHandle RequestSemaphore(VkSemaphoreTypeKHR semaphoreType);
 
@@ -77,10 +77,11 @@ private:
         Device&  device;
         uint32_t frameContextIndex;
 
-        std::array<std::vector<CommandPool>, QueueTypeCount> commandPools;
-        VkFence                                              fence   = VK_NULL_HANDLE;
-        bool                                                 pending = false;
-        SemaphoreHandle                                      waitedAcquire;
+        std::array<CommandPool, QueueTypeCount> commandPools;
+        VkFence                                 fence   = VK_NULL_HANDLE;
+        bool                                    pending = false;
+        bool                                    ready   = false;
+        SemaphoreHandle                         waitedAcquire;
     };
 
     FrameContext& GetFrameContext() const;
@@ -91,8 +92,6 @@ private:
     const Context*   m_context        = nullptr;
     QueueInfo        m_queueInfo;
 
-    bool                                       m_frameReady  = false;
-    uint32_t                                   m_threadCount = 1;
     std::vector<std::unique_ptr<FrameContext>> m_frameContexts;
     uint32_t                                   m_frameContextIndex = 0;
 };

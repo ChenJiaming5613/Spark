@@ -34,7 +34,7 @@ void Device::InitFrameContexts(uint32_t frameContextCount)
     }
 }
 
-void Device::NextFrameContext()
+bool Device::NextFrameContext()
 {
     m_frameContextIndex++;
     if(m_frameContextIndex >= m_frameContexts.size())
@@ -42,7 +42,9 @@ void Device::NextFrameContext()
         m_frameContextIndex = 0;
     }
 
-    m_frameReady = GetFrameContext().Begin();
+    FrameContext& frame = GetFrameContext();
+    frame.ready         = frame.Begin();
+    return frame.ready;
 }
 
 SemaphoreHandle Device::RequestSemaphore(VkSemaphoreTypeKHR semaphoreType)
@@ -50,9 +52,9 @@ SemaphoreHandle Device::RequestSemaphore(VkSemaphoreTypeKHR semaphoreType)
     if(semaphoreType != VK_SEMAPHORE_TYPE_BINARY_KHR)
         return {};
 
-    VkSemaphoreCreateInfo info{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
+    VkSemaphoreCreateInfo createInfo{.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
     VkSemaphore           semaphore{};
-    if(vkCreateSemaphore(m_device, &info, nullptr, &semaphore) != VK_SUCCESS)
+    if(vkCreateSemaphore(m_device, &createInfo, nullptr, &semaphore) != VK_SUCCESS)
         return {};
     auto handle         = MakeHandle<Semaphore>();
     handle->m_device    = this;
@@ -68,24 +70,25 @@ bool Device::InitSwapchain(std::span<const VkImage> images, VkExtent2D extent, V
 
     std::vector<ImageHandle> swapchainImages;
     swapchainImages.reserve(images.size());
-    for(auto image : images)
+    for(auto* image : images)
     {
-        auto backbuffer         = MakeHandle<Image>();
-        backbuffer->m_image     = image;
-        backbuffer->m_format    = format;
-        backbuffer->m_extent    = extent;
-        backbuffer->m_transform = transform;
-        backbuffer->m_usage     = usage;
-        backbuffer->m_view      = MakeHandle<ImageView>();
-        auto& view              = *backbuffer->m_view;
+        auto backBuffer         = MakeHandle<Image>();
+        backBuffer->m_image     = image;
+        backBuffer->m_format    = format;
+        backBuffer->m_extent    = extent;
+        backBuffer->m_transform = transform;
+        backBuffer->m_usage     = usage;
+        backBuffer->m_view      = MakeHandle<ImageView>();
+        auto& view              = *backBuffer->m_view;
         view.m_device           = this;
-        view.m_image            = backbuffer.Get();
+        view.m_image            = backBuffer.Get();
 
-        VkImageViewCreateInfo info{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+        VkImageViewCreateInfo info{.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
         info.image            = image;
         info.viewType         = VK_IMAGE_VIEW_TYPE_2D;
         info.format           = format;
-        info.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+        info.subresourceRange = {
+            .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT, .baseMipLevel = 0, .levelCount = 1, .baseArrayLayer = 0, .layerCount = 1};
 
         VkImageView    handle = VK_NULL_HANDLE;
         const VkResult result = vkCreateImageView(m_device, &info, nullptr, &handle);
@@ -95,7 +98,7 @@ bool Device::InitSwapchain(std::span<const VkImage> images, VkExtent2D extent, V
             return false;
         }
         view.m_view = handle;
-        swapchainImages.push_back(std::move(backbuffer));
+        swapchainImages.push_back(std::move(backBuffer));
     }
     m_swapchainImages = std::move(swapchainImages);
     return true;
@@ -165,13 +168,13 @@ const Framebuffer& Device::RequestFramebuffer(const RenderPassInfo& renderPassIn
 
 CommandBufferHandle Device::RequestCommandBuffer(CommandBufferType commandBufferType)
 {
-    if(!m_frameReady || commandBufferType != CommandBufferType::Generic)
+    if(!GetFrameContext().ready || commandBufferType != CommandBufferType::Generic)
         return {};
-    auto&                    pool = GetFrameContext().commandPools[static_cast<size_t>(QueueType::Graphics)].front();
-    auto                     cmd  = pool.RequestCommandBuffer();
-    VkCommandBufferBeginInfo info{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
-    info.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-    if(!cmd || vkBeginCommandBuffer(cmd, &info) != VK_SUCCESS)
+    auto&                    pool = GetFrameContext().commandPools[static_cast<size_t>(QueueType::Graphics)];
+    VkCommandBuffer          cmd  = pool.RequestCommandBuffer();
+    VkCommandBufferBeginInfo beginInfo{.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+    beginInfo.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+    if(cmd == VK_NULL_HANDLE || vkBeginCommandBuffer(cmd, &beginInfo) != VK_SUCCESS)
         return {};
     auto handle           = MakeHandle<CommandBuffer>();
     handle->m_cmd         = cmd;
@@ -200,10 +203,17 @@ bool Device::Submit(CommandBufferHandle& cmd)
         return false;
     }
 
-    auto&                      frame            = GetFrameContext();
+    auto& frame = GetFrameContext();
+    if(frame.fence == VK_NULL_HANDLE)
+    {
+        SPARK_LOG_ERROR("Frame fence is not initialized.");
+        release.Reset();
+        return false;
+    }
+
     const VkPipelineStageFlags stage            = cmd->m_swapchainStages;
     const VkSemaphore          releaseSemaphore = release->GetSemaphore();
-    VkSubmitInfo               info{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+    VkSubmitInfo               info{.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO};
     info.waitSemaphoreCount   = 1;
     info.pWaitSemaphores      = &m_acquireSemaphore->GetSemaphore();
     info.pWaitDstStageMask    = &stage;
@@ -229,30 +239,25 @@ bool Device::Submit(CommandBufferHandle& cmd)
 Device::FrameContext::FrameContext(Device* device, uint32_t frameContextIndex)
     : device(*device)
     , frameContextIndex(frameContextIndex)
+    , commandPools{CommandPool(device, device->GetQueueInfo().queueFamilyIndices[static_cast<size_t>(QueueType::Graphics)]),
+                   CommandPool(device, device->GetQueueInfo().queueFamilyIndices[static_cast<size_t>(QueueType::Compute)]),
+                   CommandPool(device, device->GetQueueInfo().queueFamilyIndices[static_cast<size_t>(QueueType::Transfer)])}
 {
-    for(uint8_t i = 0; i < static_cast<uint8_t>(QueueType::Count); ++i)
-    {
-        commandPools[i].reserve(device->m_threadCount);
-        for(uint32_t j = 0; j < device->m_threadCount; ++j)
-        {
-            commandPools[i].emplace_back(device, device->GetQueueInfo().queueFamilyIndices[i]);
-        }
-    }
 }
 
 Device::FrameContext::~FrameContext()
 {
-    if(pending && vkWaitForFences(device.GetDevice(), 1, &fence, VK_TRUE, UINT64_MAX) != VK_SUCCESS)
+    if(pending && fence != VK_NULL_HANDLE && vkWaitForFences(device.GetDevice(), 1, &fence, VK_TRUE, UINT64_MAX) != VK_SUCCESS)
         SPARK_LOG_ERROR("Failed to wait for frame fence during cleanup.");
-    if(fence)
+    if(fence != VK_NULL_HANDLE)
         vkDestroyFence(device.GetDevice(), fence, nullptr);
 }
 
 bool Device::FrameContext::Begin()
 {
-    if(!fence)
+    if(fence == VK_NULL_HANDLE)
     {
-        VkFenceCreateInfo info{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+        VkFenceCreateInfo info{.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
         return vkCreateFence(device.GetDevice(), &info, nullptr, &fence) == VK_SUCCESS;
     }
     if(pending)
@@ -264,7 +269,7 @@ bool Device::FrameContext::Begin()
         if(vkResetFences(device.GetDevice(), 1, &fence) != VK_SUCCESS)
             return false;
     }
-    return commandPools[static_cast<uint8_t>(QueueType::Graphics)].front().Reset();
+    return commandPools[static_cast<uint8_t>(QueueType::Graphics)].Reset();
 }
 
 Device::FrameContext& Device::GetFrameContext() const
