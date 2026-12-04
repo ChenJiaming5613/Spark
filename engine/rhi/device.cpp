@@ -105,19 +105,17 @@ void Device::CleanupSwapchain()
 {
     m_swapchainImageIndex = UINT32_MAX;
     m_acquireSemaphore.Reset();
-    m_presentWaitSemaphore.Reset();
     m_releaseSemaphore.Reset();
     m_framebufferAllocator.Clear();
     m_swapchainImages.clear();
 }
 
-void Device::SetSwapchainSync(uint32_t imageIndex, SemaphoreHandle acquire, SemaphoreHandle presentWait)
+void Device::SetAcquireSemaphore(uint32_t index, SemaphoreHandle acquireSemaphore)
 {
-    SPARK_ASSERT(imageIndex < m_swapchainImages.size() && acquire && presentWait);
-    SPARK_ASSERT(m_swapchainImageIndex == UINT32_MAX && !m_acquireSemaphore && !m_presentWaitSemaphore && !m_releaseSemaphore);
-    m_swapchainImageIndex  = imageIndex;
-    m_acquireSemaphore     = std::move(acquire);
-    m_presentWaitSemaphore = std::move(presentWait);
+    SPARK_ASSERT(index < m_swapchainImages.size() && acquireSemaphore);
+    SPARK_ASSERT(m_swapchainImageIndex == UINT32_MAX && !m_acquireSemaphore && !m_releaseSemaphore);
+    m_swapchainImageIndex = index;
+    m_acquireSemaphore    = std::move(acquireSemaphore);
     ++m_frameSerial;
 }
 
@@ -185,7 +183,7 @@ CommandBufferHandle Device::RequestCommandBuffer(CommandBufferType commandBuffer
 bool Device::Submit(CommandBufferHandle& cmd)
 {
     if(!cmd || cmd->m_device != this || cmd->m_frameSerial != m_frameSerial || cmd->m_renderPassOpen
-       || !cmd->m_swapchainStages || !m_acquireSemaphore || !m_presentWaitSemaphore)
+       || !cmd->m_swapchainStages || !m_acquireSemaphore || m_releaseSemaphore)
         return false;
 
     const VkResult endResult = vkEndCommandBuffer(cmd->m_cmd);
@@ -195,8 +193,16 @@ bool Device::Submit(CommandBufferHandle& cmd)
         return false;
     }
 
-    auto&                      frame = GetFrameContext();
-    const VkPipelineStageFlags stage = cmd->m_swapchainStages;
+    SemaphoreHandle release = RequestSemaphore(VK_SEMAPHORE_TYPE_BINARY_KHR);
+    if(!release)
+    {
+        SPARK_LOG_ERROR("Failed to request release semaphore.");
+        return false;
+    }
+
+    auto&                      frame            = GetFrameContext();
+    const VkPipelineStageFlags stage            = cmd->m_swapchainStages;
+    const VkSemaphore          releaseSemaphore = release->GetSemaphore();
     VkSubmitInfo               info{VK_STRUCTURE_TYPE_SUBMIT_INFO};
     info.waitSemaphoreCount   = 1;
     info.pWaitSemaphores      = &m_acquireSemaphore->GetSemaphore();
@@ -204,17 +210,18 @@ bool Device::Submit(CommandBufferHandle& cmd)
     info.commandBufferCount   = 1;
     info.pCommandBuffers      = &cmd->m_cmd;
     info.signalSemaphoreCount = 1;
-    info.pSignalSemaphores    = &m_presentWaitSemaphore->GetSemaphore();
+    info.pSignalSemaphores    = &releaseSemaphore;
     const VkResult result = vkQueueSubmit(m_queueInfo.queues[static_cast<size_t>(QueueType::Graphics)], 1, &info, frame.fence);
     if(result != VK_SUCCESS)
     {
         SPARK_LOG_ERROR("vkQueueSubmit failed ({})", static_cast<int>(result));
+        release.Reset();
         return false;
     }
 
     frame.pending       = true;
     frame.waitedAcquire = std::move(m_acquireSemaphore);
-    m_releaseSemaphore  = std::move(m_presentWaitSemaphore);
+    m_releaseSemaphore  = std::move(release);
     cmd.Reset();
     return true;
 }

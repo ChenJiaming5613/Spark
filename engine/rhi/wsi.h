@@ -75,7 +75,7 @@ private:
     VkSurfaceKHR                 m_surface   = VK_NULL_HANDLE;
     VkSwapchainKHR               m_swapchain = VK_NULL_HANDLE;
     std::vector<VkImage>         m_swapchainImages;
-    std::vector<SemaphoreHandle> m_presentWaitSemaphores;
+    std::vector<SemaphoreHandle> m_releaseSemaphores;
     uint32_t                     m_swapchainImageIndex = UINT32_MAX;
 };
 

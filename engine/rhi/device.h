@@ -50,7 +50,7 @@ private:
     friend class FramebufferAllocator;
     bool InitSwapchain(std::span<const VkImage> images, VkExtent2D extent, VkFormat format, VkSurfaceTransformFlagBitsKHR transform, VkImageUsageFlags usage);
     void               CleanupSwapchain();
-    void               SetSwapchainSync(uint32_t imageIndex, SemaphoreHandle acquire, SemaphoreHandle presentWait);
+    void               SetAcquireSemaphore(uint32_t index, SemaphoreHandle acquireSemaphore);
     SemaphoreHandle    ConsumeReleaseSemaphore();
     const RenderPass&  RequestRenderPass(const RenderPassInfo& renderPassInfo);
     const Framebuffer& RequestFramebuffer(const RenderPassInfo& renderPassInfo);
@@ -62,7 +62,6 @@ private:
     FramebufferAllocator                                         m_framebufferAllocator;
     uint32_t                                                     m_swapchainImageIndex = UINT32_MAX;
     SemaphoreHandle                                              m_acquireSemaphore;
-    SemaphoreHandle                                              m_presentWaitSemaphore;
     SemaphoreHandle                                              m_releaseSemaphore;
     uint64_t                                                     m_frameSerial = 0;
 

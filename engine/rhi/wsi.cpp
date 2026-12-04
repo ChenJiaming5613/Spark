@@ -151,7 +151,7 @@ bool WSI::BeginFrame()
         return false;
     }
     m_swapchainImageIndex = imageIndex;
-    m_device->SetSwapchainSync(imageIndex, std::move(acquireSemaphore), m_presentWaitSemaphores[imageIndex]);
+    m_device->SetAcquireSemaphore(imageIndex, std::move(acquireSemaphore));
     return true;
 }
 
@@ -171,6 +171,7 @@ bool WSI::EndFrame()
     presentInfo.pSwapchains        = &m_swapchain;
     presentInfo.pImageIndices      = &m_swapchainImageIndex;
     VkResult result = vkQueuePresentKHR(m_device->GetQueueInfo().queues[static_cast<uint8_t>(QueueType::Graphics)], &presentInfo);
+    m_releaseSemaphores[m_swapchainImageIndex] = std::move(release);
     if(result == VK_SUCCESS || result == VK_SUBOPTIMAL_KHR)
     {
         m_swapchainImageIndex = UINT32_MAX;
@@ -272,17 +273,7 @@ bool WSI::InitSwapchain()
     if(!m_device->InitSwapchain(m_swapchainImages, surfaceExtent, surfaceFormat.format, createInfo.preTransform,
                                 createInfo.imageUsage))
         return false;
-    m_presentWaitSemaphores.reserve(imageCount);
-    for(uint32_t index = 0; index < imageCount; ++index)
-    {
-        auto semaphore = m_device->RequestSemaphore(VK_SEMAPHORE_TYPE_BINARY_KHR);
-        if(!semaphore)
-        {
-            SPARK_LOG_ERROR("[RHI] Failed to create present wait semaphore.");
-            return false;
-        }
-        m_presentWaitSemaphores.push_back(std::move(semaphore));
-    }
+    m_releaseSemaphores.resize(imageCount);
     return true;
 }
 
@@ -295,7 +286,7 @@ void WSI::DestroySwapchain()
         m_swapchain = VK_NULL_HANDLE;
     }
     m_swapchainImages.clear();
-    m_presentWaitSemaphores.clear();
+    m_releaseSemaphores.clear();
     m_swapchainImageIndex = UINT32_MAX;
 }
 
