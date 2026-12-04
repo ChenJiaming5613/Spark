@@ -52,12 +52,12 @@ SemaphoreHandle Device::RequestSemaphore(VkSemaphoreTypeKHR semaphoreType)
 
 bool Device::InitSwapchain(std::span<const VkImage> images, VkExtent2D extent, VkFormat format, VkSurfaceTransformFlagBitsKHR transform, VkImageUsageFlags usage)
 {
-    SPARK_ASSERT(m_backbuffers.empty());
+    SPARK_ASSERT(m_swapchainImages.empty());
     if(images.empty() || !extent.width || !extent.height || format == VK_FORMAT_UNDEFINED || !(usage & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT))
         return false;
 
-    std::vector<Backbuffer> backbuffers;
-    backbuffers.reserve(images.size());
+    std::vector<ImageHandle> swapchainImages;
+    swapchainImages.reserve(images.size());
     for(auto image : images)
     {
         auto backbuffer         = MakeHandle<Image>();
@@ -85,9 +85,10 @@ bool Device::InitSwapchain(std::span<const VkImage> images, VkExtent2D extent, V
             return false;
         }
         view.m_view = handle;
-        backbuffers.push_back({std::move(backbuffer)});
+        swapchainImages.push_back(std::move(backbuffer));
     }
-    m_backbuffers = std::move(backbuffers);
+    m_swapchainImages = std::move(swapchainImages);
+    m_framebuffers.reserve(m_swapchainImages.size());
     return true;
 }
 
@@ -95,25 +96,26 @@ void Device::DeinitSwapchain()
 {
     m_swapchainImageIndex = UINT32_MAX;
     m_acquireSemaphore.Reset();
+    m_presentWaitSemaphore.Reset();
     m_releaseSemaphore.Reset();
-    for(auto& backbuffer : m_backbuffers)
-    {
-        if(backbuffer.framebuffer != VK_NULL_HANDLE)
-            vkDestroyFramebuffer(m_device, backbuffer.framebuffer, nullptr);
-    }
-    m_backbuffers.clear();
+    for(const auto& framebuffer : m_framebuffers)
+        vkDestroyFramebuffer(m_device, framebuffer.framebuffer, nullptr);
+    m_framebuffers.clear();
     if(m_swapchainRenderPass != VK_NULL_HANDLE)
     {
         vkDestroyRenderPass(m_device, m_swapchainRenderPass, nullptr);
         m_swapchainRenderPass = VK_NULL_HANDLE;
     }
+    m_swapchainImages.clear();
 }
 
-void Device::SetAcquireSemaphore(uint32_t imageIndex, SemaphoreHandle acquire)
+void Device::SetSwapchainSync(uint32_t imageIndex, SemaphoreHandle acquire, SemaphoreHandle presentWait)
 {
-    SPARK_ASSERT(imageIndex < m_backbuffers.size() && !m_acquireSemaphore && !m_releaseSemaphore);
-    m_swapchainImageIndex = imageIndex;
-    m_acquireSemaphore    = std::move(acquire);
+    SPARK_ASSERT(imageIndex < m_swapchainImages.size() && acquire && presentWait);
+    SPARK_ASSERT(m_swapchainImageIndex == UINT32_MAX && !m_acquireSemaphore && !m_presentWaitSemaphore && !m_releaseSemaphore);
+    m_swapchainImageIndex   = imageIndex;
+    m_acquireSemaphore      = std::move(acquire);
+    m_presentWaitSemaphore = std::move(presentWait);
     ++m_frameSerial;
 }
 
@@ -127,8 +129,8 @@ SemaphoreHandle Device::ConsumeReleaseSemaphore()
 
 const ImageView& Device::GetSwapchainView() const
 {
-    SPARK_ASSERT(m_swapchainImageIndex < m_backbuffers.size());
-    return m_backbuffers[m_swapchainImageIndex].image->GetView();
+    SPARK_ASSERT(m_swapchainImageIndex < m_swapchainImages.size());
+    return m_swapchainImages[m_swapchainImageIndex]->GetView();
 }
 
 RenderPassInfo Device::GetSwapchainRenderPass(SwapchainRenderPassType type) const
@@ -190,16 +192,19 @@ VkRenderPass Device::RequestRenderPass(const RenderPassInfo& info)
     return handle;
 }
 
-VkFramebuffer Device::RequestFramebuffer(const RenderPassInfo& info)
+VkFramebuffer Device::RequestFramebuffer(VkRenderPass renderPass, const RenderPassInfo& info)
 {
-    auto& backbuffer = m_backbuffers[m_swapchainImageIndex];
-    if(backbuffer.framebuffer != VK_NULL_HANDLE)
-        return backbuffer.framebuffer;
-
     const auto              extent = info.colorAttachments[0]->GetImage().GetExtent();
     const auto              view   = info.colorAttachments[0]->GetView();
+    for(const auto& cached : m_framebuffers)
+    {
+        if(cached.renderPass == renderPass && cached.attachment == view
+           && cached.extent.width == extent.width && cached.extent.height == extent.height)
+            return cached.framebuffer;
+    }
+
     VkFramebufferCreateInfo framebuffer{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
-    framebuffer.renderPass      = m_swapchainRenderPass;
+    framebuffer.renderPass      = renderPass;
     framebuffer.attachmentCount = 1;
     framebuffer.pAttachments    = &view;
     framebuffer.width           = extent.width;
@@ -213,7 +218,7 @@ VkFramebuffer Device::RequestFramebuffer(const RenderPassInfo& info)
         SPARK_LOG_ERROR("vkCreateFramebuffer failed ({})", static_cast<int>(result));
         return VK_NULL_HANDLE;
     }
-    backbuffer.framebuffer = handle;
+    m_framebuffers.push_back({renderPass, view, extent, handle});
     return handle;
 }
 
@@ -237,7 +242,7 @@ CommandBufferHandle Device::RequestCommandBuffer(CommandBufferType commandBuffer
 bool Device::Submit(CommandBufferHandle& cmd)
 {
     if(!cmd || cmd->m_device != this || cmd->m_frameSerial != m_frameSerial || cmd->m_renderPassOpen
-       || !cmd->m_swapchainStages || !m_acquireSemaphore)
+       || !cmd->m_swapchainStages || !m_acquireSemaphore || !m_presentWaitSemaphore)
         return false;
 
     const VkResult endResult = vkEndCommandBuffer(cmd->m_cmd);
@@ -245,14 +250,6 @@ bool Device::Submit(CommandBufferHandle& cmd)
     {
         SPARK_LOG_ERROR("vkEndCommandBuffer failed ({})", static_cast<int>(endResult));
         return false;
-    }
-
-    auto& release = m_backbuffers[m_swapchainImageIndex].release;
-    if(!release)
-    {
-        release = RequestSemaphore(VK_SEMAPHORE_TYPE_BINARY_KHR);
-        if(!release)
-            return false;
     }
 
     auto&                      frame = GetFrameContext();
@@ -264,7 +261,7 @@ bool Device::Submit(CommandBufferHandle& cmd)
     info.commandBufferCount   = 1;
     info.pCommandBuffers      = &cmd->m_cmd;
     info.signalSemaphoreCount = 1;
-    info.pSignalSemaphores    = &release->GetSemaphore();
+    info.pSignalSemaphores    = &m_presentWaitSemaphore->GetSemaphore();
     const VkResult result = vkQueueSubmit(m_queueInfo.queues[static_cast<size_t>(QueueType::Graphics)], 1, &info, frame.fence);
     if(result != VK_SUCCESS)
     {
@@ -274,7 +271,7 @@ bool Device::Submit(CommandBufferHandle& cmd)
 
     frame.pending       = true;
     frame.waitedAcquire = std::move(m_acquireSemaphore);
-    m_releaseSemaphore  = release;
+    m_releaseSemaphore  = std::move(m_presentWaitSemaphore);
     cmd.Reset();
     return true;
 }

@@ -90,9 +90,7 @@ WSI::~WSI()
         }
         if(vkDeviceWaitIdle(device) != VK_SUCCESS)
             SPARK_LOG_ERROR("Failed to wait for device during cleanup.");
-        m_device->DeinitSwapchain();
-        vkDestroySwapchainKHR(device, m_swapchain, nullptr);
-        m_presentWaitSemaphores.clear();
+        DestroySwapchain();
     }
 
     m_device.Reset();
@@ -120,6 +118,7 @@ bool WSI::Init()
 
     if(!InitSwapchain())
     {
+        DestroySwapchain();
         return false;
     }
 
@@ -128,7 +127,7 @@ bool WSI::Init()
 
 bool WSI::BeginFrame()
 {
-    if(m_swapchain == VK_NULL_HANDLE || m_device->m_swapchainImageIndex != UINT32_MAX)
+    if(m_swapchain == VK_NULL_HANDLE || m_swapchainImageIndex != UINT32_MAX)
     {
         return false;
     }
@@ -143,39 +142,38 @@ bool WSI::BeginFrame()
         return false;
     }
 
+    uint32_t imageIndex = UINT32_MAX;
     VkResult result = vkAcquireNextImageKHR(m_device->GetDevice(), m_swapchain, UINT64_MAX,
-                                            acquireSemaphore->GetSemaphore(), VK_NULL_HANDLE, &m_swapchainImageIndex);
+                                            acquireSemaphore->GetSemaphore(), VK_NULL_HANDLE, &imageIndex);
     if(result != VK_SUCCESS && result != VK_SUBOPTIMAL_KHR)
     {
         SPARK_LOG_ERROR("[RHI] Swapchain acquire failed ({})", static_cast<int>(result));
         return false;
     }
-    m_device->SetAcquireSemaphore(m_swapchainImageIndex, std::move(acquireSemaphore));
+    m_swapchainImageIndex = imageIndex;
+    m_device->SetSwapchainSync(imageIndex, std::move(acquireSemaphore), m_presentWaitSemaphores[imageIndex]);
     return true;
 }
 
 bool WSI::EndFrame()
 {
-    if(m_swapchain == VK_NULL_HANDLE)
+    if(m_swapchain == VK_NULL_HANDLE || m_swapchainImageIndex == UINT32_MAX)
         return false;
 
     auto release = m_device->ConsumeReleaseSemaphore();
     if(!release)
         return false;
 
-    // Keep the handle even when present fails. Teardown drains the queue before releasing it.
-    auto& presentWait = m_presentWaitSemaphores[m_swapchainImageIndex];
-    presentWait       = std::move(release);
-
     VkPresentInfoKHR presentInfo{.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};
     presentInfo.waitSemaphoreCount = 1;
-    presentInfo.pWaitSemaphores    = &presentWait->GetSemaphore();
+    presentInfo.pWaitSemaphores    = &release->GetSemaphore();
     presentInfo.swapchainCount     = 1;
     presentInfo.pSwapchains        = &m_swapchain;
     presentInfo.pImageIndices      = &m_swapchainImageIndex;
     VkResult result = vkQueuePresentKHR(m_device->GetQueueInfo().queues[static_cast<uint8_t>(QueueType::Graphics)], &presentInfo);
     if(result == VK_SUCCESS || result == VK_SUBOPTIMAL_KHR)
     {
+        m_swapchainImageIndex = UINT32_MAX;
         return true;
     }
 
@@ -240,7 +238,7 @@ bool WSI::InitSwapchain()
         imageCount = surfaceInfo.surfaceCapabilities.maxImageCount;
     }
 
-    VkSwapchainKHR           oldSwapchain = m_swapchain;
+    SPARK_ASSERT(m_swapchain == VK_NULL_HANDLE);
     VkSwapchainCreateInfoKHR createInfo{};
     createInfo.sType            = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR;
     createInfo.surface          = m_surface;
@@ -256,7 +254,6 @@ bool WSI::InitSwapchain()
     createInfo.compositeAlpha   = static_cast<VkCompositeAlphaFlagBitsKHR>(alpha & (~alpha + 1u));
     createInfo.presentMode      = presentMode;
     createInfo.clipped          = VK_TRUE;
-    createInfo.oldSwapchain     = oldSwapchain;
 
     if(vkCreateSwapchainKHR(m_context->GetDevice(), &createInfo, nullptr, &m_swapchain) != VK_SUCCESS)
     {
@@ -268,14 +265,37 @@ bool WSI::InitSwapchain()
     auto device = m_device->GetDevice();
     if(vkGetSwapchainImagesKHR(device, m_swapchain, &imageCount, nullptr) != VK_SUCCESS || !imageCount)
         return false;
-    std::vector<VkImage> images(imageCount);
-    if(vkGetSwapchainImagesKHR(device, m_swapchain, &imageCount, images.data()) != VK_SUCCESS)
+    m_swapchainImages.resize(imageCount);
+    if(vkGetSwapchainImagesKHR(device, m_swapchain, &imageCount, m_swapchainImages.data()) != VK_SUCCESS)
         return false;
-    images.resize(imageCount);
-    if(!m_device->InitSwapchain(images, surfaceExtent, surfaceFormat.format, createInfo.preTransform, createInfo.imageUsage))
+    m_swapchainImages.resize(imageCount);
+    if(!m_device->InitSwapchain(m_swapchainImages, surfaceExtent, surfaceFormat.format, createInfo.preTransform, createInfo.imageUsage))
         return false;
-    m_presentWaitSemaphores.resize(imageCount);
+    m_presentWaitSemaphores.reserve(imageCount);
+    for(uint32_t index = 0; index < imageCount; ++index)
+    {
+        auto semaphore = m_device->RequestSemaphore(VK_SEMAPHORE_TYPE_BINARY_KHR);
+        if(!semaphore)
+        {
+            SPARK_LOG_ERROR("[RHI] Failed to create present wait semaphore.");
+            return false;
+        }
+        m_presentWaitSemaphores.push_back(std::move(semaphore));
+    }
     return true;
+}
+
+void WSI::DestroySwapchain()
+{
+    m_device->DeinitSwapchain();
+    if(m_swapchain != VK_NULL_HANDLE)
+    {
+        vkDestroySwapchainKHR(m_device->GetDevice(), m_swapchain, nullptr);
+        m_swapchain = VK_NULL_HANDLE;
+    }
+    m_swapchainImages.clear();
+    m_presentWaitSemaphores.clear();
+    m_swapchainImageIndex = UINT32_MAX;
 }
 
 }  // namespace spark::rhi

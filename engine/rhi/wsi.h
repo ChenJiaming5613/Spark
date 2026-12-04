@@ -67,14 +67,16 @@ private:
     bool InitDevice();
 
     bool InitSwapchain();
+    void DestroySwapchain();
 
     WSIPlatform*                 m_wsiPlatform = nullptr;
     ContextHandle                m_context;
     DeviceHandle                 m_device;
     VkSurfaceKHR                 m_surface   = VK_NULL_HANDLE;
     VkSwapchainKHR               m_swapchain = VK_NULL_HANDLE;
+    std::vector<VkImage>         m_swapchainImages;
     std::vector<SemaphoreHandle> m_presentWaitSemaphores;
-    uint32_t                     m_swapchainImageIndex = 0;
+    uint32_t                     m_swapchainImageIndex = UINT32_MAX;
 };
 
 }  // namespace spark::rhi

@@ -47,24 +47,27 @@ private:
     friend class CommandBuffer;
     bool InitSwapchain(std::span<const VkImage> images, VkExtent2D extent, VkFormat format, VkSurfaceTransformFlagBitsKHR transform, VkImageUsageFlags usage);
     void            DeinitSwapchain();
-    void            SetAcquireSemaphore(uint32_t imageIndex, SemaphoreHandle acquire);
+    void            SetSwapchainSync(uint32_t imageIndex, SemaphoreHandle acquire, SemaphoreHandle presentWait);
     SemaphoreHandle ConsumeReleaseSemaphore();
     VkRenderPass    RequestRenderPass(const RenderPassInfo& info);
-    VkFramebuffer   RequestFramebuffer(const RenderPassInfo& info);
+    VkFramebuffer   RequestFramebuffer(VkRenderPass renderPass, const RenderPassInfo& info);
 
-    struct Backbuffer
+    struct CachedFramebuffer
     {
-        ImageHandle     image;
-        VkFramebuffer   framebuffer = VK_NULL_HANDLE;
-        SemaphoreHandle release;
+        VkRenderPass   renderPass;
+        VkImageView    attachment;
+        VkExtent2D     extent;
+        VkFramebuffer framebuffer;
     };
 
-    std::vector<Backbuffer> m_backbuffers;
-    VkRenderPass            m_swapchainRenderPass = VK_NULL_HANDLE;
-    uint32_t                m_swapchainImageIndex = UINT32_MAX;
-    SemaphoreHandle         m_acquireSemaphore;
-    SemaphoreHandle         m_releaseSemaphore;
-    uint64_t                m_frameSerial = 0;
+    std::vector<ImageHandle>       m_swapchainImages;
+    std::vector<CachedFramebuffer> m_framebuffers;
+    VkRenderPass                   m_swapchainRenderPass = VK_NULL_HANDLE;
+    uint32_t                       m_swapchainImageIndex = UINT32_MAX;
+    SemaphoreHandle                m_acquireSemaphore;
+    SemaphoreHandle                m_presentWaitSemaphore;
+    SemaphoreHandle                m_releaseSemaphore;
+    uint64_t                       m_frameSerial = 0;
 
     struct FrameContext
     {

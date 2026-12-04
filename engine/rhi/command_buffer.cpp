@@ -30,7 +30,7 @@ bool CommandBuffer::BeginRenderPass(const RenderPassInfo& info)
     const auto renderPass = m_device->RequestRenderPass(info);
     if(renderPass == VK_NULL_HANDLE)
         return false;
-    const auto framebuffer = m_device->RequestFramebuffer(info);
+    const auto framebuffer = m_device->RequestFramebuffer(renderPass, info);
     if(framebuffer == VK_NULL_HANDLE)
         return false;
 
