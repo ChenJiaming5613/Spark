@@ -67,7 +67,9 @@ VkExtent2D ChooseSurfaceExtent(const VkSurfaceCapabilitiesKHR& surfaceCapabiliti
 
 bool IsSurfaceSuspended(const VkSurfaceCapabilitiesKHR& surfaceCapabilities)
 {
-    return surfaceCapabilities.maxImageExtent.width == 0 && surfaceCapabilities.maxImageExtent.height == 0;
+    // A zero extent on either axis (minimized window or dragged to zero size) cannot host a swapchain.
+    return (surfaceCapabilities.maxImageExtent.width == 0 && surfaceCapabilities.maxImageExtent.height == 0)
+           || surfaceCapabilities.currentExtent.width == 0 || surfaceCapabilities.currentExtent.height == 0;
 }
 
 }  // namespace
@@ -257,8 +259,8 @@ bool WSI::InitSwapchain()
     if(!QuerySurfaceInfo(m_context->GetPhysicalDevice(), m_surface, surfaceInfo))
         return false;
 
-    // Windows reports all-zero extents when the window is minimized. The surface cannot host a swapchain
-    // in that state, so pump events and wait until the platform reports a usable size again.
+    // Windows reports zero extents when the window is minimized or dragged to zero size. The surface cannot
+    // host a swapchain in that state, so pump events and wait until the platform reports a usable size again.
     if(IsSurfaceSuspended(surfaceInfo.surfaceCapabilities))
     {
         SPARK_LOG_WARN("[RHI] Swapchain suspended while the window is minimized; waiting for restore.");
@@ -357,11 +359,12 @@ void WSI::WaitSwapchainIdle()
     if(m_device->m_acquireSemaphore)
     {
         VkPipelineStageFlags stage = VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT;
-        VkSubmitInfo         wait{VK_STRUCTURE_TYPE_SUBMIT_INFO};
-        wait.waitSemaphoreCount = 1;
-        wait.pWaitSemaphores    = &m_device->m_acquireSemaphore->GetSemaphore();
-        wait.pWaitDstStageMask  = &stage;
-        if(vkQueueSubmit(m_device->GetQueueInfo().queues[static_cast<size_t>(QueueType::Graphics)], 1, &wait, VK_NULL_HANDLE) != VK_SUCCESS)
+        VkSubmitInfo         submitInfo{.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO};
+        submitInfo.waitSemaphoreCount = 1;
+        submitInfo.pWaitSemaphores    = &m_device->m_acquireSemaphore->GetSemaphore();
+        submitInfo.pWaitDstStageMask  = &stage;
+        if(vkQueueSubmit(m_device->GetQueueInfo().queues[static_cast<size_t>(QueueType::Graphics)], 1, &submitInfo, VK_NULL_HANDLE)
+           != VK_SUCCESS)
         {
             SPARK_LOG_ERROR("Failed to drain acquire semaphore.");
         }

@@ -40,7 +40,7 @@ utils::Hash RenderPass::CalculateHash(const RenderPassInfo& renderPassInfo)
 }
 
 RenderPass::RenderPass(utils::Hash hash, VkDevice device, const RenderPassInfo& renderPassInfo)
-    : utils::HashedObject(hash)
+    : HashedObject(hash)
     , m_device(device)
 {
     if(m_device == VK_NULL_HANDLE)
@@ -48,11 +48,11 @@ RenderPass::RenderPass(utils::Hash hash, VkDevice device, const RenderPassInfo& 
 
     const VkAttachmentDescription color = DeriveAttachment(renderPassInfo);
 
-    VkAttachmentReference ref{0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
+    VkAttachmentReference attachmentReference{.attachment = 0, .layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
     VkSubpassDescription  subpass{};
     subpass.pipelineBindPoint    = VK_PIPELINE_BIND_POINT_GRAPHICS;
     subpass.colorAttachmentCount = 1;
-    subpass.pColorAttachments    = &ref;
+    subpass.pColorAttachments    = &attachmentReference;
 
     VkSubpassDependency dependency{};
     dependency.srcSubpass    = VK_SUBPASS_EXTERNAL;
@@ -61,69 +61,61 @@ RenderPass::RenderPass(utils::Hash hash, VkDevice device, const RenderPassInfo& 
     dependency.dstStageMask  = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
     dependency.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
 
-    VkRenderPassCreateInfo pass{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};
-    pass.attachmentCount = 1;
-    pass.pAttachments    = &color;
-    pass.subpassCount    = 1;
-    pass.pSubpasses      = &subpass;
-    pass.dependencyCount = 1;
-    pass.pDependencies   = &dependency;
+    VkRenderPassCreateInfo createInfo{.sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};
+    createInfo.attachmentCount = 1;
+    createInfo.pAttachments    = &color;
+    createInfo.subpassCount    = 1;
+    createInfo.pSubpasses      = &subpass;
+    createInfo.dependencyCount = 1;
+    createInfo.pDependencies   = &dependency;
 
-    const VkResult result = vkCreateRenderPass(m_device, &pass, nullptr, &m_renderPass);
-    if(result != VK_SUCCESS)
-        SPARK_LOG_ERROR("vkCreateRenderPass failed ({})", static_cast<int>(result));
+    if(vkCreateRenderPass(m_device, &createInfo, nullptr, &m_renderPass) != VK_SUCCESS)
+    {
+        SPARK_LOG_ERROR("vkCreateRenderPass failed.");
+    }
 }
 
 RenderPass::~RenderPass()
 {
     if(m_device != VK_NULL_HANDLE && m_renderPass != VK_NULL_HANDLE)
+    {
         vkDestroyRenderPass(m_device, m_renderPass, nullptr);
-}
-
-const RenderPass& RenderPass::Null()
-{
-    static const RenderPass nullRenderPass{0, VK_NULL_HANDLE, RenderPassInfo{}};
-    return nullRenderPass;
-}
-
-Framebuffer::Framebuffer()
-    : m_renderPass(RenderPass::Null())
-{
+    }
 }
 
 Framebuffer::Framebuffer(VkDevice device, const RenderPass& renderPass, const RenderPassInfo& renderPassInfo)
     : m_device(device)
     , m_renderPass(renderPass)
-    , m_info(renderPassInfo)
+    , m_renderPassInfo(renderPassInfo)
 {
+    if(renderPass.GetRenderPass() == VK_NULL_HANDLE)
+        return;
+
     const auto extent = renderPassInfo.colorAttachments[0]->GetImage().GetExtent();
     m_width           = extent.width;
     m_height          = extent.height;
 
     const auto              view = renderPassInfo.colorAttachments[0]->GetView();
-    VkFramebufferCreateInfo info{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
-    info.renderPass      = renderPass.GetRenderPass();
-    info.attachmentCount = 1;
-    info.pAttachments    = &view;
-    info.width           = m_width;
-    info.height          = m_height;
-    info.layers          = 1;
+    VkFramebufferCreateInfo createInfo{.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
+    createInfo.renderPass      = renderPass.GetRenderPass();
+    createInfo.attachmentCount = 1;
+    createInfo.pAttachments    = &view;
+    createInfo.width           = m_width;
+    createInfo.height          = m_height;
+    createInfo.layers          = 1;
 
-    const VkResult result = vkCreateFramebuffer(m_device, &info, nullptr, &m_framebuffer);
-    if(result != VK_SUCCESS)
-        SPARK_LOG_ERROR("vkCreateFramebuffer failed ({})", static_cast<int>(result));
+    if(vkCreateFramebuffer(m_device, &createInfo, nullptr, &m_framebuffer) != VK_SUCCESS)
+    {
+        SPARK_LOG_ERROR("vkCreateFramebuffer failed.");
+    }
 }
 
 Framebuffer::~Framebuffer()
 {
     if(m_device != VK_NULL_HANDLE && m_framebuffer != VK_NULL_HANDLE)
+    {
         vkDestroyFramebuffer(m_device, m_framebuffer, nullptr);
-}
-
-const Framebuffer& Framebuffer::Null()
-{
-    static const Framebuffer nullFramebuffer;
-    return nullFramebuffer;
+    }
 }
 
 FramebufferAllocator::FramebufferAllocator(Device& device)
@@ -134,23 +126,19 @@ FramebufferAllocator::FramebufferAllocator(Device& device)
 const Framebuffer& FramebufferAllocator::RequestFramebuffer(const RenderPassInfo& renderPassInfo)
 {
     const RenderPass& renderPass = m_device.RequestRenderPass(renderPassInfo);
-    if(renderPass.GetRenderPass() == VK_NULL_HANDLE)
-        return Framebuffer::Null();
 
     const auto* attachment = renderPassInfo.colorAttachments[0];
     const auto  extent     = attachment->GetImage().GetExtent();
-    for(const auto& cached : m_framebuffers)
+    for(const auto& framebuffer : m_framebuffers)
     {
-        if(&cached->GetCompatibleRenderPass() == &renderPass && cached->m_info.colorAttachments[0] == attachment
-           && cached->GetWidth() == extent.width && cached->GetHeight() == extent.height)
+        if(&framebuffer->GetCompatibleRenderPass() == &renderPass && framebuffer->m_renderPassInfo.colorAttachments[0] == attachment
+           && framebuffer->GetWidth() == extent.width && framebuffer->GetHeight() == extent.height)
         {
-            return *cached;
+            return *framebuffer;
         }
     }
 
     auto framebuffer = std::unique_ptr<Framebuffer>(new Framebuffer(m_device.GetDevice(), renderPass, renderPassInfo));
-    if(framebuffer->GetFramebuffer() == VK_NULL_HANDLE)
-        return Framebuffer::Null();
     m_framebuffers.push_back(std::move(framebuffer));
     return *m_framebuffers.back();
 }

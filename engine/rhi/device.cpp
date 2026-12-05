@@ -153,11 +153,11 @@ const RenderPass& Device::RequestRenderPass(const RenderPassInfo& renderPassInfo
     const utils::Hash hash = RenderPass::CalculateHash(renderPassInfo);
     auto              it   = m_renderPasses.find(hash);
     if(it != m_renderPasses.end())
+    {
         return *it->second;
+    }
 
     auto renderPass = std::unique_ptr<RenderPass>(new RenderPass(hash, m_device, renderPassInfo));
-    if(renderPass->GetRenderPass() == VK_NULL_HANDLE)
-        return RenderPass::Null();
     return *m_renderPasses.emplace(hash, std::move(renderPass)).first->second;
 }
 

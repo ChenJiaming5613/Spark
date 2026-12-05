@@ -33,8 +33,7 @@ public:
 
     VkRenderPass GetRenderPass() const { return m_renderPass; }
 
-    static utils::Hash       CalculateHash(const RenderPassInfo& renderPassInfo);
-    static const RenderPass& Null();
+    static utils::Hash CalculateHash(const RenderPassInfo& renderPassInfo);
 
 private:
     friend class Device;
@@ -60,18 +59,15 @@ public:
     uint32_t          GetWidth() const { return m_width; }
     uint32_t          GetHeight() const { return m_height; }
 
-    static const Framebuffer& Null();
-
 private:
     friend class FramebufferAllocator;
 
-    Framebuffer();
     Framebuffer(VkDevice device, const RenderPass& renderPass, const RenderPassInfo& renderPassInfo);
 
     VkDevice          m_device      = VK_NULL_HANDLE;
     VkFramebuffer     m_framebuffer = VK_NULL_HANDLE;
     const RenderPass& m_renderPass;
-    RenderPassInfo    m_info;
+    RenderPassInfo    m_renderPassInfo;
     uint32_t          m_width  = 0;
     uint32_t          m_height = 0;
 };
