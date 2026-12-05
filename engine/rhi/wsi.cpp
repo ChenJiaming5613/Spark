@@ -141,7 +141,7 @@ bool WSI::BeginFrame()
     do
     {
         SemaphoreHandle acquireSemaphore = m_device->RequestSemaphore(VK_SEMAPHORE_TYPE_BINARY_KHR);
-        if(!acquireSemaphore)
+        if(!acquireSemaphore || acquireSemaphore->GetSemaphore() == VK_NULL_HANDLE)
             return false;
 
         uint32_t imageIndex = UINT32_MAX;

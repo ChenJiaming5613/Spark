@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <atomic>
 #include <memory>
@@ -82,6 +83,8 @@ public:
 
     IntrusivePtr() = default;
 
+    IntrusivePtr(std::nullptr_t) noexcept {}
+
     explicit IntrusivePtr(T* handle)
         : m_data(handle)
     {
@@ -153,6 +156,12 @@ public:
             if(m_data)
                 static_cast<ReferenceBase*>(m_data)->AddRef();
         }
+        return *this;
+    }
+
+    IntrusivePtr& operator=(std::nullptr_t)
+    {
+        Reset();
         return *this;
     }
 

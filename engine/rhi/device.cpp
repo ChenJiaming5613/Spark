@@ -50,16 +50,8 @@ bool Device::NextFrameContext()
 SemaphoreHandle Device::RequestSemaphore(VkSemaphoreTypeKHR semaphoreType)
 {
     if(semaphoreType != VK_SEMAPHORE_TYPE_BINARY_KHR)
-        return {};
-
-    VkSemaphoreCreateInfo createInfo{.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
-    VkSemaphore           semaphore{};
-    if(vkCreateSemaphore(m_device, &createInfo, nullptr, &semaphore) != VK_SUCCESS)
-        return {};
-    auto handle         = MakeHandle<Semaphore>();
-    handle->m_device    = this;
-    handle->m_semaphore = semaphore;
-    return handle;
+        return nullptr;
+    return MakeHandle<Semaphore>(m_device, semaphoreType);
 }
 
 bool Device::InitSwapchain(std::span<const VkImage> images, VkExtent2D extent, VkFormat format, VkSurfaceTransformFlagBitsKHR transform, VkImageUsageFlags usage)
@@ -169,13 +161,13 @@ const Framebuffer& Device::RequestFramebuffer(const RenderPassInfo& renderPassIn
 CommandBufferHandle Device::RequestCommandBuffer(CommandBufferType commandBufferType)
 {
     if(!GetFrameContext().ready || commandBufferType != CommandBufferType::Generic)
-        return {};
+        return nullptr;
     auto&                    pool = GetFrameContext().commandPools[static_cast<size_t>(QueueType::Graphics)];
     VkCommandBuffer          cmd  = pool.RequestCommandBuffer();
     VkCommandBufferBeginInfo beginInfo{.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
     beginInfo.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
     if(cmd == VK_NULL_HANDLE || vkBeginCommandBuffer(cmd, &beginInfo) != VK_SUCCESS)
-        return {};
+        return nullptr;
     auto handle           = MakeHandle<CommandBuffer>();
     handle->m_cmd         = cmd;
     handle->m_device      = this;
@@ -197,7 +189,7 @@ bool Device::Submit(CommandBufferHandle& cmd)
     }
 
     SemaphoreHandle release = RequestSemaphore(VK_SEMAPHORE_TYPE_BINARY_KHR);
-    if(!release)
+    if(!release || release->GetSemaphore() == VK_NULL_HANDLE)
     {
         SPARK_LOG_ERROR("Failed to request release semaphore.");
         return false;
