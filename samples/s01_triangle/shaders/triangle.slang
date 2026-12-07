@@ -10,28 +10,24 @@ static const float3 kColors[3] = {
     float3(0.0, 0.0, 1.0),
 };
 
-struct VertexOutput
+struct Varyings
 {
     float4 position : SV_Position;
-    float3 color    : TEXCOORD0;
-};
-
-[shader("vertex")]
-VertexOutput VSMain(uint vertexID : SV_VulkanVertexID)
-{
-    VertexOutput output;
-    output.position = float4(kPositions[vertexID], 0.0, 1.0);
-    output.color    = kColors[vertexID];
-    return output;
-}
-
-struct VertexInput
-{
     float3 color : TEXCOORD0;
 };
 
-[shader("fragment")]
-float4 PSMain(VertexInput input) : SV_Target
+[shader("vertex")]
+Varyings VSMain(uint vertexID: SV_VulkanVertexID)
 {
-    return float4(input.color, 1.0);
+    Varyings OUT;
+    OUT.position = float4(kPositions[vertexID], 0.0, 1.0);
+    OUT.color    = kColors[vertexID];
+    return OUT;
+}
+
+[shader("fragment")]
+float4 PSMain(Varyings IN)
+    : SV_Target
+{
+    return float4(IN.color, 1.0);
 }

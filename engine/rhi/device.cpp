@@ -70,18 +70,19 @@ bool Device::SetContext(const Context& context)
     return true;
 }
 
-BufferHandle Device::CreateBuffer(const BufferInfo& info, std::span<const std::byte> initialData)
+BufferHandle Device::CreateBuffer(const BufferInfo& bufferInfo, std::span<const std::byte> initialData)
 {
-    if(m_device == VK_NULL_HANDLE || m_allocator == nullptr || info.size == 0 || info.usage == 0 || initialData.size() > info.size)
+    if(m_device == VK_NULL_HANDLE || m_allocator == nullptr || bufferInfo.size == 0 || bufferInfo.usage == 0
+       || initialData.size() > bufferInfo.size)
     {
         SPARK_LOG_ERROR("Invalid buffer request.");
         return {};
     }
 
-    const VkBufferCreateInfo bufferInfo{
+    const VkBufferCreateInfo bufferCreateInfo{
         .sType       = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
-        .size        = info.size,
-        .usage       = info.usage,
+        .size        = bufferInfo.size,
+        .usage       = bufferInfo.usage,
         .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
     };
     VmaAllocationCreateInfo allocationInfo{};
@@ -90,7 +91,7 @@ BufferHandle Device::CreateBuffer(const BufferInfo& info, std::span<const std::b
 
     VkBuffer      buffer     = VK_NULL_HANDLE;
     VmaAllocation allocation = nullptr;
-    VkResult      result = vmaCreateBuffer(m_allocator, &bufferInfo, &allocationInfo, &buffer, &allocation, nullptr);
+    VkResult result = vmaCreateBuffer(m_allocator, &bufferCreateInfo, &allocationInfo, &buffer, &allocation, nullptr);
     if(result != VK_SUCCESS)
     {
         SPARK_LOG_ERROR("vmaCreateBuffer failed ({})", static_cast<int>(result));
@@ -108,7 +109,7 @@ BufferHandle Device::CreateBuffer(const BufferInfo& info, std::span<const std::b
         }
     }
 
-    return BufferHandle(new Buffer(m_allocator, buffer, allocation, info.size));
+    return BufferHandle(new Buffer(m_allocator, buffer, allocation, bufferInfo.size));
 }
 
 void Device::InitFrameContexts(uint32_t frameContextCount)

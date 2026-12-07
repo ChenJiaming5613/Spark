@@ -11,7 +11,7 @@ struct VmaAllocation_T;
 
 namespace spark::rhi {
 
-enum class BufferMemory : uint8_t
+enum class BufferMemoryType : uint8_t
 {
     HostVisible,
 };
@@ -20,7 +20,7 @@ struct BufferInfo
 {
     VkDeviceSize       size   = 0;
     VkBufferUsageFlags usage  = 0;
-    BufferMemory       memory = BufferMemory::HostVisible;
+    BufferMemoryType   memory = BufferMemoryType::HostVisible;
 };
 
 class Buffer : public IntrusivePtrEnabled<Buffer, std::default_delete<Buffer>, MultiThreadCounter>

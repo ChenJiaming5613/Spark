@@ -1,6 +1,5 @@
 #include <array>
 #include <cstddef>
-#include <cstdint>
 #include <span>
 #include <string>
 #include <vector>
@@ -15,7 +14,7 @@ namespace {
 
 using spark::rhi::BufferHandle;
 using spark::rhi::BufferInfo;
-using spark::rhi::BufferMemory;
+using spark::rhi::BufferMemoryType;
 using spark::rhi::Device;
 using spark::rhi::GraphicsPipelineInfo;
 using spark::rhi::SwapchainRenderPassType;
@@ -86,13 +85,13 @@ protected:
         if(!cmd || !cmd->BeginRenderPass(pass))
             return false;
 
-        const bool recorded = cmd->BindGraphicsPipeline(*pipeline) && cmd->SetViewportAndScissor(pass.renderArea)
-                              && cmd->BindVertexBuffer(0, *m_vertexBuffer, 0)
-                              && cmd->BindIndexBuffer(*m_indexBuffer, 0, VK_INDEX_TYPE_UINT16)
-                              && cmd->DrawIndexed(static_cast<uint32_t>(kIndices.size()));
+        cmd->BindGraphicsPipeline(*pipeline);
+        cmd->BindVertexBuffer(0, *m_vertexBuffer, 0);
+        cmd->BindIndexBuffer(*m_indexBuffer, 0, VK_INDEX_TYPE_UINT16);
+        cmd->DrawIndexed(kIndices.size());
 
         cmd->EndRenderPass();
-        return recorded && device.Submit(cmd);
+        return device.Submit(cmd);
     }
 
 private:
@@ -109,7 +108,7 @@ private:
             BufferInfo{
                 .size   = sizeof(kVertices),
                 .usage  = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
-                .memory = BufferMemory::HostVisible,
+                .memory = BufferMemoryType::HostVisible,
             },
             std::as_bytes(std::span{kVertices}));
         if(!m_vertexBuffer)
@@ -119,7 +118,7 @@ private:
             BufferInfo{
                 .size   = sizeof(kIndices),
                 .usage  = VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
-                .memory = BufferMemory::HostVisible,
+                .memory = BufferMemoryType::HostVisible,
             },
             std::as_bytes(std::span{kIndices}));
         return static_cast<bool>(m_indexBuffer);

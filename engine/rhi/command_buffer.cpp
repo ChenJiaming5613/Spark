@@ -205,6 +205,32 @@ bool CommandBuffer::BindGraphicsPipeline(const GraphicsPipeline& pipeline)
     return true;
 }
 
+bool CommandBuffer::BindVertexBuffer(uint32_t binding, const Buffer& buffer, VkDeviceSize offset)
+{
+    if(!m_recording || !m_renderPassOpen || !buffer.IsValid() || offset > buffer.GetSize())
+    {
+        SPARK_LOG_ERROR("Cannot bind vertex buffer in the current command buffer state.");
+        return Fail();
+    }
+
+    const VkBuffer vkBuffer = buffer.GetBuffer();
+    vkCmdBindVertexBuffers(m_cmd, binding, 1, &vkBuffer, &offset);
+    return true;
+}
+
+bool CommandBuffer::BindIndexBuffer(const Buffer& buffer, VkDeviceSize offset, VkIndexType indexType)
+{
+    if(!m_recording || !m_renderPassOpen || !buffer.IsValid() || offset > buffer.GetSize()
+       || (indexType != VK_INDEX_TYPE_UINT16 && indexType != VK_INDEX_TYPE_UINT32))
+    {
+        SPARK_LOG_ERROR("Cannot bind index buffer in the current command buffer state.");
+        return Fail();
+    }
+
+    vkCmdBindIndexBuffer(m_cmd, buffer.GetBuffer(), offset, indexType);
+    return true;
+}
+
 bool CommandBuffer::SetViewportAndScissor(VkRect2D area)
 {
     if(!m_recording || !m_renderPassOpen || m_boundGraphicsPipeline == nullptr)
@@ -249,32 +275,6 @@ bool CommandBuffer::Draw(uint32_t vertexCount, uint32_t instanceCount, uint32_t 
         return Fail();
 
     vkCmdDraw(m_cmd, vertexCount, instanceCount, firstVertex, firstInstance);
-    return true;
-}
-
-bool CommandBuffer::BindVertexBuffer(uint32_t binding, const Buffer& buffer, VkDeviceSize offset)
-{
-    if(!m_recording || !m_renderPassOpen || !buffer.IsValid() || offset > buffer.GetSize())
-    {
-        SPARK_LOG_ERROR("Cannot bind vertex buffer in the current command buffer state.");
-        return Fail();
-    }
-
-    const VkBuffer vkBuffer = buffer.GetBuffer();
-    vkCmdBindVertexBuffers(m_cmd, binding, 1, &vkBuffer, &offset);
-    return true;
-}
-
-bool CommandBuffer::BindIndexBuffer(const Buffer& buffer, VkDeviceSize offset, VkIndexType indexType)
-{
-    if(!m_recording || !m_renderPassOpen || !buffer.IsValid() || offset > buffer.GetSize()
-       || (indexType != VK_INDEX_TYPE_UINT16 && indexType != VK_INDEX_TYPE_UINT32))
-    {
-        SPARK_LOG_ERROR("Cannot bind index buffer in the current command buffer state.");
-        return Fail();
-    }
-
-    vkCmdBindIndexBuffer(m_cmd, buffer.GetBuffer(), offset, indexType);
     return true;
 }
 

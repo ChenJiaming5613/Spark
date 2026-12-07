@@ -49,12 +49,11 @@ public:
 
     RenderPassInfo GetSwapchainRenderPassInfo(SwapchainRenderPassType type) const;
 
-    [[nodiscard]] const GraphicsPipeline* RequestGraphicsPipeline(const RenderPassInfo&       renderPassInfo,
-                                                                  const GraphicsPipelineInfo& pipelineInfo);
+    const GraphicsPipeline* RequestGraphicsPipeline(const RenderPassInfo& renderPassInfo, const GraphicsPipelineInfo& pipelineInfo);
 
     CommandBufferHandle RequestCommandBuffer(CommandBufferType commandBufferType = CommandBufferType::Generic);
 
-    [[nodiscard]] BufferHandle CreateBuffer(const BufferInfo& info, std::span<const std::byte> initialData = {});
+    BufferHandle CreateBuffer(const BufferInfo& bufferInfo, std::span<const std::byte> initialData = {});
 
     bool Submit(CommandBufferHandle& cmd);
 
