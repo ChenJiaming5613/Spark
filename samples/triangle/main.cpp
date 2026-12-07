@@ -28,7 +28,7 @@ protected:
 
         auto& device            = GetWSI().GetDevice();
         auto  pass              = device.GetSwapchainRenderPassInfo(SwapchainRenderPassType::ColorOnly);
-        pass.clearColorValue[0] = VkClearColorValue{.float32 = {0.04f, 0.04f, 0.04f, 1.0f}};
+        pass.clearColorValue[0] = VkClearColorValue{.float32 = {0.04F, 0.04F, 0.04F, 1.0F}};
 
         const GraphicsPipelineInfo pipelineInfo{
             .vertexSpirv   = m_vertexSpirv,
@@ -46,11 +46,11 @@ protected:
         if(!cmd || !cmd->BeginRenderPass(pass))
             return false;
 
-        const bool recorded =
-            cmd->BindGraphicsPipeline(*pipeline) && cmd->SetViewportAndScissor(pass.renderArea) && cmd->Draw(3);
+        cmd->BindGraphicsPipeline(*pipeline);
+        cmd->Draw(3);
         cmd->EndRenderPass();
 
-        return recorded && device.Submit(cmd);
+        return device.Submit(cmd);
     }
 
 private:

@@ -23,10 +23,16 @@ void CommandBuffer::SetFrameId(uint64_t frameId)
 
 void CommandBuffer::ResetPassState()
 {
-    m_boundGraphicsPipeline = nullptr;
-    m_colorAttachmentFormat = VK_FORMAT_UNDEFINED;
-    m_renderArea            = {};
-    m_viewportScissorSet    = false;
+    m_boundGraphicsPipeline     = nullptr;
+    m_colorAttachmentFormat     = VK_FORMAT_UNDEFINED;
+    m_renderArea                = {};
+    m_viewportScissorConfigured = false;
+}
+
+bool CommandBuffer::Fail()
+{
+    m_hasError = true;
+    return false;
 }
 
 bool CommandBuffer::Begin(VkCommandBufferUsageFlags flags)
@@ -34,7 +40,7 @@ bool CommandBuffer::Begin(VkCommandBufferUsageFlags flags)
     if(m_device == nullptr || m_cmd == VK_NULL_HANDLE || m_recording)
     {
         SPARK_LOG_ERROR("Invalid command buffer state for begin.");
-        return false;
+        return Fail();
     }
 
     VkCommandBufferBeginInfo beginInfo{.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
@@ -43,10 +49,11 @@ bool CommandBuffer::Begin(VkCommandBufferUsageFlags flags)
     if(result != VK_SUCCESS)
     {
         SPARK_LOG_ERROR("vkBeginCommandBuffer failed ({})", static_cast<int>(result));
-        return false;
+        return Fail();
     }
 
     m_recording = true;
+    m_hasError  = false;
     ResetPassState();
     return true;
 }
@@ -56,18 +63,18 @@ bool CommandBuffer::End()
     if(!m_recording || m_renderPassOpen)
     {
         SPARK_LOG_ERROR("Invalid command buffer state for end.");
-        return false;
+        return Fail();
     }
 
     const VkResult result = vkEndCommandBuffer(m_cmd);
     if(result != VK_SUCCESS)
     {
         SPARK_LOG_ERROR("vkEndCommandBuffer failed ({})", static_cast<int>(result));
-        return false;
+        return Fail();
     }
 
     m_recording = false;
-    return true;
+    return !m_hasError;
 }
 
 bool CommandBuffer::BeginRenderPass(const RenderPassInfo& renderPassInfo, VkSubpassContents subPassContents)
@@ -76,14 +83,14 @@ bool CommandBuffer::BeginRenderPass(const RenderPassInfo& renderPassInfo, VkSubp
     if(m_device == nullptr || m_renderPassOpen || m_frameId != m_device->GetFrameId() || !m_device->HasActiveSwapchainFrame())
     {
         SPARK_LOG_ERROR("Invalid command buffer or missing swapchain synchronization.");
-        return false;
+        return Fail();
     }
 
     const uint32_t colorCount = renderPassInfo.colorAttachmentCount;
     if(colorCount == 0 || colorCount > MaxColorAttachmentCount)
     {
         SPARK_LOG_ERROR("Invalid color attachment count.");
-        return false;
+        return Fail();
     }
 
     const uint32_t validColorMask = colorCount == 32 ? UINT32_MAX : ((1U << colorCount) - 1U);
@@ -93,7 +100,7 @@ bool CommandBuffer::BeginRenderPass(const RenderPassInfo& renderPassInfo, VkSubp
               != 0)
     {
         SPARK_LOG_ERROR("Invalid color attachment ops.");
-        return false;
+        return Fail();
     }
 
     bool hasSwapchainAttachment = false;
@@ -102,7 +109,7 @@ bool CommandBuffer::BeginRenderPass(const RenderPassInfo& renderPassInfo, VkSubp
         if(renderPassInfo.colorAttachments[i] == nullptr)
         {
             SPARK_LOG_ERROR("Null color attachment.");
-            return false;
+            return Fail();
         }
         hasSwapchainAttachment =
             hasSwapchainAttachment || renderPassInfo.colorAttachments[i] == &m_device->GetSwapchainImageView();
@@ -110,7 +117,7 @@ bool CommandBuffer::BeginRenderPass(const RenderPassInfo& renderPassInfo, VkSubp
     if(!hasSwapchainAttachment)
     {
         SPARK_LOG_ERROR("Render pass does not target the current swapchain image.");
-        return false;
+        return Fail();
     }
 
     const auto flags = renderPassInfo.depthStencilOps;
@@ -118,7 +125,7 @@ bool CommandBuffer::BeginRenderPass(const RenderPassInfo& renderPassInfo, VkSubp
     if(hasOp(RenderPassDepthStencilOps::Clear) && hasOp(RenderPassDepthStencilOps::Load))
     {
         SPARK_LOG_ERROR("Invalid depth/stencil render pass ops.");
-        return false;
+        return Fail();
     }
 
     const auto extent = m_device->GetSwapchainImageView().GetImage().GetExtent();
@@ -128,22 +135,22 @@ bool CommandBuffer::BeginRenderPass(const RenderPassInfo& renderPassInfo, VkSubp
         if(attachmentExtent.width != extent.width || attachmentExtent.height != extent.height)
         {
             SPARK_LOG_ERROR("Color attachment extent does not match the swapchain.");
-            return false;
+            return Fail();
         }
     }
     if(renderPassInfo.renderArea.offset.x != 0 || renderPassInfo.renderArea.offset.y != 0
        || renderPassInfo.renderArea.extent.width != extent.width || renderPassInfo.renderArea.extent.height != extent.height)
     {
         SPARK_LOG_ERROR("Swapchain clear requires the full render area.");
-        return false;
+        return Fail();
     }
 
     const RenderPass& renderPass = m_device->RequestRenderPass(renderPassInfo);
     if(renderPass.GetRenderPass() == VK_NULL_HANDLE)
-        return false;
+        return Fail();
     const Framebuffer& framebuffer = m_device->RequestFramebuffer(renderPassInfo);
     if(framebuffer.GetFramebuffer() == VK_NULL_HANDLE)
-        return false;
+        return Fail();
 
     VkClearValue clearValues[MaxColorAttachmentCount + 1]{};
     uint32_t     clearValueCount = 0;
@@ -189,7 +196,7 @@ bool CommandBuffer::BindGraphicsPipeline(const GraphicsPipeline& pipeline)
        || pipeline.GetColorAttachmentFormat() != m_colorAttachmentFormat)
     {
         SPARK_LOG_ERROR("Cannot bind graphics pipeline in the current render pass state.");
-        return false;
+        return Fail();
     }
 
     vkCmdBindPipeline(m_cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline.GetPipeline());
@@ -202,7 +209,7 @@ bool CommandBuffer::SetViewportAndScissor(VkRect2D area)
     if(!m_recording || !m_renderPassOpen || m_boundGraphicsPipeline == nullptr)
     {
         SPARK_LOG_ERROR("Cannot set viewport and scissor without a bound graphics pipeline.");
-        return false;
+        return Fail();
     }
     if(area.extent.width == 0 || area.extent.height == 0 || area.offset.x < 0 || area.offset.y < 0
        || area.offset.x < m_renderArea.offset.x || area.offset.y < m_renderArea.offset.y
@@ -212,7 +219,7 @@ bool CommandBuffer::SetViewportAndScissor(VkRect2D area)
               > static_cast<uint64_t>(m_renderArea.offset.y) + m_renderArea.extent.height)
     {
         SPARK_LOG_ERROR("Viewport/scissor rectangle is outside the current render area.");
-        return false;
+        return Fail();
     }
 
     const VkViewport viewport{
@@ -220,22 +227,25 @@ bool CommandBuffer::SetViewportAndScissor(VkRect2D area)
         .y        = static_cast<float>(area.offset.y),
         .width    = static_cast<float>(area.extent.width),
         .height   = static_cast<float>(area.extent.height),
-        .minDepth = 0.0f,
-        .maxDepth = 1.0f,
+        .minDepth = 0.0F,
+        .maxDepth = 1.0F,
     };
     vkCmdSetViewport(m_cmd, 0, 1, &viewport);
     vkCmdSetScissor(m_cmd, 0, 1, &area);
-    m_viewportScissorSet = true;
+    m_viewportScissorConfigured = true;
     return true;
 }
 
 bool CommandBuffer::Draw(uint32_t vertexCount, uint32_t instanceCount, uint32_t firstVertex, uint32_t firstInstance)
 {
-    if(!m_recording || !m_renderPassOpen || m_boundGraphicsPipeline == nullptr || !m_viewportScissorSet)
+    if(!m_recording || !m_renderPassOpen || m_boundGraphicsPipeline == nullptr)
     {
-        SPARK_LOG_ERROR("Cannot draw without a bound pipeline and dynamic viewport state.");
-        return false;
+        SPARK_LOG_ERROR("Cannot draw without a bound pipeline.");
+        return Fail();
     }
+
+    if(!m_viewportScissorConfigured && !SetViewportAndScissor(m_renderArea))
+        return Fail();
 
     vkCmdDraw(m_cmd, vertexCount, instanceCount, firstVertex, firstInstance);
     return true;

@@ -118,8 +118,9 @@ private:
     uint64_t                                                     m_frameId = 0;
 
     VkPipelineLayout m_pipelineLayout = VK_NULL_HANDLE;
-    // Bucket vector handles hash collisions; entries own their VkPipeline.
-    std::unordered_map<utils::Hash, std::vector<std::unique_ptr<GraphicsPipeline>>> m_graphicsPipelines;
+    // Graphics pipeline identity is hash-only (Granite style). A 64-bit hash
+    // collision would reuse the wrong pipeline; this matches the Render Pass cache.
+    std::unordered_map<utils::Hash, std::unique_ptr<GraphicsPipeline>> m_graphicsPipelines;
 };
 
 using DeviceHandle = IntrusivePtr<Device>;

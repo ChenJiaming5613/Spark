@@ -1,5 +1,7 @@
 #include "device.h"
 
+#include <string>
+
 #include "graphics_pipeline.h"
 #include "utils/log.h"
 
@@ -233,30 +235,17 @@ const GraphicsPipeline* Device::RequestGraphicsPipeline(const RenderPassInfo& re
         return nullptr;
     }
 
-    GraphicsPipelineKey key{
-        .vertexSpirv   = std::vector<uint32_t>(pipelineInfo.vertexSpirv.begin(), pipelineInfo.vertexSpirv.end()),
-        .fragmentSpirv = std::vector<uint32_t>(pipelineInfo.fragmentSpirv.begin(), pipelineInfo.fragmentSpirv.end()),
-        .vertexEntry   = std::string(pipelineInfo.vertexEntry),
-        .fragmentEntry = std::string(pipelineInfo.fragmentEntry),
-        .colorAttachmentFormat = renderPassInfo.colorAttachments[0]->GetImage().GetFormat(),
-        .colorAttachmentCount  = 1,
-        .topology              = pipelineInfo.topology,
-        .cullMode              = pipelineInfo.cullMode,
-        .frontFace             = pipelineInfo.frontFace,
-    };
-    if(key.colorAttachmentFormat == VK_FORMAT_UNDEFINED)
+    const VkFormat colorAttachmentFormat = renderPassInfo.colorAttachments[0]->GetImage().GetFormat();
+    if(colorAttachmentFormat == VK_FORMAT_UNDEFINED)
     {
         SPARK_LOG_ERROR("Invalid color attachment format for graphics pipeline.");
         return nullptr;
     }
 
-    const utils::Hash hash   = GraphicsPipeline::CalculateHash(key);
-    auto&             bucket = m_graphicsPipelines[hash];
-    for(auto& pipeline : bucket)
-    {
-        if(pipeline->Matches(key))
-            return pipeline.get();
-    }
+    const utils::Hash hash = GraphicsPipeline::CalculateGraphicsPipelineHash(renderPassInfo, pipelineInfo);
+    const auto        it   = m_graphicsPipelines.find(hash);
+    if(it != m_graphicsPipelines.end())
+        return it->second.get();
 
     if(m_pipelineLayout == VK_NULL_HANDLE)
     {
@@ -275,8 +264,8 @@ const GraphicsPipeline* Device::RequestGraphicsPipeline(const RenderPassInfo& re
 
     const VkShaderModuleCreateInfo vertexModuleInfo{
         .sType    = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
-        .codeSize = key.vertexSpirv.size() * sizeof(uint32_t),
-        .pCode    = key.vertexSpirv.data(),
+        .codeSize = pipelineInfo.vertexSpirv.size() * sizeof(uint32_t),
+        .pCode    = pipelineInfo.vertexSpirv.data(),
     };
     VkShaderModule vertexModule = VK_NULL_HANDLE;
     VkResult       result       = vkCreateShaderModule(m_device, &vertexModuleInfo, nullptr, &vertexModule);
@@ -288,8 +277,8 @@ const GraphicsPipeline* Device::RequestGraphicsPipeline(const RenderPassInfo& re
 
     const VkShaderModuleCreateInfo fragmentModuleInfo{
         .sType    = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
-        .codeSize = key.fragmentSpirv.size() * sizeof(uint32_t),
-        .pCode    = key.fragmentSpirv.data(),
+        .codeSize = pipelineInfo.fragmentSpirv.size() * sizeof(uint32_t),
+        .pCode    = pipelineInfo.fragmentSpirv.data(),
     };
     VkShaderModule fragmentModule = VK_NULL_HANDLE;
     result                        = vkCreateShaderModule(m_device, &fragmentModuleInfo, nullptr, &fragmentModule);
@@ -300,15 +289,17 @@ const GraphicsPipeline* Device::RequestGraphicsPipeline(const RenderPassInfo& re
         return nullptr;
     }
 
+    const std::string                     vertexEntry(pipelineInfo.vertexEntry);
+    const std::string                     fragmentEntry(pipelineInfo.fragmentEntry);
     const VkPipelineShaderStageCreateInfo shaderStages[2]{
         {.sType  = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
          .stage  = VK_SHADER_STAGE_VERTEX_BIT,
          .module = vertexModule,
-         .pName  = key.vertexEntry.c_str()},
+         .pName  = vertexEntry.c_str()},
         {.sType  = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
          .stage  = VK_SHADER_STAGE_FRAGMENT_BIT,
          .module = fragmentModule,
-         .pName  = key.fragmentEntry.c_str()},
+         .pName  = fragmentEntry.c_str()},
     };
     const VkPipelineVertexInputStateCreateInfo vertexInputInfo{
         .sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
@@ -380,9 +371,9 @@ const GraphicsPipeline* Device::RequestGraphicsPipeline(const RenderPassInfo& re
         return nullptr;
     }
 
-    auto newPipeline = std::unique_ptr<GraphicsPipeline>(new GraphicsPipeline(this, pipeline, std::move(key)));
+    auto newPipeline = std::unique_ptr<GraphicsPipeline>(new GraphicsPipeline(this, pipeline, colorAttachmentFormat));
     const GraphicsPipeline* created = newPipeline.get();
-    bucket.push_back(std::move(newPipeline));
+    m_graphicsPipelines.emplace(hash, std::move(newPipeline));
     return created;
 }
 
