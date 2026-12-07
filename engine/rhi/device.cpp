@@ -4,6 +4,7 @@
 
 #include "graphics_pipeline.h"
 #include "utils/log.h"
+#include "vma.h"
 
 namespace spark::rhi {
 
@@ -21,9 +22,14 @@ Device::~Device()
         vkDestroyPipelineLayout(m_device, m_pipelineLayout, nullptr);
         m_pipelineLayout = VK_NULL_HANDLE;
     }
+    if(m_allocator != nullptr)
+    {
+        vmaDestroyAllocator(m_allocator);
+        m_allocator = nullptr;
+    }
 }
 
-void Device::SetContext(const Context& context)
+bool Device::SetContext(const Context& context)
 {
     m_context        = &context;
     m_instance       = context.GetInstance();
@@ -31,7 +37,78 @@ void Device::SetContext(const Context& context)
     m_device         = context.GetDevice();
     m_queueInfo      = context.GetQueueInfo();
 
+    if(m_allocator != nullptr)
+    {
+        vmaDestroyAllocator(m_allocator);
+        m_allocator = nullptr;
+    }
+
+    VmaAllocatorCreateInfo allocatorInfo{};
+    allocatorInfo.physicalDevice   = m_physicalDevice;
+    allocatorInfo.device           = m_device;
+    allocatorInfo.instance         = m_instance;
+    allocatorInfo.vulkanApiVersion = VK_API_VERSION_1_1;
+
+    VmaVulkanFunctions vulkanFunctions{};
+    const VkResult     importResult = vmaImportVulkanFunctionsFromVolk(&allocatorInfo, &vulkanFunctions);
+    if(importResult != VK_SUCCESS)
+    {
+        SPARK_LOG_ERROR("vmaImportVulkanFunctionsFromVolk failed ({})", static_cast<int>(importResult));
+        return false;
+    }
+    allocatorInfo.pVulkanFunctions = &vulkanFunctions;
+
+    const VkResult result = vmaCreateAllocator(&allocatorInfo, &m_allocator);
+    if(result != VK_SUCCESS)
+    {
+        SPARK_LOG_ERROR("vmaCreateAllocator failed ({})", static_cast<int>(result));
+        m_allocator = nullptr;
+        return false;
+    }
+
     InitFrameContexts(2);
+    return true;
+}
+
+BufferHandle Device::CreateBuffer(const BufferInfo& info, std::span<const std::byte> initialData)
+{
+    if(m_device == VK_NULL_HANDLE || m_allocator == nullptr || info.size == 0 || info.usage == 0 || initialData.size() > info.size)
+    {
+        SPARK_LOG_ERROR("Invalid buffer request.");
+        return {};
+    }
+
+    const VkBufferCreateInfo bufferInfo{
+        .sType       = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
+        .size        = info.size,
+        .usage       = info.usage,
+        .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
+    };
+    VmaAllocationCreateInfo allocationInfo{};
+    allocationInfo.usage = VMA_MEMORY_USAGE_AUTO;
+    allocationInfo.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT;
+
+    VkBuffer      buffer     = VK_NULL_HANDLE;
+    VmaAllocation allocation = nullptr;
+    VkResult      result = vmaCreateBuffer(m_allocator, &bufferInfo, &allocationInfo, &buffer, &allocation, nullptr);
+    if(result != VK_SUCCESS)
+    {
+        SPARK_LOG_ERROR("vmaCreateBuffer failed ({})", static_cast<int>(result));
+        return {};
+    }
+
+    if(!initialData.empty())
+    {
+        result = vmaCopyMemoryToAllocation(m_allocator, initialData.data(), allocation, 0, initialData.size());
+        if(result != VK_SUCCESS)
+        {
+            SPARK_LOG_ERROR("vmaCopyMemoryToAllocation failed ({})", static_cast<int>(result));
+            vmaDestroyBuffer(m_allocator, buffer, allocation);
+            return {};
+        }
+    }
+
+    return BufferHandle(new Buffer(m_allocator, buffer, allocation, info.size));
 }
 
 void Device::InitFrameContexts(uint32_t frameContextCount)
@@ -235,6 +312,18 @@ const GraphicsPipeline* Device::RequestGraphicsPipeline(const RenderPassInfo& re
         return nullptr;
     }
 
+    for(const VkVertexInputAttributeDescription& attribute : pipelineInfo.vertexAttributes)
+    {
+        bool hasBinding = false;
+        for(const VkVertexInputBindingDescription& binding : pipelineInfo.vertexBindings)
+            hasBinding = hasBinding || binding.binding == attribute.binding;
+        if(!hasBinding)
+        {
+            SPARK_LOG_ERROR("Vertex attribute references an undefined binding.");
+            return nullptr;
+        }
+    }
+
     const VkFormat colorAttachmentFormat = renderPassInfo.colorAttachments[0]->GetImage().GetFormat();
     if(colorAttachmentFormat == VK_FORMAT_UNDEFINED)
     {
@@ -302,7 +391,11 @@ const GraphicsPipeline* Device::RequestGraphicsPipeline(const RenderPassInfo& re
          .pName  = fragmentEntry.c_str()},
     };
     const VkPipelineVertexInputStateCreateInfo vertexInputInfo{
-        .sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
+        .sType                           = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
+        .vertexBindingDescriptionCount   = static_cast<uint32_t>(pipelineInfo.vertexBindings.size()),
+        .pVertexBindingDescriptions      = pipelineInfo.vertexBindings.data(),
+        .vertexAttributeDescriptionCount = static_cast<uint32_t>(pipelineInfo.vertexAttributes.size()),
+        .pVertexAttributeDescriptions    = pipelineInfo.vertexAttributes.data(),
     };
     const VkPipelineInputAssemblyStateCreateInfo inputAssemblyInfo{
         .sType                  = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO,

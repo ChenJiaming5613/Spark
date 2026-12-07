@@ -1,11 +1,13 @@
 #pragma once
 
+#include <cstddef>
 #include <memory>
 #include <span>
 #include <unordered_map>
 #include <vector>
 #include <volk.h>
 #include "utils/intrusive.h"
+#include "buffer.h"
 #include "context.h"
 #include "command_pool.h"
 #include "command_buffer.h"
@@ -29,7 +31,7 @@ public:
 
     ~Device();
 
-    void SetContext(const Context& context);
+    [[nodiscard]] bool SetContext(const Context& context);
 
     VkDevice GetDevice() const { return m_device; }
 
@@ -52,7 +54,11 @@ public:
 
     CommandBufferHandle RequestCommandBuffer(CommandBufferType commandBufferType = CommandBufferType::Generic);
 
+    [[nodiscard]] BufferHandle CreateBuffer(const BufferInfo& info, std::span<const std::byte> initialData = {});
+
     bool Submit(CommandBufferHandle& cmd);
+
+    void WaitIdle();
 
 private:
     friend class WSI;
@@ -97,7 +103,6 @@ private:
     void               SetRenderFinishedSemaphore(SemaphoreHandle renderFinishedSemaphore);
     bool               HasActiveSwapchainFrame() const;
     bool               DrainPendingAcquire();
-    void               WaitIdle();
     const RenderPass&  RequestRenderPass(const RenderPassInfo& renderPassInfo);
     const Framebuffer& RequestFramebuffer(const RenderPassInfo& renderPassInfo);
 
@@ -106,6 +111,7 @@ private:
     VkDevice         m_device         = VK_NULL_HANDLE;
     const Context*   m_context        = nullptr;
     QueueInfo        m_queueInfo;
+    VmaAllocator_T*  m_allocator = nullptr;
 
     std::vector<std::unique_ptr<FrameContext>> m_frameContexts;
     uint32_t                                   m_frameContextIndex = 0;

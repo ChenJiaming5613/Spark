@@ -50,6 +50,7 @@ android {
             externalNativeBuild {
                 cmake {
                     targets += "spark_sandbox"
+                    arguments += "-DSPARK_ANDROID_FLAVOR=spark_sandbox"
                 }
             }
 
@@ -61,6 +62,7 @@ android {
             externalNativeBuild {
                 cmake {
                     targets += "spark_clear"
+                    arguments += "-DSPARK_ANDROID_FLAVOR=spark_clear"
                 }
             }
 
@@ -72,11 +74,7 @@ android {
             externalNativeBuild {
                 cmake {
                     targets += "spark_triangle"
-                    // Optional offline override: -PshaderMakeSlangPath=<path-to-slangc>
-                    if (project.hasProperty("shaderMakeSlangPath")) {
-                        arguments += "-DSHADERMAKE_FIND_SLANG=OFF"
-                        arguments += "-DSHADERMAKE_SLANG_PATH=${project.property("shaderMakeSlangPath")}"
-                    }
+                    arguments += "-DSPARK_ANDROID_FLAVOR=spark_triangle"
                 }
             }
 

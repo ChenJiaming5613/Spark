@@ -257,7 +257,8 @@ bool WSI::InitDevice()
     SPARK_ASSERT(!m_device);
 
     m_device = spark::MakeHandle<Device>();
-    m_device->SetContext(*m_context);
+    if(!m_device->SetContext(*m_context))
+        return false;
     return true;
 }
 

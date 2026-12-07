@@ -7,6 +7,7 @@
 
 namespace spark::rhi {
 
+class Buffer;
 class Device;
 class GraphicsPipeline;
 
@@ -33,6 +34,10 @@ public:
     bool BindGraphicsPipeline(const GraphicsPipeline& pipeline);
     bool SetViewportAndScissor(VkRect2D area);
     bool Draw(uint32_t vertexCount, uint32_t instanceCount = 1, uint32_t firstVertex = 0, uint32_t firstInstance = 0);
+
+    bool BindVertexBuffer(uint32_t binding, const Buffer& buffer, VkDeviceSize offset);
+    bool BindIndexBuffer(const Buffer& buffer, VkDeviceSize offset, VkIndexType indexType);
+    bool DrawIndexed(uint32_t indexCount, uint32_t instanceCount = 1, uint32_t firstIndex = 0, int32_t vertexOffset = 0, uint32_t firstInstance = 0);
 
     Device*                GetDevice() const { return m_device; }
     uint64_t               GetFrameId() const { return m_frameId; }

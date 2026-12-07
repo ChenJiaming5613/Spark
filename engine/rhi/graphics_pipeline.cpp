@@ -16,6 +16,21 @@ utils::Hash GraphicsPipeline::CalculateGraphicsPipelineHash(const RenderPassInfo
     hasher.U32(static_cast<uint32_t>(pipelineInfo.topology));
     hasher.U32(pipelineInfo.cullMode);
     hasher.U32(static_cast<uint32_t>(pipelineInfo.frontFace));
+    hasher.U32(static_cast<uint32_t>(pipelineInfo.vertexBindings.size()));
+    for(const VkVertexInputBindingDescription& binding : pipelineInfo.vertexBindings)
+    {
+        hasher.U32(binding.binding);
+        hasher.U32(binding.stride);
+        hasher.U32(static_cast<uint32_t>(binding.inputRate));
+    }
+    hasher.U32(static_cast<uint32_t>(pipelineInfo.vertexAttributes.size()));
+    for(const VkVertexInputAttributeDescription& attribute : pipelineInfo.vertexAttributes)
+    {
+        hasher.U32(attribute.location);
+        hasher.U32(attribute.binding);
+        hasher.U32(static_cast<uint32_t>(attribute.format));
+        hasher.U32(attribute.offset);
+    }
     // Clear values, render area, attachment pointers and load/store masks are frame or
     // Render Pass state; they must not affect graphics pipeline reuse.
     hasher.U32(static_cast<uint32_t>(renderPassInfo.colorAttachments[0]->GetImage().GetFormat()));

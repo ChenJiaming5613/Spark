@@ -27,6 +27,10 @@ if (ANDROID)
 endif ()
 
 add_library(spark_rhi STATIC
+        vma.h
+        vma.cpp
+        buffer.h
+        buffer.cpp
         wsi.h
         wsi.cpp
         context.h
@@ -62,5 +66,6 @@ endif ()
 target_link_libraries(spark_rhi PUBLIC
         Vulkan::Headers
         volk::volk
+        GPUOpen::VulkanMemoryAllocator
         spark_utils
 )

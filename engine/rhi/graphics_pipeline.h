@@ -20,6 +20,9 @@ struct GraphicsPipelineInfo
     VkPrimitiveTopology       topology      = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
     VkCullModeFlags           cullMode      = VK_CULL_MODE_NONE;
     VkFrontFace               frontFace     = VK_FRONT_FACE_COUNTER_CLOCKWISE;
+
+    std::span<const VkVertexInputBindingDescription>   vertexBindings;
+    std::span<const VkVertexInputAttributeDescription> vertexAttributes;
 };
 
 class GraphicsPipeline
