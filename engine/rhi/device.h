@@ -16,6 +16,9 @@
 
 namespace spark::rhi {
 
+class GraphicsPipeline;
+struct GraphicsPipelineInfo;
+
 class Device : public IntrusivePtrEnabled<Device, std::default_delete<Device>, MultiThreadCounter>
 {
 public:
@@ -43,6 +46,9 @@ public:
     const ImageView& GetSwapchainImageView() const;
 
     RenderPassInfo GetSwapchainRenderPassInfo(SwapchainRenderPassType type) const;
+
+    [[nodiscard]] const GraphicsPipeline* RequestGraphicsPipeline(const RenderPassInfo&       renderPassInfo,
+                                                                  const GraphicsPipelineInfo& pipelineInfo);
 
     CommandBufferHandle RequestCommandBuffer(CommandBufferType commandBufferType = CommandBufferType::Generic);
 
@@ -110,6 +116,10 @@ private:
     std::unordered_map<utils::Hash, std::unique_ptr<RenderPass>> m_renderPasses;
     FramebufferAllocator                                         m_framebufferAllocator;
     uint64_t                                                     m_frameId = 0;
+
+    VkPipelineLayout m_pipelineLayout = VK_NULL_HANDLE;
+    // Bucket vector handles hash collisions; entries own their VkPipeline.
+    std::unordered_map<utils::Hash, std::vector<std::unique_ptr<GraphicsPipeline>>> m_graphicsPipelines;
 };
 
 using DeviceHandle = IntrusivePtr<Device>;

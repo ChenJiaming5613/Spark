@@ -1,7 +1,9 @@
 #include "application.h"
 #include <chrono>
 #include <optional>
+#include "file_system_sdl3.h"
 #include "wsi_platform_sdl3.h"
+#include "utils/file.h"
 #include "utils/log.h"
 
 namespace spark::application {
@@ -9,6 +11,11 @@ namespace spark::application {
 std::unique_ptr<rhi::WSIPlatform> Application::CreateWSIPlatform()
 {
     return std::make_unique<WSIPlatformSDL3>();
+}
+
+std::unique_ptr<utils::IFileSystem> Application::CreateFileSystem()
+{
+    return std::make_unique<FileSystemSDL3>();
 }
 
 bool Application::Run()
@@ -26,6 +33,18 @@ bool Application::Run()
     {
         return false;
     }
+
+    m_fileSystem = CreateFileSystem();
+    if(!m_fileSystem)
+    {
+        SPARK_LOG_ERROR("Failed to create the application file system.");
+        return false;
+    }
+    struct FileSystemRegistration
+    {
+        explicit FileSystemRegistration(utils::IFileSystem* fileSystem) { utils::SetFileSystem(fileSystem); }
+        ~FileSystemRegistration() { utils::SetFileSystem(nullptr); }
+    } fileSystemRegistration(m_fileSystem.get());
 
     m_wsi.SetWSIPlatform(m_wsiPlatform.get());
     if(!m_wsi.Init())

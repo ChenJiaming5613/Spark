@@ -12,10 +12,12 @@ add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../third_party/catch2" "${CMAKE_CU
 add_executable(spark_tests
         context_test.cpp
         intrusive_test.cpp
+        file_test.cpp
 )
 
 target_link_libraries(spark_tests PRIVATE
         spark_rhi
+        spark_utils
         Catch2::Catch2WithMain
 )
 

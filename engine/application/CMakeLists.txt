@@ -11,6 +11,8 @@ add_library(spark_application STATIC
         wsi_platform_sdl3.h
         wsi_platform_sdl3.cpp
         wsi_platform_headless.h
+        file_system_sdl3.h
+        file_system_sdl3.cpp
 )
 
 target_include_directories(spark_application PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/..")

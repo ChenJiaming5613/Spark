@@ -39,6 +39,8 @@ add_library(spark_rhi STATIC
         command_pool.cpp
         command_buffer.h
         command_buffer.cpp
+        graphics_pipeline.h
+        graphics_pipeline.cpp
         image.h
         image.cpp
         render_pass.cpp

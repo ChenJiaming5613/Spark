@@ -21,6 +21,8 @@ add_library(spark_utils STATIC
         log.cpp
         intrusive.h
         hash.h
+        file.h
+        file.cpp
 )
 
 target_include_directories(spark_utils PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/..")

@@ -1,5 +1,6 @@
 #include "device.h"
 
+#include "graphics_pipeline.h"
 #include "utils/log.h"
 
 namespace spark::rhi {
@@ -12,6 +13,12 @@ Device::Device()
 Device::~Device()
 {
     UnregisterSwapchainImages();
+    m_graphicsPipelines.clear();
+    if(m_pipelineLayout != VK_NULL_HANDLE)
+    {
+        vkDestroyPipelineLayout(m_device, m_pipelineLayout, nullptr);
+        m_pipelineLayout = VK_NULL_HANDLE;
+    }
 }
 
 void Device::SetContext(const Context& context)
@@ -92,7 +99,7 @@ bool Device::RegisterSwapchainImages(std::span<const VkImage>      images,
 
     std::vector<ImageHandle> swapchainImages;
     swapchainImages.reserve(images.size());
-    for(auto* image : images)
+    for(auto image : images)
     {
         auto backBuffer = MakeHandle<Image>(m_device, image, imageInfo);
         if(!backBuffer->IsValid())
@@ -212,6 +219,171 @@ const RenderPass& Device::RequestRenderPass(const RenderPassInfo& renderPassInfo
 const Framebuffer& Device::RequestFramebuffer(const RenderPassInfo& renderPassInfo)
 {
     return m_framebufferAllocator.RequestFramebuffer(renderPassInfo);
+}
+
+const GraphicsPipeline* Device::RequestGraphicsPipeline(const RenderPassInfo& renderPassInfo, const GraphicsPipelineInfo& pipelineInfo)
+{
+    const auto validSpirv = [](std::span<const uint32_t> spirv) { return spirv.size() >= 5 && spirv[0] == 0x07230203U; };
+    if(m_device == VK_NULL_HANDLE || !validSpirv(pipelineInfo.vertexSpirv) || !validSpirv(pipelineInfo.fragmentSpirv)
+       || pipelineInfo.vertexEntry.empty() || pipelineInfo.fragmentEntry.empty()
+       || renderPassInfo.colorAttachmentCount != 1 || renderPassInfo.colorAttachments[0] == nullptr
+       || renderPassInfo.depthStencilAttachment != nullptr || pipelineInfo.topology != VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST)
+    {
+        SPARK_LOG_ERROR("Invalid graphics pipeline request.");
+        return nullptr;
+    }
+
+    GraphicsPipelineKey key{
+        .vertexSpirv   = std::vector<uint32_t>(pipelineInfo.vertexSpirv.begin(), pipelineInfo.vertexSpirv.end()),
+        .fragmentSpirv = std::vector<uint32_t>(pipelineInfo.fragmentSpirv.begin(), pipelineInfo.fragmentSpirv.end()),
+        .vertexEntry   = std::string(pipelineInfo.vertexEntry),
+        .fragmentEntry = std::string(pipelineInfo.fragmentEntry),
+        .colorAttachmentFormat = renderPassInfo.colorAttachments[0]->GetImage().GetFormat(),
+        .colorAttachmentCount  = 1,
+        .topology              = pipelineInfo.topology,
+        .cullMode              = pipelineInfo.cullMode,
+        .frontFace             = pipelineInfo.frontFace,
+    };
+    if(key.colorAttachmentFormat == VK_FORMAT_UNDEFINED)
+    {
+        SPARK_LOG_ERROR("Invalid color attachment format for graphics pipeline.");
+        return nullptr;
+    }
+
+    const utils::Hash hash   = GraphicsPipeline::CalculateHash(key);
+    auto&             bucket = m_graphicsPipelines[hash];
+    for(auto& pipeline : bucket)
+    {
+        if(pipeline->Matches(key))
+            return pipeline.get();
+    }
+
+    if(m_pipelineLayout == VK_NULL_HANDLE)
+    {
+        const VkPipelineLayoutCreateInfo layoutInfo{.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+        const VkResult result = vkCreatePipelineLayout(m_device, &layoutInfo, nullptr, &m_pipelineLayout);
+        if(result != VK_SUCCESS)
+        {
+            SPARK_LOG_ERROR("vkCreatePipelineLayout failed ({})", static_cast<int>(result));
+            return nullptr;
+        }
+    }
+
+    const RenderPass& renderPass = RequestRenderPass(renderPassInfo);
+    if(renderPass.GetRenderPass() == VK_NULL_HANDLE)
+        return nullptr;
+
+    const VkShaderModuleCreateInfo vertexModuleInfo{
+        .sType    = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
+        .codeSize = key.vertexSpirv.size() * sizeof(uint32_t),
+        .pCode    = key.vertexSpirv.data(),
+    };
+    VkShaderModule vertexModule = VK_NULL_HANDLE;
+    VkResult       result       = vkCreateShaderModule(m_device, &vertexModuleInfo, nullptr, &vertexModule);
+    if(result != VK_SUCCESS)
+    {
+        SPARK_LOG_ERROR("vkCreateShaderModule failed for vertex shader ({})", static_cast<int>(result));
+        return nullptr;
+    }
+
+    const VkShaderModuleCreateInfo fragmentModuleInfo{
+        .sType    = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
+        .codeSize = key.fragmentSpirv.size() * sizeof(uint32_t),
+        .pCode    = key.fragmentSpirv.data(),
+    };
+    VkShaderModule fragmentModule = VK_NULL_HANDLE;
+    result                        = vkCreateShaderModule(m_device, &fragmentModuleInfo, nullptr, &fragmentModule);
+    if(result != VK_SUCCESS)
+    {
+        SPARK_LOG_ERROR("vkCreateShaderModule failed for fragment shader ({})", static_cast<int>(result));
+        vkDestroyShaderModule(m_device, vertexModule, nullptr);
+        return nullptr;
+    }
+
+    const VkPipelineShaderStageCreateInfo shaderStages[2]{
+        {.sType  = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+         .stage  = VK_SHADER_STAGE_VERTEX_BIT,
+         .module = vertexModule,
+         .pName  = key.vertexEntry.c_str()},
+        {.sType  = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+         .stage  = VK_SHADER_STAGE_FRAGMENT_BIT,
+         .module = fragmentModule,
+         .pName  = key.fragmentEntry.c_str()},
+    };
+    const VkPipelineVertexInputStateCreateInfo vertexInputInfo{
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
+    };
+    const VkPipelineInputAssemblyStateCreateInfo inputAssemblyInfo{
+        .sType                  = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO,
+        .topology               = pipelineInfo.topology,
+        .primitiveRestartEnable = VK_FALSE,
+    };
+    const VkPipelineViewportStateCreateInfo viewportInfo{
+        .sType         = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO,
+        .viewportCount = 1,
+        .scissorCount  = 1,
+    };
+    const VkPipelineRasterizationStateCreateInfo rasterizationInfo{
+        .sType       = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO,
+        .polygonMode = VK_POLYGON_MODE_FILL,
+        .cullMode    = pipelineInfo.cullMode,
+        .frontFace   = pipelineInfo.frontFace,
+        .lineWidth   = 1.0f,
+    };
+    const VkPipelineMultisampleStateCreateInfo multisampleInfo{
+        .sType                = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
+        .rasterizationSamples = VK_SAMPLE_COUNT_1_BIT,
+    };
+    const VkPipelineDepthStencilStateCreateInfo depthStencilInfo{
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO,
+    };
+    const VkPipelineColorBlendAttachmentState blendAttachment{
+        .blendEnable = VK_FALSE,
+        .colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT,
+    };
+    const VkPipelineColorBlendStateCreateInfo colorBlendInfo{
+        .sType           = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,
+        .attachmentCount = 1,
+        .pAttachments    = &blendAttachment,
+    };
+    const VkDynamicState                   dynamicStates[] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
+    const VkPipelineDynamicStateCreateInfo dynamicStateInfo{
+        .sType             = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO,
+        .dynamicStateCount = 2,
+        .pDynamicStates    = dynamicStates,
+    };
+
+    const VkGraphicsPipelineCreateInfo pipelineCreateInfo{
+        .sType               = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
+        .stageCount          = 2,
+        .pStages             = shaderStages,
+        .pVertexInputState   = &vertexInputInfo,
+        .pInputAssemblyState = &inputAssemblyInfo,
+        .pViewportState      = &viewportInfo,
+        .pRasterizationState = &rasterizationInfo,
+        .pMultisampleState   = &multisampleInfo,
+        .pDepthStencilState  = &depthStencilInfo,
+        .pColorBlendState    = &colorBlendInfo,
+        .pDynamicState       = &dynamicStateInfo,
+        .layout              = m_pipelineLayout,
+        .renderPass          = renderPass.GetRenderPass(),
+        .subpass             = 0,
+    };
+
+    VkPipeline pipeline = VK_NULL_HANDLE;
+    result = vkCreateGraphicsPipelines(m_device, VK_NULL_HANDLE, 1, &pipelineCreateInfo, nullptr, &pipeline);
+    vkDestroyShaderModule(m_device, vertexModule, nullptr);
+    vkDestroyShaderModule(m_device, fragmentModule, nullptr);
+    if(result != VK_SUCCESS)
+    {
+        SPARK_LOG_ERROR("vkCreateGraphicsPipelines failed ({})", static_cast<int>(result));
+        return nullptr;
+    }
+
+    auto newPipeline = std::unique_ptr<GraphicsPipeline>(new GraphicsPipeline(this, pipeline, std::move(key)));
+    const GraphicsPipeline* created = newPipeline.get();
+    bucket.push_back(std::move(newPipeline));
+    return created;
 }
 
 CommandBufferHandle Device::RequestCommandBuffer(CommandBufferType commandBufferType)

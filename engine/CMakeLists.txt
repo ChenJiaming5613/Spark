@@ -21,3 +21,98 @@ function(add_spark_application target)
 
     target_link_libraries(${target} PRIVATE spark_engine)
 endfunction()
+
+function(add_spark_shaders target)
+    cmake_parse_arguments(PARSE_ARGV 1 SHADER "ALL" "" "CONFIG;SOURCES;OUTPUTS")
+
+    if (SHADER_UNPARSED_ARGUMENTS)
+        message(FATAL_ERROR "add_spark_shaders(${target}): unexpected arguments: ${SHADER_UNPARSED_ARGUMENTS}")
+    endif ()
+    if (SHADER_KEYWORDS_MISSING_VALUES)
+        message(FATAL_ERROR "add_spark_shaders(${target}): missing values for: ${SHADER_KEYWORDS_MISSING_VALUES}")
+    endif ()
+    if (NOT TARGET ${target})
+        message(FATAL_ERROR "add_spark_shaders: target '${target}' does not exist")
+    endif ()
+    if (NOT SHADER_CONFIG)
+        message(FATAL_ERROR "add_spark_shaders(${target}): CONFIG is required")
+    endif ()
+    if (NOT SHADER_SOURCES)
+        message(FATAL_ERROR "add_spark_shaders(${target}): SOURCES is required")
+    endif ()
+    if (NOT SHADER_OUTPUTS)
+        message(FATAL_ERROR "add_spark_shaders(${target}): OUTPUTS is required")
+    endif ()
+    if (TARGET ${target}_shaders)
+        message(FATAL_ERROR "add_spark_shaders(${target}): ${target}_shaders already exists")
+    endif ()
+    if (NOT SHADERMAKE_PATH OR NOT SHADERMAKE_SLANG_PATH)
+        message(FATAL_ERROR "add_spark_shaders(${target}): ShaderMake is not configured")
+    endif ()
+
+    if (IS_ABSOLUTE "${SHADER_CONFIG}")
+        set(config "${SHADER_CONFIG}")
+    else ()
+        set(config "${CMAKE_CURRENT_SOURCE_DIR}/${SHADER_CONFIG}")
+    endif ()
+
+    set(sources)
+    foreach (source IN LISTS SHADER_SOURCES)
+        if (IS_ABSOLUTE "${source}")
+            list(APPEND sources "${source}")
+        else ()
+            list(APPEND sources "${CMAKE_CURRENT_SOURCE_DIR}/${source}")
+        endif ()
+    endforeach ()
+
+    set(shader_dir "${CMAKE_CURRENT_BINARY_DIR}/shaders")
+    set(spv_files)
+    foreach (output IN LISTS SHADER_OUTPUTS)
+        if (IS_ABSOLUTE "${output}" OR "${output}" MATCHES "[/\\\\]")
+            message(FATAL_ERROR "add_spark_shaders(${target}): OUTPUTS must be file names, got '${output}'")
+        endif ()
+        list(APPEND spv_files "${shader_dir}/${output}")
+    endforeach ()
+
+    add_custom_command(
+        OUTPUT ${spv_files}
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${shader_dir}"
+        COMMAND "${SHADERMAKE_PATH}" -p SPIRV -b
+                -c "${config}"
+                -o "${shader_dir}"
+                --compiler "${SHADERMAKE_SLANG_PATH}"
+                --vulkanVersion 1.1 -m 6_0 --outputExt .spv
+        DEPENDS ${sources} ${config} ShaderMake
+        COMMENT "Compiling Slang shaders with ShaderMake for ${target}"
+        VERBATIM)
+
+    if (SHADER_ALL)
+        add_custom_target(${target}_shaders ALL DEPENDS ${spv_files})
+    else ()
+        add_custom_target(${target}_shaders DEPENDS ${spv_files})
+    endif ()
+    add_dependencies(${target} ${target}_shaders)
+
+    if (WIN32)
+        add_custom_command(TARGET ${target} POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:${target}>/shaders"
+            VERBATIM)
+        foreach (spv IN LISTS spv_files)
+            add_custom_command(TARGET ${target} POST_BUILD
+                COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                    "${spv}" "$<TARGET_FILE_DIR:${target}>/shaders/"
+                VERBATIM)
+        endforeach ()
+    endif ()
+
+    if (ANDROID)
+        set(assets_dir "${CMAKE_SOURCE_DIR}/android/app/build/generated/${target}_assets/shaders")
+        file(MAKE_DIRECTORY "${assets_dir}")
+        foreach (spv IN LISTS spv_files)
+            add_custom_command(TARGET ${target} POST_BUILD
+                COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                    "${spv}" "${assets_dir}/"
+                VERBATIM)
+        endforeach ()
+    endif ()
+endfunction()

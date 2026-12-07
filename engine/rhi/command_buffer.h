@@ -8,6 +8,7 @@
 namespace spark::rhi {
 
 class Device;
+class GraphicsPipeline;
 
 enum class SwapchainRenderPassType
 {
@@ -29,6 +30,10 @@ public:
     bool BeginRenderPass(const RenderPassInfo& renderPassInfo, VkSubpassContents subPassContents = VK_SUBPASS_CONTENTS_INLINE);
     void EndRenderPass();
 
+    [[nodiscard]] bool BindGraphicsPipeline(const GraphicsPipeline& pipeline);
+    [[nodiscard]] bool SetViewportAndScissor(VkRect2D area);
+    [[nodiscard]] bool Draw(uint32_t vertexCount, uint32_t instanceCount = 1, uint32_t firstVertex = 0, uint32_t firstInstance = 0);
+
     Device*                GetDevice() const { return m_device; }
     uint64_t               GetFrameId() const { return m_frameId; }
     bool                   IsRenderPassOpen() const { return m_renderPassOpen; }
@@ -42,13 +47,18 @@ private:
     CommandBuffer(Device* device, VkCommandBuffer cmd);
 
     void SetFrameId(uint64_t frameId);
+    void ResetPassState();
 
-    Device*              m_device              = nullptr;
-    VkCommandBuffer      m_cmd                 = VK_NULL_HANDLE;
-    uint64_t             m_frameId             = 0;
-    VkPipelineStageFlags m_swapchainStageFlags = 0;
-    bool                 m_renderPassOpen      = false;
-    bool                 m_recording           = false;
+    Device*                 m_device                = nullptr;
+    VkCommandBuffer         m_cmd                   = VK_NULL_HANDLE;
+    uint64_t                m_frameId               = 0;
+    VkPipelineStageFlags    m_swapchainStageFlags   = 0;
+    bool                    m_renderPassOpen        = false;
+    bool                    m_recording             = false;
+    const GraphicsPipeline* m_boundGraphicsPipeline = nullptr;
+    VkFormat                m_colorAttachmentFormat = VK_FORMAT_UNDEFINED;
+    VkRect2D                m_renderArea{};
+    bool                    m_viewportScissorSet = false;
 };
 
 using CommandBufferHandle = IntrusivePtr<CommandBuffer>;
