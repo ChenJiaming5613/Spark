@@ -1,8 +1,8 @@
 #pragma once
 
 #include <cstddef>
-#include <cstdint>
 #include <memory>
+#include <span>
 #include <volk.h>
 #include "utils/intrusive.h"
 
@@ -33,15 +33,18 @@ public:
     VkBuffer     GetBuffer() const { return m_buffer; }
     VkDeviceSize GetSize() const { return m_size; }
 
+    bool WriteHostData(VkDeviceSize offset, std::span<const std::byte> data);
+
 private:
     friend class Device;
 
-    Buffer(VmaAllocator_T* allocator, VkBuffer buffer, VmaAllocation_T* allocation, VkDeviceSize size);
+    Buffer(VmaAllocator_T* allocator, VkBuffer buffer, VmaAllocation_T* allocation, VkDeviceSize size, bool hostVisible);
 
-    VmaAllocator_T*  m_allocator  = nullptr;
-    VkBuffer         m_buffer     = VK_NULL_HANDLE;
-    VmaAllocation_T* m_allocation = nullptr;
-    VkDeviceSize     m_size       = 0;
+    VmaAllocator_T*  m_allocator   = nullptr;
+    VkBuffer         m_buffer      = VK_NULL_HANDLE;
+    VmaAllocation_T* m_allocation  = nullptr;
+    VkDeviceSize     m_size        = 0;
+    bool             m_hostVisible = false;
 };
 
 using BufferHandle = IntrusivePtr<Buffer>;

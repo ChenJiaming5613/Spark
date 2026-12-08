@@ -56,29 +56,29 @@ android {
 
             buildConfigField("String", "NATIVE_LIB_NAME", "\"spark_sandbox\"")
         }
-        create("spark_clear") {
+        create("spark_s00_clear") {
             dimension = "sample"
 
             externalNativeBuild {
                 cmake {
-                    targets += "spark_clear"
-                    arguments += "-DSPARK_ANDROID_FLAVOR=spark_clear"
+                    targets += "spark_s00_clear"
+                    arguments += "-DSPARK_ANDROID_FLAVOR=spark_s00_clear"
                 }
             }
 
-            buildConfigField("String", "NATIVE_LIB_NAME", "\"spark_clear\"")
+            buildConfigField("String", "NATIVE_LIB_NAME", "\"spark_s00_clear\"")
         }
-        create("spark_triangle") {
+        create("spark_s01_triangle") {
             dimension = "sample"
 
             externalNativeBuild {
                 cmake {
-                    targets += "spark_triangle"
-                    arguments += "-DSPARK_ANDROID_FLAVOR=spark_triangle"
+                    targets += "spark_s01_triangle"
+                    arguments += "-DSPARK_ANDROID_FLAVOR=spark_s01_triangle"
                 }
             }
 
-            buildConfigField("String", "NATIVE_LIB_NAME", "\"spark_triangle\"")
+            buildConfigField("String", "NATIVE_LIB_NAME", "\"spark_s01_triangle\"")
         }
     }
 
@@ -90,18 +90,18 @@ android {
         getByName("main") {
             java.directories.add("../../third_party/SDL/android-project/app/src/main/java")
         }
-        getByName("spark_triangle") {
-            assets.directories.add("build/generated/spark_triangle_assets")
+        getByName("spark_s01_triangle") {
+            assets.directories.add("build/generated/spark_s01_triangle_assets")
         }
     }
 }
 
 tasks.matching { task ->
-    task.name.startsWith("mergeSpark_triangle") && task.name.endsWith("Assets")
+    task.name.startsWith("mergeSpark_s01_triangle") && task.name.endsWith("Assets")
         && !task.name.contains("AndroidTest")
 }.configureEach {
     val buildType = if (name.contains("Release")) "Release" else "Debug"
-    dependsOn("externalNativeBuildSpark_triangle$buildType")
+    dependsOn("externalNativeBuildSpark_s01_triangle$buildType")
 }
 
 dependencies {

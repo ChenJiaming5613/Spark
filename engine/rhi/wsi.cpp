@@ -187,6 +187,15 @@ bool WSI::EndFrame()
     if(m_swapchain == VK_NULL_HANDLE || m_swapchainImageIndex == UINT32_MAX)
         return false;
 
+    if(!m_device->FlushFrameSubmission())
+        return false;
+
+    if(!m_device->HasSubmittedSwapchainWork())
+    {
+        SPARK_LOG_ERROR("[RHI] Backbuffer work was not submitted.");
+        return false;
+    }
+
     VkQueue presentQueue = m_device->GetPresentQueue();
     if(presentQueue == VK_NULL_HANDLE)
     {
@@ -210,6 +219,8 @@ bool WSI::EndFrame()
     presentInfo.pImageIndices      = &m_swapchainImageIndex;
     VkResult result                = vkQueuePresentKHR(presentQueue, &presentInfo);
     m_swapchainImageIndex          = UINT32_MAX;
+    if(result >= 0)
+        m_device->MarkSwapchainPresented();
 
     if(result == VK_SUCCESS)
         return true;

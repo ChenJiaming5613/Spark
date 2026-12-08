@@ -81,7 +81,8 @@ bool CommandBuffer::End()
 bool CommandBuffer::BeginRenderPass(const RenderPassInfo& renderPassInfo, VkSubpassContents subPassContents)
 {
     ResetPassState();
-    if(m_device == nullptr || m_renderPassOpen || m_frameId != m_device->GetFrameId() || !m_device->HasActiveSwapchainFrame())
+    if(m_device == nullptr || m_renderPassOpen || m_frameId != m_device->GetFrameId()
+       || m_device->GetFrameContext().swapchainFrameState != Device::SwapchainFrameState::AcquirePending)
     {
         SPARK_LOG_ERROR("Invalid command buffer or missing swapchain synchronization.");
         return Fail();

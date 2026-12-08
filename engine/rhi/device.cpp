@@ -37,10 +37,6 @@ bool Device::SetContext(const Context& context)
     m_device         = context.GetDevice();
     m_queueInfo      = context.GetQueueInfo();
 
-    m_oneShotPool.reset();
-    m_oneShotPool =
-        std::make_unique<CommandPool>(this, m_queueInfo.queueFamilyIndices[static_cast<size_t>(QueueType::Graphics)]);
-
     if(m_allocator != nullptr)
     {
         vmaDestroyAllocator(m_allocator);
@@ -74,81 +70,43 @@ bool Device::SetContext(const Context& context)
     return true;
 }
 
-BufferHandle Device::CreateBuffer(const BufferInfo& bufferInfo, std::span<const std::byte> initialData)
+BufferHandle Device::CreateBuffer(const BufferInfo& bufferInfo)
 {
     if(m_device == VK_NULL_HANDLE || m_allocator == nullptr || bufferInfo.size == 0 || bufferInfo.usage == 0
-       || initialData.size() > bufferInfo.size
        || (bufferInfo.memoryType != BufferMemoryType::HostVisible && bufferInfo.memoryType != BufferMemoryType::DeviceLocal))
     {
         SPARK_LOG_ERROR("Invalid buffer request.");
         return {};
     }
 
-    const bool               deviceLocal = bufferInfo.memoryType == BufferMemoryType::DeviceLocal;
+    const bool               hostVisible = bufferInfo.memoryType == BufferMemoryType::HostVisible;
     const VkBufferCreateInfo bufferCreateInfo{
         .sType       = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
         .size        = bufferInfo.size,
-        .usage       = deviceLocal ? bufferInfo.usage | VK_BUFFER_USAGE_TRANSFER_DST_BIT : bufferInfo.usage,
+        .usage       = bufferInfo.usage,
         .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
     };
     VmaAllocationCreateInfo allocationInfo{};
-    if(deviceLocal)
-    {
-        allocationInfo.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
-    }
-    else
+    if(hostVisible)
     {
         allocationInfo.usage = VMA_MEMORY_USAGE_AUTO;
         allocationInfo.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT;
     }
+    else
+    {
+        allocationInfo.usage         = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
+        allocationInfo.requiredFlags = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
+    }
 
     VkBuffer      buffer     = VK_NULL_HANDLE;
     VmaAllocation allocation = nullptr;
-    VkResult result = vmaCreateBuffer(m_allocator, &bufferCreateInfo, &allocationInfo, &buffer, &allocation, nullptr);
-    if(result != VK_SUCCESS)
+    if(vmaCreateBuffer(m_allocator, &bufferCreateInfo, &allocationInfo, &buffer, &allocation, nullptr) != VK_SUCCESS)
     {
-        SPARK_LOG_ERROR("vmaCreateBuffer failed ({})", static_cast<int>(result));
+        SPARK_LOG_ERROR("vmaCreateBuffer failed.");
         return {};
     }
 
-    BufferHandle created(new Buffer(m_allocator, buffer, allocation, bufferInfo.size));
-    if(initialData.empty())
-        return created;
-
-    if(!deviceLocal)
-    {
-        result = vmaCopyMemoryToAllocation(m_allocator, initialData.data(), allocation, 0, initialData.size());
-        if(result != VK_SUCCESS)
-            SPARK_LOG_ERROR("vmaCopyMemoryToAllocation failed ({})", static_cast<int>(result));
-        return result == VK_SUCCESS ? created : BufferHandle{};
-    }
-
-    BufferHandle staging = CreateBuffer(
-        BufferInfo{
-            .size       = initialData.size(),
-            .usage      = VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
-            .memoryType = BufferMemoryType::HostVisible,
-        },
-        initialData);
-    auto        cmd   = RequestOneShotCommandBuffer();
-    FenceHandle fence = CreateFence();
-    if(!staging || !cmd || !fence || !cmd->CopyBuffer(*staging, *created, 0, 0, initialData.size())
-       || !cmd->BufferBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
-                              VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_ACCESS_MEMORY_READ_BIT, *created, 0, VK_WHOLE_SIZE)
-       || !SubmitOnce(cmd, fence))
-    {
-        SPARK_LOG_ERROR("Failed to stage initial data into device-local buffer.");
-        return {};
-    }
-
-    if(!fence->WaitFence())
-    {
-        SPARK_LOG_ERROR("Failed to wait for staged buffer copy.");
-        WaitIdle();
-        return {};
-    }
-
-    return created;
+    return BufferHandle(new Buffer(m_allocator, buffer, allocation, bufferInfo.size, hostVisible));
 }
 
 void Device::InitFrameContexts(uint32_t frameContextCount)
@@ -170,7 +128,11 @@ bool Device::NextFrameContext()
 
     FrameContext& frame = GetFrameContext();
     frame.ready         = frame.Begin();
-    return frame.ready;
+    if(!frame.ready)
+        return false;
+
+    ++m_frameId;
+    return true;
 }
 
 SemaphoreHandle Device::RequestSemaphore(VkSemaphoreTypeKHR semaphoreType)
@@ -191,11 +153,6 @@ VkQueue Device::GetPresentQueue() const
 SemaphoreHandle Device::GetRenderAcquireSemaphore()
 {
     return GetFrameContext().renderAcquireSemaphore;
-}
-
-bool Device::HasActiveSwapchainFrame() const
-{
-    return GetFrameContext().acquirePending;
 }
 
 bool Device::RegisterSwapchainImages(std::span<const VkImage>      images,
@@ -238,7 +195,7 @@ void Device::UnregisterSwapchainImages()
     {
         frame->swapchainImageIndex = UINT32_MAX;
         frame->swapchainImageView  = nullptr;
-        frame->acquirePending      = false;
+        frame->swapchainFrameState = SwapchainFrameState::Idle;
         frame->renderFinishedSemaphore.Reset();
     }
     m_framebufferAllocator.Clear();
@@ -250,11 +207,11 @@ void Device::SetSwapchainImageIndex(uint32_t index)
     auto& frame = GetFrameContext();
     SPARK_ASSERT(index < m_swapchainImages.size());
     SPARK_ASSERT(frame.renderAcquireSemaphore && frame.renderAcquireSemaphore->IsValid());
-    SPARK_ASSERT(frame.swapchainImageView == nullptr && !frame.acquirePending && !frame.renderFinishedSemaphore);
+    SPARK_ASSERT(frame.swapchainImageView == nullptr && frame.swapchainFrameState == SwapchainFrameState::Idle
+                 && !frame.renderFinishedSemaphore);
     frame.swapchainImageIndex = index;
     frame.swapchainImageView  = &m_swapchainImages[index]->GetView();
-    frame.acquirePending      = true;
-    ++m_frameId;
+    frame.swapchainFrameState = SwapchainFrameState::AcquirePending;
 }
 
 void Device::SetRenderFinishedSemaphore(SemaphoreHandle renderFinishedSemaphore)
@@ -268,7 +225,8 @@ void Device::SetRenderFinishedSemaphore(SemaphoreHandle renderFinishedSemaphore)
 bool Device::DrainPendingAcquire()
 {
     auto& frame = GetFrameContext();
-    if(!frame.acquirePending || !frame.renderAcquireSemaphore || !frame.renderAcquireSemaphore->IsValid())
+    if(frame.swapchainFrameState != SwapchainFrameState::AcquirePending || !frame.renderAcquireSemaphore
+       || !frame.renderAcquireSemaphore->IsValid())
         return true;
 
     VkQueue graphicsQueue = m_queueInfo.queues[static_cast<size_t>(QueueType::Graphics)];
@@ -290,7 +248,7 @@ bool Device::DrainPendingAcquire()
         return false;
     }
 
-    frame.acquirePending = false;
+    frame.swapchainFrameState = SwapchainFrameState::Idle;
     return true;
 }
 
@@ -312,7 +270,8 @@ const ImageView& Device::GetSwapchainImageView() const
 
 RenderPassInfo Device::GetSwapchainRenderPassInfo(SwapchainRenderPassType type) const
 {
-    SPARK_ASSERT(type == SwapchainRenderPassType::ColorOnly && HasActiveSwapchainFrame());
+    SPARK_ASSERT(type == SwapchainRenderPassType::ColorOnly
+                 && GetFrameContext().swapchainFrameState == SwapchainFrameState::AcquirePending);
     RenderPassInfo info{};
     info.colorAttachments[0]      = &GetSwapchainImageView();
     info.colorAttachmentCount     = 1;
@@ -510,7 +469,7 @@ const GraphicsPipeline* Device::RequestGraphicsPipeline(const RenderPassInfo& re
     return created;
 }
 
-CommandBufferHandle Device::RequestCommandBuffer(CommandBufferType commandBufferType)
+CommandBufferHandle Device::RequestCommandBuffer(CommandBufferType commandBufferType) const
 {
     if(!GetFrameContext().ready || commandBufferType != CommandBufferType::Generic)
         return nullptr;
@@ -524,88 +483,192 @@ CommandBufferHandle Device::RequestCommandBuffer(CommandBufferType commandBuffer
     return handle;
 }
 
-CommandBufferHandle Device::RequestOneShotCommandBuffer()
-{
-    if(!m_oneShotPool)
-        return nullptr;
-
-    auto handle = m_oneShotPool->RequestCommandBuffer();
-    if(!handle || !handle->Begin())
-        return nullptr;
-    return handle;
-}
-
 FenceHandle Device::CreateFence()
 {
     return MakeHandle<Fence>(m_device);
 }
 
-bool Device::SubmitOnce(CommandBufferHandle& cmd, const FenceHandle& fence)
+bool Device::EnqueueCommandBuffer(CommandBufferHandle& cmd)
 {
-    if(!cmd || cmd->GetDevice() != this || cmd->IsRenderPassOpen() || !fence || !fence->IsValid()
-       || m_queueInfo.queues[static_cast<size_t>(QueueType::Graphics)] == VK_NULL_HANDLE)
+    FrameContext& frame              = GetFrameContext();
+    const bool    closedForSwapchain = frame.swapchainFrameState == SwapchainFrameState::GraphicsSubmitted
+                                       || frame.swapchainFrameState == SwapchainFrameState::Presented;
+    if(!frame.ready || closedForSwapchain || !cmd || cmd->m_device != this || cmd->m_frameId != m_frameId
+       || !cmd->m_recording || cmd->m_renderPassOpen)
     {
-        SPARK_LOG_ERROR("Invalid one-shot submission request.");
+        SPARK_LOG_ERROR("Invalid command buffer submission.");
         return false;
     }
+
     if(!cmd->End())
         return false;
 
-    const VkCommandBuffer commandBuffer = cmd->GetCommandBuffer();
-    const VkSubmitInfo    submitInfo{
-        .sType              = VK_STRUCTURE_TYPE_SUBMIT_INFO,
-        .commandBufferCount = 1,
-        .pCommandBuffers    = &commandBuffer,
-    };
-    if(vkQueueSubmit(m_queueInfo.queues[static_cast<size_t>(QueueType::Graphics)], 1, &submitInfo, fence->GetFence()) != VK_SUCCESS)
-    {
-        SPARK_LOG_ERROR("vkQueueSubmit failed for one-shot submission.");
-        return false;
-    }
-
-    cmd.Reset();
+    frame.pendingCommands.push_back(std::move(cmd));
     return true;
 }
 
-bool Device::Submit(CommandBufferHandle& cmd)
+bool Device::Submit(CommandBufferHandle& cmd, FenceHandle* fence)
 {
-    auto& frameContext = GetFrameContext();
-    if(!cmd || cmd->GetDevice() != this || cmd->GetFrameId() != m_frameId || cmd->IsRenderPassOpen()
-       || cmd->GetSwapchainStageFlags() == 0 || !frameContext.acquirePending || !frameContext.renderAcquireSemaphore
-       || !frameContext.renderAcquireSemaphore->IsValid() || !frameContext.renderFinishedSemaphore
-       || !frameContext.renderFinishedSemaphore->IsValid())
-        return false;
-
-    if(!cmd->End())
-        return false;
-
-    if(!frameContext.fence || !frameContext.fence->IsValid())
+    if(fence != nullptr && *fence)
     {
-        SPARK_LOG_ERROR("Frame fence is not initialized.");
+        SPARK_LOG_ERROR("Submit completion fence handle must be empty.");
         return false;
     }
 
-    const VkPipelineStageFlags stage = cmd->GetSwapchainStageFlags();
-    VkSubmitInfo               info{.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO};
-    info.waitSemaphoreCount   = 1;
-    info.pWaitSemaphores      = &frameContext.renderAcquireSemaphore->GetSemaphore();
-    info.pWaitDstStageMask    = &stage;
-    info.commandBufferCount   = 1;
-    info.pCommandBuffers      = &cmd->GetCommandBuffer();
-    info.signalSemaphoreCount = 1;
-    info.pSignalSemaphores    = &frameContext.renderFinishedSemaphore->GetSemaphore();
-    if(vkQueueSubmit(m_queueInfo.queues[static_cast<size_t>(QueueType::Graphics)], 1, &info, frameContext.fence->GetFence()) != VK_SUCCESS)
+    if(!EnqueueCommandBuffer(cmd))
+        return false;
+
+    if(fence == nullptr)
+        return true;
+
+    return FlushGraphicsQueue(fence);
+}
+
+bool Device::FlushFrameSubmission()
+{
+    return FlushGraphicsQueue(nullptr);
+}
+
+bool Device::HasSubmittedSwapchainWork() const
+{
+    const SwapchainFrameState state = GetFrameContext().swapchainFrameState;
+    return state == SwapchainFrameState::GraphicsSubmitted || state == SwapchainFrameState::Presented;
+}
+
+void Device::MarkSwapchainPresented() const
+{
+    FrameContext& frame = GetFrameContext();
+    SPARK_ASSERT(frame.swapchainFrameState == SwapchainFrameState::GraphicsSubmitted);
+    frame.swapchainFrameState = SwapchainFrameState::Presented;
+}
+
+bool Device::FlushGraphicsQueue(FenceHandle* completion)
+{
+    FrameContext& frame = GetFrameContext();
+    if(frame.pendingCommands.empty())
+        return true;
+
+    const size_t commandCount    = frame.pendingCommands.size();
+    size_t       backbufferCount = 0;
+    for(const CommandBufferHandle& command : frame.pendingCommands)
     {
-        SPARK_LOG_ERROR("vkQueueSubmit failed.");
+        if(command->GetSwapchainStageFlags() != 0)
+            ++backbufferCount;
+    }
+    const bool hasBackbuffer = backbufferCount > 0;
+    if(backbufferCount > 1 || (hasBackbuffer && frame.pendingCommands.back()->GetSwapchainStageFlags() == 0))
+    {
+        SPARK_LOG_ERROR("Backbuffer command buffer must be unique and last in the submission.");
         return false;
     }
 
-    frameContext.pending             = true;
-    frameContext.acquirePending      = false;
-    frameContext.swapchainImageIndex = UINT32_MAX;
-    frameContext.swapchainImageView  = nullptr;
-    frameContext.renderFinishedSemaphore.Reset();
-    cmd.Reset();
+    VkQueue graphicsQueue = m_queueInfo.queues[static_cast<size_t>(QueueType::Graphics)];
+    if(graphicsQueue == VK_NULL_HANDLE)
+    {
+        SPARK_LOG_ERROR("Graphics queue is not available.");
+        return false;
+    }
+
+    if(hasBackbuffer
+       && (frame.swapchainFrameState != SwapchainFrameState::AcquirePending || !frame.renderAcquireSemaphore
+           || !frame.renderAcquireSemaphore->IsValid() || !frame.renderFinishedSemaphore
+           || !frame.renderFinishedSemaphore->IsValid()))
+    {
+        SPARK_LOG_ERROR("Swapchain synchronization is not available for submission.");
+        return false;
+    }
+
+    const bool  usesFrameFence = completion == nullptr;
+    FenceHandle earlyFence;
+    VkFence     fence = VK_NULL_HANDLE;
+    if(usesFrameFence)
+    {
+        if(!frame.fence || !frame.fence->IsValid() || frame.pending)
+        {
+            SPARK_LOG_ERROR("Frame fence is not available.");
+            return false;
+        }
+        fence = frame.fence->GetFence();
+    }
+    else
+    {
+        earlyFence = CreateFence();
+        if(!earlyFence || !earlyFence->IsValid())
+            return false;
+        frame.earlyFences.reserve(frame.earlyFences.size() + 1);
+        fence = earlyFence->GetFence();
+    }
+
+    std::vector<VkCommandBuffer> commandBuffers;
+    commandBuffers.reserve(commandCount);
+    for(const CommandBufferHandle& command : frame.pendingCommands)
+        commandBuffers.push_back(command->GetCommandBuffer());
+
+    VkSubmitInfo         submitInfos[2]{};
+    uint32_t             submitCount     = 0;
+    VkPipelineStageFlags waitStage       = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+    VkSemaphore          waitSemaphore   = VK_NULL_HANDLE;
+    VkSemaphore          signalSemaphore = VK_NULL_HANDLE;
+    if(!hasBackbuffer)
+    {
+        submitInfos[submitCount++] = VkSubmitInfo{
+            .sType              = VK_STRUCTURE_TYPE_SUBMIT_INFO,
+            .commandBufferCount = static_cast<uint32_t>(commandCount),
+            .pCommandBuffers    = commandBuffers.data(),
+        };
+    }
+    else
+    {
+        waitStage                   = frame.pendingCommands.back()->GetSwapchainStageFlags();
+        waitSemaphore               = frame.renderAcquireSemaphore->GetSemaphore();
+        signalSemaphore             = frame.renderFinishedSemaphore->GetSemaphore();
+        const uint32_t leadingCount = static_cast<uint32_t>(commandCount - 1);
+        if(leadingCount > 0)
+        {
+            submitInfos[submitCount++] = VkSubmitInfo{
+                .sType              = VK_STRUCTURE_TYPE_SUBMIT_INFO,
+                .commandBufferCount = leadingCount,
+                .pCommandBuffers    = commandBuffers.data(),
+            };
+        }
+        submitInfos[submitCount++] = VkSubmitInfo{
+            .sType                = VK_STRUCTURE_TYPE_SUBMIT_INFO,
+            .waitSemaphoreCount   = 1,
+            .pWaitSemaphores      = &waitSemaphore,
+            .pWaitDstStageMask    = &waitStage,
+            .commandBufferCount   = 1,
+            .pCommandBuffers      = &commandBuffers.back(),
+            .signalSemaphoreCount = 1,
+            .pSignalSemaphores    = &signalSemaphore,
+        };
+    }
+
+    const VkResult result = vkQueueSubmit(graphicsQueue, submitCount, submitInfos, fence);
+    if(result != VK_SUCCESS)
+    {
+        SPARK_LOG_ERROR("vkQueueSubmit failed ({})", static_cast<int>(result));
+        return false;
+    }
+
+    if(usesFrameFence)
+    {
+        frame.pending = true;
+    }
+    else
+    {
+        frame.earlyFences.push_back(earlyFence);
+        *completion = earlyFence;
+    }
+
+    if(hasBackbuffer)
+    {
+        frame.swapchainFrameState = SwapchainFrameState::GraphicsSubmitted;
+        frame.swapchainImageIndex = UINT32_MAX;
+        frame.swapchainImageView  = nullptr;
+        frame.renderFinishedSemaphore.Reset();
+    }
+
+    frame.pendingCommands.clear();
     return true;
 }
 
@@ -624,6 +687,11 @@ Device::FrameContext::~FrameContext()
 {
     if(pending && fence && !fence->WaitFence())
         SPARK_LOG_ERROR("Failed to wait for frame fence during cleanup.");
+    for(const FenceHandle& earlyFence : earlyFences)
+    {
+        if(earlyFence && !earlyFence->WaitFence())
+            SPARK_LOG_ERROR("Failed to wait for submission fence during cleanup.");
+    }
 }
 
 bool Device::FrameContext::Begin()
@@ -639,7 +707,16 @@ bool Device::FrameContext::Begin()
         if(!fence->ResetFence())
             return false;
     }
-    acquirePending      = false;
+
+    for(const FenceHandle& earlyFence : earlyFences)
+    {
+        if(!earlyFence || !earlyFence->WaitFence())
+            return false;
+    }
+    earlyFences.clear();
+    pendingCommands.clear();
+
+    swapchainFrameState = SwapchainFrameState::Idle;
     swapchainImageIndex = UINT32_MAX;
     swapchainImageView  = nullptr;
     renderFinishedSemaphore.Reset();

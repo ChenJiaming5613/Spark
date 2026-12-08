@@ -1,20 +1,18 @@
 #pragma once
 
-#include <cstddef>
 #include <memory>
-#include <span>
 #include <unordered_map>
 #include <vector>
 #include <volk.h>
-#include "utils/intrusive.h"
 #include "buffer.h"
-#include "context.h"
-#include "command_pool.h"
 #include "command_buffer.h"
+#include "command_pool.h"
+#include "context.h"
+#include "fence.h"
 #include "image.h"
 #include "render_pass.h"
 #include "semaphore.h"
-#include "fence.h"
+#include "utils/intrusive.h"
 
 namespace spark::rhi {
 
@@ -51,21 +49,13 @@ public:
 
     const GraphicsPipeline* RequestGraphicsPipeline(const RenderPassInfo& renderPassInfo, const GraphicsPipelineInfo& pipelineInfo);
 
-    CommandBufferHandle RequestCommandBuffer(CommandBufferType commandBufferType = CommandBufferType::Generic);
+    CommandBufferHandle RequestCommandBuffer(CommandBufferType commandBufferType = CommandBufferType::Generic) const;
 
-    // Low-frequency, frame-independent command buffer for initialization uploads.
-    // Its pool is not recycled automatically; do not use it in the frame loop.
-    CommandBufferHandle RequestOneShotCommandBuffer();
+    FenceHandle CreateFence();
 
-    [[nodiscard]] FenceHandle CreateFence();
+    BufferHandle CreateBuffer(const BufferInfo& bufferInfo);
 
-    BufferHandle CreateBuffer(const BufferInfo& bufferInfo, std::span<const std::byte> initialData = {});
-
-    bool Submit(CommandBufferHandle& cmd);
-
-    // Submits without swapchain semaphores and signals the caller's fence.
-    // The caller must wait on the fence before reusing it or releasing resources.
-    bool SubmitOnce(CommandBufferHandle& cmd, const FenceHandle& fence);
+    bool Submit(CommandBufferHandle& cmd, FenceHandle* fence = nullptr);
 
     void WaitIdle();
 
@@ -73,6 +63,14 @@ private:
     friend class WSI;
     friend class CommandBuffer;
     friend class FramebufferAllocator;
+
+    enum class SwapchainFrameState : uint8_t
+    {
+        Idle,
+        AcquirePending,
+        GraphicsSubmitted,
+        Presented,
+    };
 
     struct FrameContext
     {
@@ -88,13 +86,15 @@ private:
 
         std::array<CommandPool, QueueTypeCount> commandPools;
         FenceHandle                             fence;
+        std::vector<FenceHandle>                earlyFences;
+        std::vector<CommandBufferHandle>        pendingCommands;
         bool                                    pending = false;
         bool                                    ready   = false;
         SemaphoreHandle                         renderAcquireSemaphore;
         SemaphoreHandle                         renderFinishedSemaphore;
         uint32_t                                swapchainImageIndex = UINT32_MAX;
         const ImageView*                        swapchainImageView  = nullptr;
-        bool                                    acquirePending      = false;
+        SwapchainFrameState                     swapchainFrameState = SwapchainFrameState::Idle;
     };
 
     void InitFrameContexts(uint32_t frameContextCount);
@@ -110,18 +110,21 @@ private:
     SemaphoreHandle    GetRenderAcquireSemaphore();
     void               SetSwapchainImageIndex(uint32_t index);
     void               SetRenderFinishedSemaphore(SemaphoreHandle renderFinishedSemaphore);
-    bool               HasActiveSwapchainFrame() const;
     bool               DrainPendingAcquire();
+    bool               EnqueueCommandBuffer(CommandBufferHandle& cmd);
+    bool               FlushGraphicsQueue(FenceHandle* completion);
+    bool               FlushFrameSubmission();
+    bool               HasSubmittedSwapchainWork() const;
+    void               MarkSwapchainPresented() const;
     const RenderPass&  RequestRenderPass(const RenderPassInfo& renderPassInfo);
     const Framebuffer& RequestFramebuffer(const RenderPassInfo& renderPassInfo);
 
-    VkInstance                   m_instance       = VK_NULL_HANDLE;
-    VkPhysicalDevice             m_physicalDevice = VK_NULL_HANDLE;
-    VkDevice                     m_device         = VK_NULL_HANDLE;
-    const Context*               m_context        = nullptr;
-    QueueInfo                    m_queueInfo;
-    VmaAllocator_T*              m_allocator = nullptr;
-    std::unique_ptr<CommandPool> m_oneShotPool;
+    VkInstance       m_instance       = VK_NULL_HANDLE;
+    VkPhysicalDevice m_physicalDevice = VK_NULL_HANDLE;
+    VkDevice         m_device         = VK_NULL_HANDLE;
+    const Context*   m_context        = nullptr;
+    QueueInfo        m_queueInfo;
+    VmaAllocator_T*  m_allocator = nullptr;
 
     std::vector<std::unique_ptr<FrameContext>> m_frameContexts;
     uint32_t                                   m_frameContextIndex = 0;
