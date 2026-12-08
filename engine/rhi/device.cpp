@@ -37,6 +37,10 @@ bool Device::SetContext(const Context& context)
     m_device         = context.GetDevice();
     m_queueInfo      = context.GetQueueInfo();
 
+    m_oneShotPool.reset();
+    m_oneShotPool =
+        std::make_unique<CommandPool>(this, m_queueInfo.queueFamilyIndices[static_cast<size_t>(QueueType::Graphics)]);
+
     if(m_allocator != nullptr)
     {
         vmaDestroyAllocator(m_allocator);
@@ -73,21 +77,30 @@ bool Device::SetContext(const Context& context)
 BufferHandle Device::CreateBuffer(const BufferInfo& bufferInfo, std::span<const std::byte> initialData)
 {
     if(m_device == VK_NULL_HANDLE || m_allocator == nullptr || bufferInfo.size == 0 || bufferInfo.usage == 0
-       || initialData.size() > bufferInfo.size)
+       || initialData.size() > bufferInfo.size
+       || (bufferInfo.memoryType != BufferMemoryType::HostVisible && bufferInfo.memoryType != BufferMemoryType::DeviceLocal))
     {
         SPARK_LOG_ERROR("Invalid buffer request.");
         return {};
     }
 
+    const bool               deviceLocal = bufferInfo.memoryType == BufferMemoryType::DeviceLocal;
     const VkBufferCreateInfo bufferCreateInfo{
         .sType       = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
         .size        = bufferInfo.size,
-        .usage       = bufferInfo.usage,
+        .usage       = deviceLocal ? bufferInfo.usage | VK_BUFFER_USAGE_TRANSFER_DST_BIT : bufferInfo.usage,
         .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
     };
     VmaAllocationCreateInfo allocationInfo{};
-    allocationInfo.usage = VMA_MEMORY_USAGE_AUTO;
-    allocationInfo.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT;
+    if(deviceLocal)
+    {
+        allocationInfo.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
+    }
+    else
+    {
+        allocationInfo.usage = VMA_MEMORY_USAGE_AUTO;
+        allocationInfo.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT;
+    }
 
     VkBuffer      buffer     = VK_NULL_HANDLE;
     VmaAllocation allocation = nullptr;
@@ -98,18 +111,44 @@ BufferHandle Device::CreateBuffer(const BufferInfo& bufferInfo, std::span<const 
         return {};
     }
 
-    if(!initialData.empty())
+    BufferHandle created(new Buffer(m_allocator, buffer, allocation, bufferInfo.size));
+    if(initialData.empty())
+        return created;
+
+    if(!deviceLocal)
     {
         result = vmaCopyMemoryToAllocation(m_allocator, initialData.data(), allocation, 0, initialData.size());
         if(result != VK_SUCCESS)
-        {
             SPARK_LOG_ERROR("vmaCopyMemoryToAllocation failed ({})", static_cast<int>(result));
-            vmaDestroyBuffer(m_allocator, buffer, allocation);
-            return {};
-        }
+        return result == VK_SUCCESS ? created : BufferHandle{};
     }
 
-    return BufferHandle(new Buffer(m_allocator, buffer, allocation, bufferInfo.size));
+    BufferHandle staging = CreateBuffer(
+        BufferInfo{
+            .size       = initialData.size(),
+            .usage      = VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+            .memoryType = BufferMemoryType::HostVisible,
+        },
+        initialData);
+    auto        cmd   = RequestOneShotCommandBuffer();
+    FenceHandle fence = CreateFence();
+    if(!staging || !cmd || !fence || !cmd->CopyBuffer(*staging, *created, 0, 0, initialData.size())
+       || !cmd->BufferBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
+                              VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_ACCESS_MEMORY_READ_BIT, *created, 0, VK_WHOLE_SIZE)
+       || !SubmitOnce(cmd, fence))
+    {
+        SPARK_LOG_ERROR("Failed to stage initial data into device-local buffer.");
+        return {};
+    }
+
+    if(!fence->WaitFence())
+    {
+        SPARK_LOG_ERROR("Failed to wait for staged buffer copy.");
+        WaitIdle();
+        return {};
+    }
+
+    return created;
 }
 
 void Device::InitFrameContexts(uint32_t frameContextCount)
@@ -413,7 +452,7 @@ const GraphicsPipeline* Device::RequestGraphicsPipeline(const RenderPassInfo& re
         .polygonMode = VK_POLYGON_MODE_FILL,
         .cullMode    = pipelineInfo.cullMode,
         .frontFace   = pipelineInfo.frontFace,
-        .lineWidth   = 1.0f,
+        .lineWidth   = 1.0F,
     };
     const VkPipelineMultisampleStateCreateInfo multisampleInfo{
         .sType                = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
@@ -483,6 +522,49 @@ CommandBufferHandle Device::RequestCommandBuffer(CommandBufferType commandBuffer
 
     handle->SetFrameId(m_frameId);
     return handle;
+}
+
+CommandBufferHandle Device::RequestOneShotCommandBuffer()
+{
+    if(!m_oneShotPool)
+        return nullptr;
+
+    auto handle = m_oneShotPool->RequestCommandBuffer();
+    if(!handle || !handle->Begin())
+        return nullptr;
+    return handle;
+}
+
+FenceHandle Device::CreateFence()
+{
+    return MakeHandle<Fence>(m_device);
+}
+
+bool Device::SubmitOnce(CommandBufferHandle& cmd, const FenceHandle& fence)
+{
+    if(!cmd || cmd->GetDevice() != this || cmd->IsRenderPassOpen() || !fence || !fence->IsValid()
+       || m_queueInfo.queues[static_cast<size_t>(QueueType::Graphics)] == VK_NULL_HANDLE)
+    {
+        SPARK_LOG_ERROR("Invalid one-shot submission request.");
+        return false;
+    }
+    if(!cmd->End())
+        return false;
+
+    const VkCommandBuffer commandBuffer = cmd->GetCommandBuffer();
+    const VkSubmitInfo    submitInfo{
+        .sType              = VK_STRUCTURE_TYPE_SUBMIT_INFO,
+        .commandBufferCount = 1,
+        .pCommandBuffers    = &commandBuffer,
+    };
+    if(vkQueueSubmit(m_queueInfo.queues[static_cast<size_t>(QueueType::Graphics)], 1, &submitInfo, fence->GetFence()) != VK_SUCCESS)
+    {
+        SPARK_LOG_ERROR("vkQueueSubmit failed for one-shot submission.");
+        return false;
+    }
+
+    cmd.Reset();
+    return true;
 }
 
 bool Device::Submit(CommandBufferHandle& cmd)

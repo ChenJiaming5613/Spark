@@ -293,4 +293,51 @@ bool CommandBuffer::DrawIndexed(uint32_t indexCount, uint32_t instanceCount, uin
     return true;
 }
 
+bool CommandBuffer::CopyBuffer(const Buffer& src, const Buffer& dst, VkDeviceSize srcOffset, VkDeviceSize dstOffset, VkDeviceSize size)
+{
+    if(!m_recording || !src.IsValid() || !dst.IsValid() || size == 0 || srcOffset > src.GetSize()
+       || size > src.GetSize() - srcOffset || dstOffset > dst.GetSize() || size > dst.GetSize() - dstOffset)
+    {
+        SPARK_LOG_ERROR("Invalid buffer copy request.");
+        return Fail();
+    }
+
+    const VkBufferCopy copy{
+        .srcOffset = srcOffset,
+        .dstOffset = dstOffset,
+        .size      = size,
+    };
+    vkCmdCopyBuffer(m_cmd, src.GetBuffer(), dst.GetBuffer(), 1, &copy);
+    return true;
+}
+
+bool CommandBuffer::BufferBarrier(VkPipelineStageFlags srcStageMask,
+                                  VkAccessFlags        srcAccessMask,
+                                  VkPipelineStageFlags dstStageMask,
+                                  VkAccessFlags        dstAccessMask,
+                                  const Buffer&        buffer,
+                                  VkDeviceSize         offset,
+                                  VkDeviceSize         size)
+{
+    const VkDeviceSize rangeSize = size == VK_WHOLE_SIZE ? buffer.GetSize() - offset : size;
+    if(!m_recording || !buffer.IsValid() || rangeSize == 0 || offset > buffer.GetSize() || rangeSize > buffer.GetSize() - offset)
+    {
+        SPARK_LOG_ERROR("Invalid buffer barrier request.");
+        return Fail();
+    }
+
+    const VkBufferMemoryBarrier barrier{
+        .sType               = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER,
+        .srcAccessMask       = srcAccessMask,
+        .dstAccessMask       = dstAccessMask,
+        .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+        .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+        .buffer              = buffer.GetBuffer(),
+        .offset              = offset,
+        .size                = size,
+    };
+    vkCmdPipelineBarrier(m_cmd, srcStageMask, dstStageMask, 0, 0, nullptr, 1, &barrier, 0, nullptr);
+    return true;
+}
+
 }  // namespace spark::rhi

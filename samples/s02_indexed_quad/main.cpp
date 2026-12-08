@@ -63,8 +63,8 @@ protected:
         if(!InitResources(device))
             return false;
 
-        auto pass               = device.GetSwapchainRenderPassInfo(SwapchainRenderPassType::ColorOnly);
-        pass.clearColorValue[0] = VkClearColorValue{.float32 = {0.04F, 0.04F, 0.04F, 1.0F}};
+        auto renderPassInfo               = device.GetSwapchainRenderPassInfo(SwapchainRenderPassType::ColorOnly);
+        renderPassInfo.clearColorValue[0] = VkClearColorValue{.float32 = {0.04F, 0.04F, 0.04F, 1.0F}};
 
         const GraphicsPipelineInfo pipelineInfo{
             .vertexSpirv      = m_vertexSpirv,
@@ -77,12 +77,12 @@ protected:
             .vertexAttributes = kVertexAttributes,
         };
 
-        const auto* pipeline = device.RequestGraphicsPipeline(pass, pipelineInfo);
-        if(!pipeline)
+        const auto* pipeline = device.RequestGraphicsPipeline(renderPassInfo, pipelineInfo);
+        if(pipeline == nullptr)
             return false;
 
         auto cmd = device.RequestCommandBuffer();
-        if(!cmd || !cmd->BeginRenderPass(pass))
+        if(!cmd || !cmd->BeginRenderPass(renderPassInfo))
             return false;
 
         cmd->BindGraphicsPipeline(*pipeline);
@@ -104,24 +104,47 @@ private:
            || !spark::utils::ReadFile("shaders/indexed_quad_PSMain.frag.spv", m_fragmentSpirv))
             return false;
 
-        m_vertexBuffer = device.CreateBuffer(
+        const auto vertexStaging = device.CreateBuffer(
             BufferInfo{
-                .size   = sizeof(kVertices),
-                .usage  = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
-                .memory = BufferMemoryType::HostVisible,
+                .size       = sizeof(kVertices),
+                .usage      = VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+                .memoryType = BufferMemoryType::HostVisible,
             },
             std::as_bytes(std::span{kVertices}));
-        if(!m_vertexBuffer)
-            return false;
-
-        m_indexBuffer = device.CreateBuffer(
+        const auto indexStaging = device.CreateBuffer(
             BufferInfo{
-                .size   = sizeof(kIndices),
-                .usage  = VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
-                .memory = BufferMemoryType::HostVisible,
+                .size       = sizeof(kIndices),
+                .usage      = VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+                .memoryType = BufferMemoryType::HostVisible,
             },
             std::as_bytes(std::span{kIndices}));
-        return static_cast<bool>(m_indexBuffer);
+        if(!vertexStaging || !indexStaging)
+            return false;
+
+        m_vertexBuffer = device.CreateBuffer(BufferInfo{
+            .size       = sizeof(kVertices),
+            .usage      = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
+            .memoryType = BufferMemoryType::DeviceLocal,
+        });
+        m_indexBuffer  = device.CreateBuffer(BufferInfo{
+            .size       = sizeof(kIndices),
+            .usage      = VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
+            .memoryType = BufferMemoryType::DeviceLocal,
+        });
+        if(!m_vertexBuffer || !m_indexBuffer)
+            return false;
+
+        auto cmd = device.RequestOneShotCommandBuffer();
+        if(!cmd || !cmd->CopyBuffer(*vertexStaging, *m_vertexBuffer, 0, 0, sizeof(kVertices))
+           || !cmd->CopyBuffer(*indexStaging, *m_indexBuffer, 0, 0, sizeof(kIndices))
+           || !cmd->BufferBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_VERTEX_INPUT_BIT,
+                                  VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT, *m_vertexBuffer, 0, VK_WHOLE_SIZE)
+           || !cmd->BufferBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_VERTEX_INPUT_BIT,
+                                  VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT, *m_indexBuffer, 0, VK_WHOLE_SIZE))
+            return false;
+
+        const auto fence = device.CreateFence();
+        return fence && device.SubmitOnce(cmd, fence) && fence->WaitFence();
     }
 
     BufferHandle          m_vertexBuffer;

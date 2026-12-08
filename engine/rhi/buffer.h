@@ -14,13 +14,14 @@ namespace spark::rhi {
 enum class BufferMemoryType : uint8_t
 {
     HostVisible,
+    DeviceLocal,
 };
 
 struct BufferInfo
 {
-    VkDeviceSize       size   = 0;
-    VkBufferUsageFlags usage  = 0;
-    BufferMemoryType   memory = BufferMemoryType::HostVisible;
+    VkDeviceSize       size       = 0;
+    VkBufferUsageFlags usage      = 0;
+    BufferMemoryType   memoryType = BufferMemoryType::HostVisible;
 };
 
 class Buffer : public IntrusivePtrEnabled<Buffer, std::default_delete<Buffer>, MultiThreadCounter>

@@ -53,9 +53,19 @@ public:
 
     CommandBufferHandle RequestCommandBuffer(CommandBufferType commandBufferType = CommandBufferType::Generic);
 
+    // Low-frequency, frame-independent command buffer for initialization uploads.
+    // Its pool is not recycled automatically; do not use it in the frame loop.
+    CommandBufferHandle RequestOneShotCommandBuffer();
+
+    [[nodiscard]] FenceHandle CreateFence();
+
     BufferHandle CreateBuffer(const BufferInfo& bufferInfo, std::span<const std::byte> initialData = {});
 
     bool Submit(CommandBufferHandle& cmd);
+
+    // Submits without swapchain semaphores and signals the caller's fence.
+    // The caller must wait on the fence before reusing it or releasing resources.
+    bool SubmitOnce(CommandBufferHandle& cmd, const FenceHandle& fence);
 
     void WaitIdle();
 
@@ -105,12 +115,13 @@ private:
     const RenderPass&  RequestRenderPass(const RenderPassInfo& renderPassInfo);
     const Framebuffer& RequestFramebuffer(const RenderPassInfo& renderPassInfo);
 
-    VkInstance       m_instance       = VK_NULL_HANDLE;
-    VkPhysicalDevice m_physicalDevice = VK_NULL_HANDLE;
-    VkDevice         m_device         = VK_NULL_HANDLE;
-    const Context*   m_context        = nullptr;
-    QueueInfo        m_queueInfo;
-    VmaAllocator_T*  m_allocator = nullptr;
+    VkInstance                   m_instance       = VK_NULL_HANDLE;
+    VkPhysicalDevice             m_physicalDevice = VK_NULL_HANDLE;
+    VkDevice                     m_device         = VK_NULL_HANDLE;
+    const Context*               m_context        = nullptr;
+    QueueInfo                    m_queueInfo;
+    VmaAllocator_T*              m_allocator = nullptr;
+    std::unique_ptr<CommandPool> m_oneShotPool;
 
     std::vector<std::unique_ptr<FrameContext>> m_frameContexts;
     uint32_t                                   m_frameContextIndex = 0;

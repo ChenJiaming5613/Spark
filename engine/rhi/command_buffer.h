@@ -40,6 +40,15 @@ public:
     bool Draw(uint32_t vertexCount, uint32_t instanceCount = 1, uint32_t firstVertex = 0, uint32_t firstInstance = 0);
     bool DrawIndexed(uint32_t indexCount, uint32_t instanceCount = 1, uint32_t firstIndex = 0, int32_t vertexOffset = 0, uint32_t firstInstance = 0);
 
+    bool CopyBuffer(const Buffer& src, const Buffer& dst, VkDeviceSize srcOffset, VkDeviceSize dstOffset, VkDeviceSize size);
+    bool BufferBarrier(VkPipelineStageFlags srcStageMask,
+                       VkAccessFlags        srcAccessMask,
+                       VkPipelineStageFlags dstStageMask,
+                       VkAccessFlags        dstAccessMask,
+                       const Buffer&        buffer,
+                       VkDeviceSize         offset,
+                       VkDeviceSize         size);
+
     Device*                GetDevice() const { return m_device; }
     uint64_t               GetFrameId() const { return m_frameId; }
     bool                   IsRenderPassOpen() const { return m_renderPassOpen; }
