@@ -125,10 +125,10 @@ protected:
         if(!InitResources(device))
             return false;
 
-        auto pass               = device.GetSwapchainRenderPassInfo(rhi::SwapchainRenderPassType::ColorOnly);
-        pass.clearColorValue[0] = VkClearColorValue{.float32 = {0.04F, 0.04F, 0.04F, 1.0F}};
+        auto renderPassInfo               = device.GetSwapchainRenderPassInfo(rhi::SwapchainRenderPassType::ColorOnly);
+        renderPassInfo.clearColorValue[0] = VkClearColorValue{.float32 = {0.04F, 0.04F, 0.04F, 1.0F}};
 
-        const rhi::GraphicsPipelineDesc pipelineInfo{
+        const rhi::GraphicsPipelineDesc pipelineDesc{
             .vertexSpirv      = m_vertexSpirv,
             .fragmentSpirv    = m_fragmentSpirv,
             .vertexEntry      = "VSMain",
@@ -140,15 +140,15 @@ protected:
             .pipelineLayout   = m_pipelineLayout,
         };
 
-        auto pipeline = device.RequestGraphicsPipeline(pass, pipelineInfo);
+        auto pipeline = device.RequestGraphicsPipeline(renderPassInfo, pipelineDesc);
         if(!pipeline)
             return false;
 
-        auto cmd = device.RequestCommandBuffer();
-        if(!cmd || !cmd->BeginRenderPass(pass))
+        auto cmd = device.AllocateCommandBuffer();
+        if(!cmd || !cmd->BeginRenderPass(renderPassInfo))
             return false;
 
-        const bool recorded = cmd->BindGraphicsPipeline(*pipeline) && cmd->SetViewportAndScissor(pass.renderArea)
+        const bool recorded = cmd->BindGraphicsPipeline(*pipeline) && cmd->SetViewportAndScissor(renderPassInfo.renderArea)
                               && cmd->BindDescriptorSet(kTextureSet, *m_textureSet)
                               && cmd->BindVertexBuffer(0, *m_geometryBuffer, kVertexOffset)
                               && cmd->BindIndexBuffer(*m_geometryBuffer, kIndexOffset, VK_INDEX_TYPE_UINT16)
@@ -190,7 +190,7 @@ private:
         if(!m_geometryBuffer || !m_texture)
             return false;
 
-        auto             uploadCmd = device.RequestCommandBuffer();
+        auto             uploadCmd = device.AllocateCommandBuffer();
         rhi::FenceHandle uploadDone;
         if(!uploadCmd || !RecordUpload(*uploadCmd) || !device.Submit(uploadCmd, &uploadDone) || !uploadDone
            || !uploadDone->WaitFence())

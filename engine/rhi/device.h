@@ -49,26 +49,22 @@ public:
 
     bool NextFrameContext();
 
-    SemaphoreHandle RequestSemaphore(VkSemaphoreTypeKHR semaphoreType);
-
     const ImageView& GetSwapchainImageView() const;
 
     RenderPassInfo GetSwapchainRenderPassInfo(SwapchainRenderPassType type) const;
 
     GraphicsPipelineHandle RequestGraphicsPipeline(const RenderPassInfo& renderPassInfo, const GraphicsPipelineDesc& pipelineDesc);
-
-    CommandBufferHandle RequestCommandBuffer(CommandBufferType commandBufferType = CommandBufferType::Generic) const;
-
-    FenceHandle CreateFence();
-
-    BufferHandle CreateBuffer(const BufferDesc& bufferInfo);
-
-    ImageHandle   CreateImage(const ImageDesc& info);
-    SamplerHandle CreateSampler(const SamplerDesc& info);
-
     const DescriptorSetLayout* RequestDescriptorSetLayout(std::span<const VkDescriptorSetLayoutBinding> bindings);
     const PipelineLayout*      RequestPipelineLayout(std::span<const DescriptorSetLayout* const> setLayouts);
-    DescriptorSetHandle        AllocateDescriptorSet(const DescriptorSetLayout& layout);
+
+    CommandBufferHandle AllocateCommandBuffer(CommandBufferType commandBufferType = CommandBufferType::Generic) const;
+    DescriptorSetHandle AllocateDescriptorSet(const DescriptorSetLayout& layout);
+
+    BufferHandle    CreateBuffer(const BufferDesc& bufferInfo);
+    ImageHandle     CreateImage(const ImageDesc& info);
+    SamplerHandle   CreateSampler(const SamplerDesc& info);
+    SemaphoreHandle CreateSemaphore(VkSemaphoreTypeKHR semaphoreType);
+    FenceHandle     CreateFence();
 
     // A successful enqueue moves cmd into the pending batch. If a completion fence
     // was requested and flushing fails, this may return false after cmd was moved.

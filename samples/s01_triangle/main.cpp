@@ -26,11 +26,11 @@ protected:
         if(!LoadShaders())
             return false;
 
-        auto& device            = GetWSI().GetDevice();
-        auto  pass              = device.GetSwapchainRenderPassInfo(SwapchainRenderPassType::ColorOnly);
-        pass.clearColorValue[0] = VkClearColorValue{.float32 = {0.04F, 0.04F, 0.04F, 1.0F}};
+        auto& device                      = GetWSI().GetDevice();
+        auto  renderPassInfo              = device.GetSwapchainRenderPassInfo(SwapchainRenderPassType::ColorOnly);
+        renderPassInfo.clearColorValue[0] = VkClearColorValue{.float32 = {0.04F, 0.04F, 0.04F, 1.0F}};
 
-        const GraphicsPipelineDesc pipelineInfo{
+        const GraphicsPipelineDesc pipelineDesc{
             .vertexSpirv   = m_vertexSpirv,
             .fragmentSpirv = m_fragmentSpirv,
             .vertexEntry   = "VSMain",
@@ -38,12 +38,12 @@ protected:
             .topology      = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,
             .cullMode      = VK_CULL_MODE_NONE,
         };
-        auto pipeline = device.RequestGraphicsPipeline(pass, pipelineInfo);
+        auto pipeline = device.RequestGraphicsPipeline(renderPassInfo, pipelineDesc);
         if(pipeline == nullptr)
             return false;
 
-        auto cmd = device.RequestCommandBuffer();
-        if(!cmd || !cmd->BeginRenderPass(pass))
+        auto cmd = device.AllocateCommandBuffer();
+        if(!cmd || !cmd->BeginRenderPass(renderPassInfo))
             return false;
 
         cmd->BindGraphicsPipeline(*pipeline);

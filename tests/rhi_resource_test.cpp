@@ -158,7 +158,7 @@ TEST_CASE("RHI buffer to image copy validates regions", "[rhi][resource]")
     Device&       device = fixture.device;
     REQUIRE(device.NextFrameContext());
 
-    auto command = device.RequestCommandBuffer();
+    auto command = device.AllocateCommandBuffer();
     REQUIRE(command);
 
     auto staging = device.CreateBuffer({

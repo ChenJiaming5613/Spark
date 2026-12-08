@@ -65,7 +65,7 @@ CommandPool& CommandPool::operator=(CommandPool&& other) noexcept
     return *this;
 }
 
-CommandBufferHandle CommandPool::RequestCommandBuffer()
+CommandBufferHandle CommandPool::AllocateCommandBuffer()
 {
     if(m_commandPool == VK_NULL_HANDLE)
     {

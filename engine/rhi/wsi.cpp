@@ -362,7 +362,7 @@ bool WSI::InitSwapchain()
     m_renderFinishedSemaphores.reserve(imageCount);
     for(uint32_t i = 0; i < imageCount; ++i)
     {
-        auto semaphore = m_device->RequestSemaphore(VK_SEMAPHORE_TYPE_BINARY_KHR);
+        auto semaphore = m_device->CreateSemaphore(VK_SEMAPHORE_TYPE_BINARY_KHR);
         if(!semaphore || !semaphore->IsValid())
         {
             SPARK_LOG_ERROR("[RHI] Failed to create release semaphore.");

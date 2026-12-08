@@ -20,7 +20,7 @@ public:
     CommandPool(const CommandPool&)            = delete;
     CommandPool& operator=(const CommandPool&) = delete;
 
-    CommandBufferHandle RequestCommandBuffer();
+    CommandBufferHandle AllocateCommandBuffer();
 
     [[nodiscard]] bool IsValid() const { return m_commandPool != VK_NULL_HANDLE; }
 

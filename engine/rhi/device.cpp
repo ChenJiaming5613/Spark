@@ -1,11 +1,15 @@
 #include "device.h"
-
 #include <string>
 #include <utility>
-
 #include "graphics_pipeline.h"
 #include "utils/log.h"
 #include "vma.h"
+
+#ifdef _WIN32
+#ifdef CreateSemaphore
+#undef CreateSemaphore
+#endif
+#endif
 
 namespace spark::rhi {
 
@@ -402,7 +406,7 @@ bool Device::NextFrameContext()
     return true;
 }
 
-SemaphoreHandle Device::RequestSemaphore(VkSemaphoreTypeKHR semaphoreType)
+SemaphoreHandle Device::CreateSemaphore(VkSemaphoreTypeKHR semaphoreType)
 {
     if(semaphoreType != VK_SEMAPHORE_TYPE_BINARY_KHR)
         return nullptr;
@@ -753,13 +757,13 @@ GraphicsPipelineHandle Device::RequestGraphicsPipeline(const RenderPassInfo& ren
     return newPipeline;
 }
 
-CommandBufferHandle Device::RequestCommandBuffer(CommandBufferType commandBufferType) const
+CommandBufferHandle Device::AllocateCommandBuffer(CommandBufferType commandBufferType) const
 {
     if(!GetFrameContext().ready || commandBufferType != CommandBufferType::Generic)
         return nullptr;
 
     auto& pool   = GetFrameContext().commandPools[static_cast<size_t>(QueueType::Graphics)];
-    auto  handle = pool.RequestCommandBuffer();
+    auto  handle = pool.AllocateCommandBuffer();
     if(!handle || !handle->Begin())
         return nullptr;
 
@@ -971,7 +975,7 @@ Device::FrameContext::FrameContext(Device* device, uint32_t frameContextIndex)
                    CommandPool(*device, device->GetQueueInfo().queueFamilyIndices[static_cast<size_t>(QueueType::Compute)]),
                    CommandPool(*device, device->GetQueueInfo().queueFamilyIndices[static_cast<size_t>(QueueType::Transfer)])}
     , fence(device->CreateFence())
-    , renderAcquireSemaphore(device->RequestSemaphore(VK_SEMAPHORE_TYPE_BINARY_KHR))
+    , renderAcquireSemaphore(device->CreateSemaphore(VK_SEMAPHORE_TYPE_BINARY_KHR))
 {
 }
 

@@ -16,7 +16,7 @@ protected:
     bool RenderFrame(double, double elapsedTime) override
     {
         auto& device = GetWSI().GetDevice();
-        auto  cmd    = device.RequestCommandBuffer();
+        auto  cmd    = device.AllocateCommandBuffer();
         if(!cmd)
         {
             return false;

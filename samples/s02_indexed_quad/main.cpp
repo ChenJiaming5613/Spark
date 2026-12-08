@@ -70,7 +70,7 @@ protected:
         auto renderPassInfo               = device.GetSwapchainRenderPassInfo(SwapchainRenderPassType::ColorOnly);
         renderPassInfo.clearColorValue[0] = VkClearColorValue{.float32 = {0.04F, 0.04F, 0.04F, 1.0F}};
 
-        const GraphicsPipelineDesc pipelineInfo{
+        const GraphicsPipelineDesc pipelineDesc{
             .vertexSpirv      = m_vertexSpirv,
             .fragmentSpirv    = m_fragmentSpirv,
             .vertexEntry      = "VSMain",
@@ -81,11 +81,11 @@ protected:
             .vertexAttributes = kVertexAttributes,
         };
 
-        auto pipeline = device.RequestGraphicsPipeline(renderPassInfo, pipelineInfo);
+        auto pipeline = device.RequestGraphicsPipeline(renderPassInfo, pipelineDesc);
         if(pipeline == nullptr)
             return false;
 
-        auto cmd = device.RequestCommandBuffer();
+        auto cmd = device.AllocateCommandBuffer();
         if(!cmd || !cmd->BeginRenderPass(renderPassInfo))
             return false;
 
@@ -135,7 +135,7 @@ private:
         if(!m_vertexBuffer || !m_indexBuffer)
             return false;
 
-        auto        uploadCmd = device.RequestCommandBuffer();
+        auto        uploadCmd = device.AllocateCommandBuffer();
         FenceHandle uploadDoneFence;
         if(!uploadCmd || !RecordGeometryUpload(*uploadCmd) || !device.Submit(uploadCmd, &uploadDoneFence)
            || !uploadDoneFence || !uploadDoneFence->WaitFence())
