@@ -8,12 +8,26 @@
 namespace spark::rhi {
 
 class Buffer;
+class DescriptorSet;
 class Device;
 class GraphicsPipeline;
+class Image;
+class PipelineLayout;
 
 enum class SwapchainRenderPassType
 {
     ColorOnly
+};
+
+struct ImageBarrierInfo
+{
+    VkPipelineStageFlags    srcStageMask     = 0;
+    VkAccessFlags           srcAccessMask    = 0;
+    VkPipelineStageFlags    dstStageMask     = 0;
+    VkAccessFlags           dstAccessMask    = 0;
+    VkImageLayout           oldLayout        = VK_IMAGE_LAYOUT_UNDEFINED;
+    VkImageLayout           newLayout        = VK_IMAGE_LAYOUT_UNDEFINED;
+    VkImageSubresourceRange subresourceRange = {};
 };
 
 class CommandBuffer;
@@ -32,6 +46,7 @@ public:
     void EndRenderPass();
 
     bool BindGraphicsPipeline(const GraphicsPipeline& pipeline);
+    bool BindDescriptorSet(uint32_t set, const DescriptorSet& descriptorSet);
     bool BindVertexBuffer(uint32_t binding, const Buffer& buffer, VkDeviceSize offset);
     bool BindIndexBuffer(const Buffer& buffer, VkDeviceSize offset, VkIndexType indexType);
 
@@ -49,6 +64,9 @@ public:
                        VkDeviceSize         offset,
                        VkDeviceSize         size);
 
+    [[nodiscard]] bool ImageBarrier(const Image& image, const ImageBarrierInfo& info);
+    [[nodiscard]] bool CopyBufferToImage(const Buffer& src, const Image& dst, VkImageLayout dstLayout, const VkBufferImageCopy& region);
+
     Device*                GetDevice() const { return m_device; }
     uint64_t               GetFrameId() const { return m_frameId; }
     bool                   IsRenderPassOpen() const { return m_renderPassOpen; }
@@ -64,6 +82,7 @@ private:
     void SetFrameId(uint64_t frameId);
     void ResetPassState();
     bool Fail();
+    bool ValidateResourceBindings();
 
     Device*                 m_device                = nullptr;
     VkCommandBuffer         m_cmd                   = VK_NULL_HANDLE;
@@ -76,6 +95,7 @@ private:
     VkFormat                m_colorAttachmentFormat = VK_FORMAT_UNDEFINED;
     VkRect2D                m_renderArea{};
     bool                    m_viewportScissorConfigured = false;
+    const DescriptorSet*    m_boundSet0                 = nullptr;
 };
 
 using CommandBufferHandle = IntrusivePtr<CommandBuffer>;

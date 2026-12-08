@@ -1,7 +1,14 @@
 #include "image.h"
+#include "device.h"
 #include "utils/log.h"
+#include "vma.h"
 
 namespace spark::rhi {
+
+Device* ImageView::GetDevice() const
+{
+    return m_image != nullptr ? m_image->GetDevice() : nullptr;
+}
 
 ImageView::ImageView(VkDevice device, VkImage image, VkFormat format, Image* imageOwner)
     : m_device(device)
@@ -34,18 +41,40 @@ Image::Image(VkDevice device, VkImage externalImage, const ImageInfo& info)
     , m_isExternalImage(true)
     , m_format(info.format)
     , m_extent(info.extent)
-    , m_transform(info.transform)
     , m_usage(info.usage)
 {
     m_view = MakeHandle<ImageView>(m_device, m_image, m_format, this);
 }
 
+Image::Image(Device* owner, VmaAllocator_T* allocator, VmaAllocation_T* allocation, VkImage image, const ImageInfo& info)
+    : m_owner(owner)
+    , m_device(owner->GetDevice())
+    , m_image(image)
+    , m_isExternalImage(false)
+    , m_format(info.format)
+    , m_extent(info.extent)
+    , m_usage(info.usage)
+    , m_allocator(allocator)
+    , m_allocation(allocation)
+{
+    m_view = MakeHandle<ImageView>(m_device, m_image, m_format, this);
+    if(!m_view || !m_view->IsValid())
+    {
+        // Roll back the VMA allocation if the default view could not be created.
+        m_view.Reset();
+        vmaDestroyImage(m_allocator, m_image, m_allocation);
+        m_allocator  = nullptr;
+        m_allocation = nullptr;
+        m_image      = VK_NULL_HANDLE;
+    }
+}
+
 Image::~Image()
 {
     m_view.Reset();
-    if(!m_isExternalImage && m_device != VK_NULL_HANDLE && m_image != VK_NULL_HANDLE)
+    if(!m_isExternalImage && m_allocator != nullptr && m_allocation != nullptr && m_image != VK_NULL_HANDLE)
     {
-        vkDestroyImage(m_device, m_image, nullptr);
+        vmaDestroyImage(m_allocator, m_image, m_allocation);
     }
 }
 

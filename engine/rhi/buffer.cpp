@@ -4,12 +4,14 @@
 
 namespace spark::rhi {
 
-Buffer::Buffer(VmaAllocator_T* allocator, VkBuffer buffer, VmaAllocation_T* allocation, VkDeviceSize size, bool hostVisible)
+Buffer::Buffer(VmaAllocator_T* allocator, VkBuffer buffer, VmaAllocation_T* allocation, VkDeviceSize size, bool hostVisible, Device* owner, VkBufferUsageFlags usage)
     : m_allocator(allocator)
     , m_buffer(buffer)
     , m_allocation(allocation)
     , m_size(size)
     , m_hostVisible(hostVisible)
+    , m_owner(owner)
+    , m_usage(usage)
 {
 }
 

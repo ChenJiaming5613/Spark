@@ -1,7 +1,9 @@
 #include "command_buffer.h"
 #include "buffer.h"
+#include "descriptor_set.h"
 #include "device.h"
 #include "graphics_pipeline.h"
+#include "image.h"
 #include "utils/log.h"
 
 namespace spark::rhi {
@@ -28,6 +30,7 @@ void CommandBuffer::ResetPassState()
     m_colorAttachmentFormat     = VK_FORMAT_UNDEFINED;
     m_renderArea                = {};
     m_viewportScissorConfigured = false;
+    m_boundSet0                 = nullptr;
 }
 
 bool CommandBuffer::Fail()
@@ -201,8 +204,49 @@ bool CommandBuffer::BindGraphicsPipeline(const GraphicsPipeline& pipeline)
         return Fail();
     }
 
+    const PipelineLayout*      layout     = pipeline.GetPipelineLayout();
+    const DescriptorSetLayout* set0Layout = layout != nullptr ? layout->GetDescriptorSetLayout(0) : nullptr;
+    if(m_boundSet0 != nullptr && m_boundSet0->GetLayout() != set0Layout)
+    {
+        // The previously bound set is no longer compatible with this pipeline.
+        m_boundSet0 = nullptr;
+    }
+
     vkCmdBindPipeline(m_cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline.GetPipeline());
     m_boundGraphicsPipeline = &pipeline;
+    return true;
+}
+
+bool CommandBuffer::BindDescriptorSet(uint32_t set, const DescriptorSet& descriptorSet)
+{
+    if(!m_recording || !m_renderPassOpen || set != 0 || m_boundGraphicsPipeline == nullptr)
+    {
+        SPARK_LOG_ERROR("Cannot bind descriptor set in the current command buffer state.");
+        return Fail();
+    }
+
+    const PipelineLayout*      layout         = m_boundGraphicsPipeline->GetPipelineLayout();
+    const DescriptorSetLayout* requiredLayout = layout != nullptr ? layout->GetDescriptorSetLayout(0) : nullptr;
+    if(requiredLayout == nullptr || !descriptorSet.IsValid() || descriptorSet.GetDevice() != m_device
+       || descriptorSet.GetLayout() != requiredLayout)
+    {
+        SPARK_LOG_ERROR("Descriptor set 0 is not compatible with the bound pipeline.");
+        return Fail();
+    }
+
+    for(const VkDescriptorSetLayoutBinding& binding : requiredLayout->GetBindings())
+    {
+        if(!descriptorSet.HasWrittenBinding(binding.binding))
+        {
+            SPARK_LOG_ERROR("Descriptor set is missing a required binding write.");
+            return Fail();
+        }
+    }
+
+    const VkDescriptorSet nativeSet = descriptorSet.GetSet();
+    vkCmdBindDescriptorSets(m_cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout->GetLayout(), 0, 1, &nativeSet, 0, nullptr);
+    descriptorSet.MarkFrozen();
+    m_boundSet0 = &descriptorSet;
     return true;
 }
 
@@ -271,6 +315,8 @@ bool CommandBuffer::Draw(uint32_t vertexCount, uint32_t instanceCount, uint32_t 
         SPARK_LOG_ERROR("Cannot draw without a bound pipeline.");
         return Fail();
     }
+    if(!ValidateResourceBindings())
+        return Fail();
 
     if(!m_viewportScissorConfigured && !SetViewportAndScissor(m_renderArea))
         return Fail();
@@ -286,6 +332,8 @@ bool CommandBuffer::DrawIndexed(uint32_t indexCount, uint32_t instanceCount, uin
         SPARK_LOG_ERROR("Cannot draw indexed without a bound pipeline.");
         return Fail();
     }
+    if(!ValidateResourceBindings())
+        return Fail();
 
     if(!m_viewportScissorConfigured && !SetViewportAndScissor(m_renderArea))
         return Fail();
@@ -338,6 +386,100 @@ bool CommandBuffer::BufferBarrier(VkPipelineStageFlags srcStageMask,
         .size                = size,
     };
     vkCmdPipelineBarrier(m_cmd, srcStageMask, dstStageMask, 0, 0, nullptr, 1, &barrier, 0, nullptr);
+    return true;
+}
+
+bool CommandBuffer::ValidateResourceBindings()
+{
+    const PipelineLayout* layout = m_boundGraphicsPipeline != nullptr ? m_boundGraphicsPipeline->GetPipelineLayout() : nullptr;
+    if(layout != nullptr && layout->GetDescriptorSetLayout(0) != nullptr && m_boundSet0 == nullptr)
+    {
+        SPARK_LOG_ERROR("Descriptor set 0 is required by the bound pipeline.");
+        return false;
+    }
+    return true;
+}
+
+bool CommandBuffer::ImageBarrier(const Image& image, const ImageBarrierInfo& info)
+{
+    const auto usageAllowsLayout = [](VkImageUsageFlags usage, VkImageLayout layout) {
+        switch(layout)
+        {
+            case VK_IMAGE_LAYOUT_UNDEFINED:
+            case VK_IMAGE_LAYOUT_GENERAL:
+                return true;
+            case VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL:
+                return (usage & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) != 0;
+            case VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL:
+                return (usage & VK_IMAGE_USAGE_TRANSFER_DST_BIT) != 0;
+            case VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL:
+                return (usage & VK_IMAGE_USAGE_SAMPLED_BIT) != 0;
+            case VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL:
+                return (usage & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) != 0;
+            default:
+                return false;
+        }
+    };
+
+    if(!m_recording || m_renderPassOpen || !image.IsValid() || image.GetDevice() != m_device || info.srcStageMask == 0
+       || info.dstStageMask == 0 || info.newLayout == VK_IMAGE_LAYOUT_UNDEFINED || info.newLayout == VK_IMAGE_LAYOUT_PREINITIALIZED
+       || info.subresourceRange.aspectMask != VK_IMAGE_ASPECT_COLOR_BIT || info.subresourceRange.baseMipLevel != 0
+       || info.subresourceRange.levelCount != 1 || info.subresourceRange.baseArrayLayer != 0 || info.subresourceRange.layerCount != 1
+       || !usageAllowsLayout(image.GetUsage(), info.oldLayout) || !usageAllowsLayout(image.GetUsage(), info.newLayout))
+    {
+        SPARK_LOG_ERROR("Invalid image barrier request.");
+        return Fail();
+    }
+
+    const VkImageMemoryBarrier barrier{
+        .sType               = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+        .srcAccessMask       = info.srcAccessMask,
+        .dstAccessMask       = info.dstAccessMask,
+        .oldLayout           = info.oldLayout,
+        .newLayout           = info.newLayout,
+        .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+        .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+        .image               = image.GetImage(),
+        .subresourceRange    = info.subresourceRange,
+    };
+    vkCmdPipelineBarrier(m_cmd, info.srcStageMask, info.dstStageMask, 0, 0, nullptr, 0, nullptr, 1, &barrier);
+    return true;
+}
+
+bool CommandBuffer::CopyBufferToImage(const Buffer& src, const Image& dst, VkImageLayout dstLayout, const VkBufferImageCopy& region)
+{
+    if(!m_recording || m_renderPassOpen || !src.IsValid() || !dst.IsValid() || src.GetDevice() != m_device
+       || dst.GetDevice() != m_device || (src.GetUsage() & VK_BUFFER_USAGE_TRANSFER_SRC_BIT) == 0
+       || (dst.GetUsage() & VK_IMAGE_USAGE_TRANSFER_DST_BIT) == 0 || dst.GetFormat() != VK_FORMAT_R8G8B8A8_UNORM
+       || dstLayout != VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL || region.bufferRowLength != 0
+       || region.bufferImageHeight != 0 || region.bufferOffset % 4 != 0 || region.bufferOffset > src.GetSize()
+       || region.imageSubresource.aspectMask != VK_IMAGE_ASPECT_COLOR_BIT || region.imageSubresource.mipLevel != 0
+       || region.imageSubresource.baseArrayLayer != 0 || region.imageSubresource.layerCount != 1
+       || region.imageOffset.x < 0 || region.imageOffset.y < 0 || region.imageOffset.z != 0
+       || region.imageExtent.width == 0 || region.imageExtent.height == 0 || region.imageExtent.depth != 1)
+    {
+        SPARK_LOG_ERROR("Invalid buffer to image copy request.");
+        return Fail();
+    }
+
+    const VkExtent2D extent = dst.GetExtent();
+    if(static_cast<uint64_t>(region.imageOffset.x) + region.imageExtent.width > extent.width
+       || static_cast<uint64_t>(region.imageOffset.y) + region.imageExtent.height > extent.height)
+    {
+        SPARK_LOG_ERROR("Image copy region exceeds the image extent.");
+        return Fail();
+    }
+
+    const uint64_t rowBytes  = static_cast<uint64_t>(region.imageExtent.width) * 4U;
+    const uint64_t copyBytes = rowBytes * region.imageExtent.height;
+    const uint64_t available = static_cast<uint64_t>(src.GetSize() - region.bufferOffset);
+    if(copyBytes > available)
+    {
+        SPARK_LOG_ERROR("Image copy region exceeds the staging buffer range.");
+        return Fail();
+    }
+
+    vkCmdCopyBufferToImage(m_cmd, src.GetBuffer(), dst.GetImage(), dstLayout, 1, &region);
     return true;
 }
 

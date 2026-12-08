@@ -1,0 +1,100 @@
+#pragma once
+
+#include <cstdint>
+#include <span>
+#include <vector>
+#include <volk.h>
+#include "utils/intrusive.h"
+
+namespace spark::rhi {
+
+class DescriptorSet;
+class Device;
+class ImageView;
+class Sampler;
+
+class DescriptorSetLayout
+{
+public:
+    ~DescriptorSetLayout();
+
+    bool                                             IsValid() const { return m_layout != VK_NULL_HANDLE; }
+    VkDescriptorSetLayout                            GetLayout() const { return m_layout; }
+    Device*                                          GetDevice() const { return m_device; }
+    const std::vector<VkDescriptorSetLayoutBinding>& GetBindings() const { return m_bindings; }
+    bool                                Matches(std::span<const VkDescriptorSetLayoutBinding> bindings) const;
+    const VkDescriptorSetLayoutBinding* FindBinding(uint32_t binding) const;
+
+private:
+    friend class Device;
+
+    DescriptorSetLayout(Device* device, VkDescriptorSetLayout layout, std::vector<VkDescriptorSetLayoutBinding> bindings);
+
+    Device*                                   m_device = nullptr;
+    VkDescriptorSetLayout                     m_layout = VK_NULL_HANDLE;
+    std::vector<VkDescriptorSetLayoutBinding> m_bindings;
+};
+
+class PipelineLayout
+{
+public:
+    ~PipelineLayout();
+
+    bool                       IsValid() const { return m_layout != VK_NULL_HANDLE; }
+    VkPipelineLayout           GetLayout() const { return m_layout; }
+    Device*                    GetDevice() const { return m_device; }
+    const DescriptorSetLayout* GetDescriptorSetLayout(uint32_t set) const
+    {
+        return set < m_setLayouts.size() ? m_setLayouts[set] : nullptr;
+    }
+    const std::vector<const DescriptorSetLayout*>& GetSetLayouts() const { return m_setLayouts; }
+    bool Matches(std::span<const DescriptorSetLayout* const> setLayouts) const;
+
+private:
+    friend class Device;
+
+    PipelineLayout(Device* device, VkPipelineLayout layout, std::vector<const DescriptorSetLayout*> setLayouts);
+
+    Device*                                 m_device = nullptr;
+    VkPipelineLayout                        m_layout = VK_NULL_HANDLE;
+    std::vector<const DescriptorSetLayout*> m_setLayouts;
+};
+
+struct DescriptorSetDeleter
+{
+    void operator()(DescriptorSet* set) const;
+};
+
+class DescriptorSet : public IntrusivePtrEnabled<DescriptorSet, DescriptorSetDeleter, MultiThreadCounter>
+{
+public:
+    ~DescriptorSet() = default;
+
+    bool                       IsValid() const { return m_set != VK_NULL_HANDLE; }
+    VkDescriptorSet            GetSet() const { return m_set; }
+    Device*                    GetDevice() const { return m_device; }
+    const DescriptorSetLayout* GetLayout() const { return m_layout; }
+    bool                       HasWrittenBinding(uint32_t binding) const;
+    void                       MarkFrozen() const { m_frozen = true; }
+    bool                       IsFrozen() const { return m_frozen; }
+
+    [[nodiscard]] bool WriteCombinedImageSampler(uint32_t binding, const ImageView& view, const Sampler& sampler, VkImageLayout imageLayout);
+
+private:
+    friend class Device;
+    friend struct DescriptorSetDeleter;
+
+    DescriptorSet(Device* device, VkDescriptorSet set, VkDescriptorPool pool, const DescriptorSetLayout* layout);
+    void Release();
+
+    Device*                    m_device = nullptr;
+    VkDescriptorSet            m_set    = VK_NULL_HANDLE;
+    VkDescriptorPool           m_pool   = VK_NULL_HANDLE;
+    const DescriptorSetLayout* m_layout = nullptr;
+    std::vector<bool>          m_writtenBindings;
+    mutable bool               m_frozen = false;
+};
+
+using DescriptorSetHandle = IntrusivePtr<DescriptorSet>;
+
+}  // namespace spark::rhi

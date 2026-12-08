@@ -9,6 +9,7 @@
 namespace spark::rhi {
 
 class Device;
+class PipelineLayout;
 struct RenderPassInfo;
 
 struct GraphicsPipelineInfo
@@ -23,6 +24,7 @@ struct GraphicsPipelineInfo
 
     std::span<const VkVertexInputBindingDescription>   vertexBindings;
     std::span<const VkVertexInputAttributeDescription> vertexAttributes;
+    const PipelineLayout*                              pipelineLayout = nullptr;
 };
 
 class GraphicsPipeline
@@ -34,20 +36,22 @@ public:
     GraphicsPipeline& operator=(GraphicsPipeline&&)      = delete;
     ~GraphicsPipeline();
 
-    VkPipeline GetPipeline() const { return m_pipeline; }
-    Device*    GetDevice() const { return m_device; }
-    VkFormat   GetColorAttachmentFormat() const { return m_colorAttachmentFormat; }
+    VkPipeline            GetPipeline() const { return m_pipeline; }
+    Device*               GetDevice() const { return m_device; }
+    VkFormat              GetColorAttachmentFormat() const { return m_colorAttachmentFormat; }
+    const PipelineLayout* GetPipelineLayout() const { return m_pipelineLayout; }
 
     static utils::Hash CalculateGraphicsPipelineHash(const RenderPassInfo& renderPassInfo, const GraphicsPipelineInfo& pipelineInfo);
 
 private:
     friend class Device;
 
-    GraphicsPipeline(Device* device, VkPipeline pipeline, VkFormat colorAttachmentFormat);
+    GraphicsPipeline(Device* device, VkPipeline pipeline, VkFormat colorAttachmentFormat, const PipelineLayout* pipelineLayout);
 
-    Device*    m_device                = nullptr;
-    VkPipeline m_pipeline              = VK_NULL_HANDLE;
-    VkFormat   m_colorAttachmentFormat = VK_FORMAT_UNDEFINED;
+    Device*               m_device                = nullptr;
+    VkPipeline            m_pipeline              = VK_NULL_HANDLE;
+    VkFormat              m_colorAttachmentFormat = VK_FORMAT_UNDEFINED;
+    const PipelineLayout* m_pipelineLayout        = nullptr;
 };
 
 }  // namespace spark::rhi

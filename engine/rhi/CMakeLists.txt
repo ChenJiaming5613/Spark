@@ -47,6 +47,10 @@ add_library(spark_rhi STATIC
         graphics_pipeline.cpp
         image.h
         image.cpp
+        sampler.h
+        sampler.cpp
+        descriptor_set.h
+        descriptor_set.cpp
         render_pass.cpp
         render_pass.h
         fence.cpp

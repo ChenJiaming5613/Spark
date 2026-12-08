@@ -1,6 +1,7 @@
 #include "device.h"
 
 #include <string>
+#include <utility>
 
 #include "graphics_pipeline.h"
 #include "utils/log.h"
@@ -17,11 +18,13 @@ Device::~Device()
 {
     UnregisterSwapchainImages();
     m_graphicsPipelines.clear();
-    if(m_pipelineLayout != VK_NULL_HANDLE)
+    m_pipelineLayouts.clear();
+    if(m_descriptorPool != VK_NULL_HANDLE)
     {
-        vkDestroyPipelineLayout(m_device, m_pipelineLayout, nullptr);
-        m_pipelineLayout = VK_NULL_HANDLE;
+        vkDestroyDescriptorPool(m_device, m_descriptorPool, nullptr);
+        m_descriptorPool = VK_NULL_HANDLE;
     }
+    m_descriptorSetLayouts.clear();
     if(m_allocator != nullptr)
     {
         vmaDestroyAllocator(m_allocator);
@@ -106,7 +109,253 @@ BufferHandle Device::CreateBuffer(const BufferInfo& bufferInfo)
         return {};
     }
 
-    return BufferHandle(new Buffer(m_allocator, buffer, allocation, bufferInfo.size, hostVisible));
+    return BufferHandle(new Buffer(m_allocator, buffer, allocation, bufferInfo.size, hostVisible, this, bufferInfo.usage));
+}
+
+ImageHandle Device::CreateImage(const ImageInfo& info)
+{
+    if(m_device == VK_NULL_HANDLE || m_allocator == nullptr || info.format == VK_FORMAT_UNDEFINED
+       || info.extent.width == 0 || info.extent.height == 0 || info.usage == 0)
+    {
+        SPARK_LOG_ERROR("Invalid image request.");
+        return {};
+    }
+
+    VkFormatProperties formatProperties{};
+    vkGetPhysicalDeviceFormatProperties(m_physicalDevice, info.format, &formatProperties);
+    if((formatProperties.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT) == 0)
+    {
+        SPARK_LOG_ERROR("Image format does not support sampled optimal tiling.");
+        return {};
+    }
+
+    VkImageFormatProperties imageProperties{};
+    VkResult result = vkGetPhysicalDeviceImageFormatProperties(m_physicalDevice, info.format, VK_IMAGE_TYPE_2D,
+                                                               VK_IMAGE_TILING_OPTIMAL, info.usage, 0, &imageProperties);
+    if(result != VK_SUCCESS)
+    {
+        SPARK_LOG_ERROR("vkGetPhysicalDeviceImageFormatProperties failed ({})", static_cast<int>(result));
+        return {};
+    }
+    if(info.extent.width > imageProperties.maxExtent.width || info.extent.height > imageProperties.maxExtent.height
+       || imageProperties.maxExtent.depth == 0 || imageProperties.maxMipLevels == 0
+       || imageProperties.maxArrayLayers == 0 || (imageProperties.sampleCounts & VK_SAMPLE_COUNT_1_BIT) == 0)
+    {
+        SPARK_LOG_ERROR("Image dimensions exceed device limits.");
+        return {};
+    }
+
+    const VkImageCreateInfo imageCreateInfo{
+        .sType         = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
+        .imageType     = VK_IMAGE_TYPE_2D,
+        .format        = info.format,
+        .extent        = {info.extent.width, info.extent.height, 1},
+        .mipLevels     = 1,
+        .arrayLayers   = 1,
+        .samples       = VK_SAMPLE_COUNT_1_BIT,
+        .tiling        = VK_IMAGE_TILING_OPTIMAL,
+        .usage         = info.usage,
+        .sharingMode   = VK_SHARING_MODE_EXCLUSIVE,
+        .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+    };
+    VmaAllocationCreateInfo allocationInfo{};
+    allocationInfo.usage         = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
+    allocationInfo.requiredFlags = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
+
+    VkImage       image      = VK_NULL_HANDLE;
+    VmaAllocation allocation = nullptr;
+    result = vmaCreateImage(m_allocator, &imageCreateInfo, &allocationInfo, &image, &allocation, nullptr);
+    if(result != VK_SUCCESS)
+    {
+        SPARK_LOG_ERROR("vmaCreateImage failed ({})", static_cast<int>(result));
+        return {};
+    }
+
+    ImageHandle handle(new Image(this, m_allocator, allocation, image, info));
+    if(!handle->IsValid())
+        return {};
+    return handle;
+}
+
+SamplerHandle Device::CreateSampler(const SamplerInfo& info)
+{
+    if(m_device == VK_NULL_HANDLE || info.minFilter != VK_FILTER_NEAREST || info.magFilter != VK_FILTER_NEAREST
+       || info.addressModeU != VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE || info.addressModeV != VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE)
+    {
+        SPARK_LOG_ERROR("Invalid sampler request.");
+        return {};
+    }
+
+    const VkSamplerCreateInfo samplerInfo{
+        .sType                   = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
+        .magFilter               = info.magFilter,
+        .minFilter               = info.minFilter,
+        .mipmapMode              = VK_SAMPLER_MIPMAP_MODE_NEAREST,
+        .addressModeU            = info.addressModeU,
+        .addressModeV            = info.addressModeV,
+        .addressModeW            = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
+        .mipLodBias              = 0.0F,
+        .anisotropyEnable        = VK_FALSE,
+        .maxAnisotropy           = 1.0F,
+        .compareEnable           = VK_FALSE,
+        .compareOp               = VK_COMPARE_OP_ALWAYS,
+        .minLod                  = 0.0F,
+        .maxLod                  = 0.0F,
+        .borderColor             = VK_BORDER_COLOR_INT_OPAQUE_BLACK,
+        .unnormalizedCoordinates = VK_FALSE,
+    };
+
+    VkSampler      sampler = VK_NULL_HANDLE;
+    const VkResult result  = vkCreateSampler(m_device, &samplerInfo, nullptr, &sampler);
+    if(result != VK_SUCCESS)
+    {
+        SPARK_LOG_ERROR("vkCreateSampler failed ({})", static_cast<int>(result));
+        return {};
+    }
+    return SamplerHandle(new Sampler(this, sampler));
+}
+
+const DescriptorSetLayout* Device::RequestDescriptorSetLayout(std::span<const VkDescriptorSetLayoutBinding> bindings)
+{
+    if(m_device == VK_NULL_HANDLE || bindings.empty() || bindings.size() > 64)
+    {
+        SPARK_LOG_ERROR("Invalid descriptor set layout request.");
+        return nullptr;
+    }
+
+    std::vector<bool> usedBindings(64, false);
+    for(const VkDescriptorSetLayoutBinding& binding : bindings)
+    {
+        if(binding.binding >= usedBindings.size() || usedBindings[binding.binding]
+           || binding.pImmutableSamplers != nullptr || binding.descriptorType != VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER
+           || binding.descriptorCount != 1 || (binding.stageFlags & VK_SHADER_STAGE_FRAGMENT_BIT) == 0)
+        {
+            SPARK_LOG_ERROR("Invalid descriptor set layout binding.");
+            return nullptr;
+        }
+        usedBindings[binding.binding] = true;
+    }
+
+    for(const std::unique_ptr<DescriptorSetLayout>& existing : m_descriptorSetLayouts)
+    {
+        if(existing->Matches(bindings))
+            return existing.get();
+    }
+
+    std::vector<VkDescriptorSetLayoutBinding> normalized(bindings.begin(), bindings.end());
+    for(VkDescriptorSetLayoutBinding& binding : normalized)
+        binding.pImmutableSamplers = nullptr;
+
+    const VkDescriptorSetLayoutCreateInfo createInfo{
+        .sType        = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
+        .bindingCount = static_cast<uint32_t>(normalized.size()),
+        .pBindings    = normalized.data(),
+    };
+    VkDescriptorSetLayout layout = VK_NULL_HANDLE;
+    const VkResult        result = vkCreateDescriptorSetLayout(m_device, &createInfo, nullptr, &layout);
+    if(result != VK_SUCCESS)
+    {
+        SPARK_LOG_ERROR("vkCreateDescriptorSetLayout failed ({})", static_cast<int>(result));
+        return nullptr;
+    }
+
+    auto entry = std::unique_ptr<DescriptorSetLayout>(new DescriptorSetLayout(this, layout, std::move(normalized)));
+    const auto* created = entry.get();
+    m_descriptorSetLayouts.push_back(std::move(entry));
+    return created;
+}
+
+const PipelineLayout* Device::RequestPipelineLayout(std::span<const DescriptorSetLayout* const> setLayouts)
+{
+    if(m_device == VK_NULL_HANDLE || setLayouts.size() > 1)
+    {
+        SPARK_LOG_ERROR("Invalid pipeline layout request.");
+        return nullptr;
+    }
+    for(const DescriptorSetLayout* layout : setLayouts)
+    {
+        if(layout == nullptr || layout->GetDevice() != this || !layout->IsValid())
+        {
+            SPARK_LOG_ERROR("Pipeline layout references an invalid descriptor set layout.");
+            return nullptr;
+        }
+    }
+
+    for(const std::unique_ptr<PipelineLayout>& existing : m_pipelineLayouts)
+    {
+        if(existing->Matches(setLayouts))
+            return existing.get();
+    }
+
+    std::vector<VkDescriptorSetLayout> nativeLayouts;
+    nativeLayouts.reserve(setLayouts.size());
+    for(const DescriptorSetLayout* layout : setLayouts)
+        nativeLayouts.push_back(layout->GetLayout());
+
+    const VkPipelineLayoutCreateInfo createInfo{
+        .sType          = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
+        .setLayoutCount = static_cast<uint32_t>(nativeLayouts.size()),
+        .pSetLayouts    = nativeLayouts.empty() ? nullptr : nativeLayouts.data(),
+    };
+    VkPipelineLayout layout = VK_NULL_HANDLE;
+    const VkResult   result = vkCreatePipelineLayout(m_device, &createInfo, nullptr, &layout);
+    if(result != VK_SUCCESS)
+    {
+        SPARK_LOG_ERROR("vkCreatePipelineLayout failed ({})", static_cast<int>(result));
+        return nullptr;
+    }
+
+    std::vector<const DescriptorSetLayout*> owners(setLayouts.begin(), setLayouts.end());
+    auto        entry   = std::unique_ptr<PipelineLayout>(new PipelineLayout(this, layout, std::move(owners)));
+    const auto* created = entry.get();
+    m_pipelineLayouts.push_back(std::move(entry));
+    return created;
+}
+
+DescriptorSetHandle Device::AllocateDescriptorSet(const DescriptorSetLayout& layout)
+{
+    if(m_device == VK_NULL_HANDLE || layout.GetDevice() != this || !layout.IsValid())
+    {
+        SPARK_LOG_ERROR("Invalid descriptor set allocation request.");
+        return {};
+    }
+
+    if(m_descriptorPool == VK_NULL_HANDLE)
+    {
+        constexpr VkDescriptorPoolSize poolSize{
+            .type            = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+            .descriptorCount = 16,
+        };
+        const VkDescriptorPoolCreateInfo poolInfo{
+            .sType         = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
+            .flags         = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT,
+            .maxSets       = 16,
+            .poolSizeCount = 1,
+            .pPoolSizes    = &poolSize,
+        };
+        const VkResult result = vkCreateDescriptorPool(m_device, &poolInfo, nullptr, &m_descriptorPool);
+        if(result != VK_SUCCESS)
+        {
+            SPARK_LOG_ERROR("vkCreateDescriptorPool failed ({})", static_cast<int>(result));
+            return {};
+        }
+    }
+
+    const VkDescriptorSetLayout       nativeLayout = layout.GetLayout();
+    const VkDescriptorSetAllocateInfo allocInfo{
+        .sType              = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
+        .descriptorPool     = m_descriptorPool,
+        .descriptorSetCount = 1,
+        .pSetLayouts        = &nativeLayout,
+    };
+    VkDescriptorSet set    = VK_NULL_HANDLE;
+    const VkResult  result = vkAllocateDescriptorSets(m_device, &allocInfo, &set);
+    if(result != VK_SUCCESS)
+    {
+        SPARK_LOG_ERROR("vkAllocateDescriptorSets failed ({})", static_cast<int>(result));
+        return {};
+    }
+    return DescriptorSetHandle(new DescriptorSet(this, set, m_descriptorPool, &layout));
 }
 
 void Device::InitFrameContexts(uint32_t frameContextCount)
@@ -155,11 +404,7 @@ SemaphoreHandle Device::GetRenderAcquireSemaphore()
     return GetFrameContext().renderAcquireSemaphore;
 }
 
-bool Device::RegisterSwapchainImages(std::span<const VkImage>      images,
-                                     VkExtent2D                    extent,
-                                     VkFormat                      format,
-                                     VkSurfaceTransformFlagBitsKHR transform,
-                                     VkImageUsageFlags             usage)
+bool Device::RegisterSwapchainImages(std::span<const VkImage> images, VkExtent2D extent, VkFormat format, VkImageUsageFlags usage)
 {
     SPARK_ASSERT(m_swapchainImages.empty());
     if(images.empty() || extent.width == 0 || extent.height == 0 || format == VK_FORMAT_UNDEFINED
@@ -167,10 +412,9 @@ bool Device::RegisterSwapchainImages(std::span<const VkImage>      images,
         return false;
 
     const ImageInfo imageInfo{
-        .format    = format,
-        .extent    = extent,
-        .transform = transform,
-        .usage     = usage,
+        .format = format,
+        .extent = extent,
+        .usage  = usage,
     };
 
     std::vector<ImageHandle> swapchainImages;
@@ -178,6 +422,7 @@ bool Device::RegisterSwapchainImages(std::span<const VkImage>      images,
     for(auto image : images)
     {
         auto backBuffer = MakeHandle<Image>(m_device, image, imageInfo);
+        backBuffer->SetOwner(this);
         if(!backBuffer->IsValid())
         {
             SPARK_LOG_ERROR("Failed to create swapchain image wrapper.");
@@ -330,21 +575,26 @@ const GraphicsPipeline* Device::RequestGraphicsPipeline(const RenderPassInfo& re
         return nullptr;
     }
 
-    const utils::Hash hash = GraphicsPipeline::CalculateGraphicsPipelineHash(renderPassInfo, pipelineInfo);
+    const PipelineLayout* resolvedLayout = pipelineInfo.pipelineLayout;
+    if(resolvedLayout == nullptr)
+    {
+        resolvedLayout = RequestPipelineLayout({});
+    }
+    else if(resolvedLayout->GetDevice() != this || !resolvedLayout->IsValid())
+    {
+        SPARK_LOG_ERROR("Pipeline layout does not belong to this device or is invalid.");
+        return nullptr;
+    }
+    if(resolvedLayout == nullptr || !resolvedLayout->IsValid())
+        return nullptr;
+
+    utils::Hasher combinedHasher;
+    combinedHasher.U64(GraphicsPipeline::CalculateGraphicsPipelineHash(renderPassInfo, pipelineInfo));
+    combinedHasher.U64(reinterpret_cast<uint64_t>(resolvedLayout->GetLayout()));
+    const utils::Hash hash = combinedHasher.GetHash();
     const auto        it   = m_graphicsPipelines.find(hash);
     if(it != m_graphicsPipelines.end())
         return it->second.get();
-
-    if(m_pipelineLayout == VK_NULL_HANDLE)
-    {
-        const VkPipelineLayoutCreateInfo layoutInfo{.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
-        const VkResult result = vkCreatePipelineLayout(m_device, &layoutInfo, nullptr, &m_pipelineLayout);
-        if(result != VK_SUCCESS)
-        {
-            SPARK_LOG_ERROR("vkCreatePipelineLayout failed ({})", static_cast<int>(result));
-            return nullptr;
-        }
-    }
 
     const RenderPass& renderPass = RequestRenderPass(renderPassInfo);
     if(renderPass.GetRenderPass() == VK_NULL_HANDLE)
@@ -448,7 +698,7 @@ const GraphicsPipeline* Device::RequestGraphicsPipeline(const RenderPassInfo& re
         .pDepthStencilState  = &depthStencilInfo,
         .pColorBlendState    = &colorBlendInfo,
         .pDynamicState       = &dynamicStateInfo,
-        .layout              = m_pipelineLayout,
+        .layout              = resolvedLayout->GetLayout(),
         .renderPass          = renderPass.GetRenderPass(),
         .subpass             = 0,
     };
@@ -463,7 +713,8 @@ const GraphicsPipeline* Device::RequestGraphicsPipeline(const RenderPassInfo& re
         return nullptr;
     }
 
-    auto newPipeline = std::unique_ptr<GraphicsPipeline>(new GraphicsPipeline(this, pipeline, colorAttachmentFormat));
+    auto newPipeline =
+        std::unique_ptr<GraphicsPipeline>(new GraphicsPipeline(this, pipeline, colorAttachmentFormat, resolvedLayout));
     const GraphicsPipeline* created = newPipeline.get();
     m_graphicsPipelines.emplace(hash, std::move(newPipeline));
     return created;

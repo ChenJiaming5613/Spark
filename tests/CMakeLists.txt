@@ -13,6 +13,7 @@ add_executable(spark_tests
         context_test.cpp
         intrusive_test.cpp
         file_test.cpp
+        rhi_resource_test.cpp
 )
 
 target_link_libraries(spark_tests PRIVATE

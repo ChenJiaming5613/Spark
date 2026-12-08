@@ -40,10 +40,11 @@ utils::Hash GraphicsPipeline::CalculateGraphicsPipelineHash(const RenderPassInfo
     return hasher.GetHash();
 }
 
-GraphicsPipeline::GraphicsPipeline(Device* device, VkPipeline pipeline, VkFormat colorAttachmentFormat)
+GraphicsPipeline::GraphicsPipeline(Device* device, VkPipeline pipeline, VkFormat colorAttachmentFormat, const PipelineLayout* pipelineLayout)
     : m_device(device)
     , m_pipeline(pipeline)
     , m_colorAttachmentFormat(colorAttachmentFormat)
+    , m_pipelineLayout(pipelineLayout)
 {
 }
 

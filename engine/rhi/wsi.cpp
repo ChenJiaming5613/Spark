@@ -353,8 +353,7 @@ bool WSI::InitSwapchain()
         return false;
     }
     m_swapchainImages.resize(imageCount);
-    if(!m_device->RegisterSwapchainImages(m_swapchainImages, surfaceExtent, surfaceFormat.format,
-                                          createInfo.preTransform, createInfo.imageUsage))
+    if(!m_device->RegisterSwapchainImages(m_swapchainImages, surfaceExtent, surfaceFormat.format, createInfo.imageUsage))
     {
         DestroySwapchain();
         return false;
