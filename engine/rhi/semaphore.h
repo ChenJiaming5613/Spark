@@ -5,6 +5,7 @@
 
 namespace spark::rhi {
 
+class Device;
 class Semaphore;
 struct SemaphoreDeleter
 {
@@ -16,7 +17,6 @@ class Semaphore : public IntrusivePtrEnabled<Semaphore, SemaphoreDeleter, MultiT
 public:
     friend struct SemaphoreDeleter;
 
-    explicit Semaphore(VkDevice device, VkSemaphoreTypeKHR semaphoreType);
     Semaphore(const Semaphore&)            = delete;
     Semaphore& operator=(const Semaphore&) = delete;
 
@@ -26,7 +26,11 @@ public:
     ~Semaphore();
 
 private:
-    VkDevice           m_device        = VK_NULL_HANDLE;
+    friend class Device;
+
+    Semaphore(Device& device, VkSemaphore semaphore, VkSemaphoreTypeKHR semaphoreType);
+
+    Device*            m_device        = nullptr;
     VkSemaphore        m_semaphore     = VK_NULL_HANDLE;
     VkSemaphoreTypeKHR m_semaphoreType = VK_SEMAPHORE_TYPE_BINARY_KHR;
 };

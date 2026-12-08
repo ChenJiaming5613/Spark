@@ -5,8 +5,8 @@
 
 namespace spark::rhi {
 
-CommandPool::CommandPool(Device* device, uint32_t queueFamilyIndex)
-    : m_device(device)
+CommandPool::CommandPool(Device& device, uint32_t queueFamilyIndex)
+    : m_device(&device)
 {
     VkCommandPoolCreateInfo createInfo{
         .sType            = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
@@ -95,7 +95,7 @@ CommandBufferHandle CommandPool::RequestCommandBuffer()
         m_commandBufferIndex++;
     }
 
-    return CommandBufferHandle(new CommandBuffer(m_device, commandBuffer));
+    return CommandBufferHandle(new CommandBuffer(*m_device, commandBuffer));
 }
 
 bool CommandPool::Reset()

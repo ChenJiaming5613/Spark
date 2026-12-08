@@ -13,8 +13,8 @@ void CommandBufferDeleter::operator()(CommandBuffer* cmd)
     delete cmd;
 }
 
-CommandBuffer::CommandBuffer(Device* device, VkCommandBuffer cmd)
-    : m_device(device)
+CommandBuffer::CommandBuffer(Device& device, VkCommandBuffer cmd)
+    : m_device(&device)
     , m_cmd(cmd)
 {
 }
@@ -252,7 +252,8 @@ bool CommandBuffer::BindDescriptorSet(uint32_t set, const DescriptorSet& descrip
 
 bool CommandBuffer::BindVertexBuffer(uint32_t binding, const Buffer& buffer, VkDeviceSize offset)
 {
-    if(!m_recording || !m_renderPassOpen || !buffer.IsValid() || offset > buffer.GetSize())
+    if(!m_recording || !m_renderPassOpen || !buffer.IsValid() || buffer.GetDevice() != m_device
+       || (buffer.GetUsage() & VK_BUFFER_USAGE_VERTEX_BUFFER_BIT) == 0 || offset > buffer.GetSize())
     {
         SPARK_LOG_ERROR("Cannot bind vertex buffer in the current command buffer state.");
         return Fail();
@@ -265,7 +266,8 @@ bool CommandBuffer::BindVertexBuffer(uint32_t binding, const Buffer& buffer, VkD
 
 bool CommandBuffer::BindIndexBuffer(const Buffer& buffer, VkDeviceSize offset, VkIndexType indexType)
 {
-    if(!m_recording || !m_renderPassOpen || !buffer.IsValid() || offset > buffer.GetSize()
+    if(!m_recording || !m_renderPassOpen || !buffer.IsValid() || buffer.GetDevice() != m_device
+       || (buffer.GetUsage() & VK_BUFFER_USAGE_INDEX_BUFFER_BIT) == 0 || offset > buffer.GetSize()
        || (indexType != VK_INDEX_TYPE_UINT16 && indexType != VK_INDEX_TYPE_UINT32))
     {
         SPARK_LOG_ERROR("Cannot bind index buffer in the current command buffer state.");
@@ -344,7 +346,9 @@ bool CommandBuffer::DrawIndexed(uint32_t indexCount, uint32_t instanceCount, uin
 
 bool CommandBuffer::CopyBuffer(const Buffer& src, const Buffer& dst, VkDeviceSize srcOffset, VkDeviceSize dstOffset, VkDeviceSize size)
 {
-    if(!m_recording || !src.IsValid() || !dst.IsValid() || size == 0 || srcOffset > src.GetSize()
+    if(!m_recording || m_renderPassOpen || !src.IsValid() || !dst.IsValid() || src.GetDevice() != m_device
+       || dst.GetDevice() != m_device || (src.GetUsage() & VK_BUFFER_USAGE_TRANSFER_SRC_BIT) == 0
+       || (dst.GetUsage() & VK_BUFFER_USAGE_TRANSFER_DST_BIT) == 0 || size == 0 || srcOffset > src.GetSize()
        || size > src.GetSize() - srcOffset || dstOffset > dst.GetSize() || size > dst.GetSize() - dstOffset)
     {
         SPARK_LOG_ERROR("Invalid buffer copy request.");
@@ -369,7 +373,8 @@ bool CommandBuffer::BufferBarrier(VkPipelineStageFlags srcStageMask,
                                   VkDeviceSize         size)
 {
     const VkDeviceSize rangeSize = size == VK_WHOLE_SIZE ? buffer.GetSize() - offset : size;
-    if(!m_recording || !buffer.IsValid() || rangeSize == 0 || offset > buffer.GetSize() || rangeSize > buffer.GetSize() - offset)
+    if(!m_recording || !buffer.IsValid() || buffer.GetDevice() != m_device || rangeSize == 0
+       || offset > buffer.GetSize() || rangeSize > buffer.GetSize() - offset)
     {
         SPARK_LOG_ERROR("Invalid buffer barrier request.");
         return Fail();

@@ -114,11 +114,11 @@ utils::Hash RenderPass::CalculateHash(const RenderPassInfo& renderPassInfo)
     return hasher.GetHash();
 }
 
-RenderPass::RenderPass(utils::Hash hash, VkDevice device, const RenderPassInfo& renderPassInfo)
+RenderPass::RenderPass(Device& device, utils::Hash hash, const RenderPassInfo& renderPassInfo)
     : HashedObject(hash)
-    , m_device(device)
+    , m_device(&device)
 {
-    if(m_device == VK_NULL_HANDLE)
+    if(device.GetDevice() == VK_NULL_HANDLE)
         return;
 
     std::array<VkAttachmentDescription, MaxColorAttachmentCount> colorAttachments{};
@@ -168,7 +168,7 @@ RenderPass::RenderPass(utils::Hash hash, VkDevice device, const RenderPassInfo& 
     createInfo.dependencyCount = 1;
     createInfo.pDependencies   = &dependency;
 
-    if(vkCreateRenderPass(m_device, &createInfo, nullptr, &m_renderPass) != VK_SUCCESS)
+    if(vkCreateRenderPass(m_device->GetDevice(), &createInfo, nullptr, &m_renderPass) != VK_SUCCESS)
     {
         SPARK_LOG_ERROR("vkCreateRenderPass failed.");
     }
@@ -176,14 +176,14 @@ RenderPass::RenderPass(utils::Hash hash, VkDevice device, const RenderPassInfo& 
 
 RenderPass::~RenderPass()
 {
-    if(m_device != VK_NULL_HANDLE && m_renderPass != VK_NULL_HANDLE)
+    if(m_device != nullptr && m_renderPass != VK_NULL_HANDLE)
     {
-        vkDestroyRenderPass(m_device, m_renderPass, nullptr);
+        vkDestroyRenderPass(m_device->GetDevice(), m_renderPass, nullptr);
     }
 }
 
-Framebuffer::Framebuffer(VkDevice device, const RenderPass& renderPass, const RenderPassInfo& renderPassInfo)
-    : m_device(device)
+Framebuffer::Framebuffer(Device& device, const RenderPass& renderPass, const RenderPassInfo& renderPassInfo)
+    : m_device(&device)
     , m_renderPass(renderPass)
     , m_renderPassInfo(renderPassInfo)
 {
@@ -210,7 +210,7 @@ Framebuffer::Framebuffer(VkDevice device, const RenderPass& renderPass, const Re
     createInfo.height          = m_height;
     createInfo.layers          = 1;
 
-    if(vkCreateFramebuffer(m_device, &createInfo, nullptr, &m_framebuffer) != VK_SUCCESS)
+    if(vkCreateFramebuffer(m_device->GetDevice(), &createInfo, nullptr, &m_framebuffer) != VK_SUCCESS)
     {
         SPARK_LOG_ERROR("vkCreateFramebuffer failed.");
     }
@@ -218,9 +218,9 @@ Framebuffer::Framebuffer(VkDevice device, const RenderPass& renderPass, const Re
 
 Framebuffer::~Framebuffer()
 {
-    if(m_device != VK_NULL_HANDLE && m_framebuffer != VK_NULL_HANDLE)
+    if(m_device != nullptr && m_framebuffer != VK_NULL_HANDLE)
     {
-        vkDestroyFramebuffer(m_device, m_framebuffer, nullptr);
+        vkDestroyFramebuffer(m_device->GetDevice(), m_framebuffer, nullptr);
     }
 }
 
@@ -252,7 +252,7 @@ const Framebuffer& FramebufferAllocator::RequestFramebuffer(const RenderPassInfo
             return *framebuffer;
     }
 
-    auto framebuffer = std::unique_ptr<Framebuffer>(new Framebuffer(m_device.GetDevice(), renderPass, renderPassInfo));
+    auto framebuffer = std::unique_ptr<Framebuffer>(new Framebuffer(m_device, renderPass, renderPassInfo));
     m_framebuffers.push_back(std::move(framebuffer));
     return *m_framebuffers.back();
 }

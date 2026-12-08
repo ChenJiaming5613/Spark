@@ -16,6 +16,11 @@ Device::Device()
 
 Device::~Device()
 {
+    if(m_device != VK_NULL_HANDLE)
+    {
+        WaitIdle();
+    }
+
     UnregisterSwapchainImages();
     m_graphicsPipelines.clear();
     m_pipelineLayouts.clear();
@@ -69,11 +74,15 @@ bool Device::SetContext(const Context& context)
         return false;
     }
 
-    InitFrameContexts(2);
+    if(!InitFrameContexts(2))
+    {
+        SPARK_LOG_ERROR("Failed to initialize frame contexts.");
+        return false;
+    }
     return true;
 }
 
-BufferHandle Device::CreateBuffer(const BufferInfo& bufferInfo)
+BufferHandle Device::CreateBuffer(const BufferDesc& bufferInfo)
 {
     if(m_device == VK_NULL_HANDLE || m_allocator == nullptr || bufferInfo.size == 0 || bufferInfo.usage == 0
        || (bufferInfo.memoryType != BufferMemoryType::HostVisible && bufferInfo.memoryType != BufferMemoryType::DeviceLocal))
@@ -109,10 +118,10 @@ BufferHandle Device::CreateBuffer(const BufferInfo& bufferInfo)
         return {};
     }
 
-    return BufferHandle(new Buffer(m_allocator, buffer, allocation, bufferInfo.size, hostVisible, this, bufferInfo.usage));
+    return BufferHandle(new Buffer(*this, m_allocator, buffer, allocation, bufferInfo.size, bufferInfo.usage, hostVisible));
 }
 
-ImageHandle Device::CreateImage(const ImageInfo& info)
+ImageHandle Device::CreateImage(const ImageDesc& info)
 {
     if(m_device == VK_NULL_HANDLE || m_allocator == nullptr || info.format == VK_FORMAT_UNDEFINED
        || info.extent.width == 0 || info.extent.height == 0 || info.usage == 0)
@@ -171,13 +180,13 @@ ImageHandle Device::CreateImage(const ImageInfo& info)
         return {};
     }
 
-    ImageHandle handle(new Image(this, m_allocator, allocation, image, info));
+    ImageHandle handle(new Image(*this, m_allocator, image, allocation, info));
     if(!handle->IsValid())
         return {};
     return handle;
 }
 
-SamplerHandle Device::CreateSampler(const SamplerInfo& info)
+SamplerHandle Device::CreateSampler(const SamplerDesc& info)
 {
     if(m_device == VK_NULL_HANDLE || info.minFilter != VK_FILTER_NEAREST || info.magFilter != VK_FILTER_NEAREST
        || info.addressModeU != VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE || info.addressModeV != VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE)
@@ -212,7 +221,7 @@ SamplerHandle Device::CreateSampler(const SamplerInfo& info)
         SPARK_LOG_ERROR("vkCreateSampler failed ({})", static_cast<int>(result));
         return {};
     }
-    return SamplerHandle(new Sampler(this, sampler));
+    return SamplerHandle(new Sampler(*this, sampler));
 }
 
 const DescriptorSetLayout* Device::RequestDescriptorSetLayout(std::span<const VkDescriptorSetLayoutBinding> bindings)
@@ -259,7 +268,7 @@ const DescriptorSetLayout* Device::RequestDescriptorSetLayout(std::span<const Vk
         return nullptr;
     }
 
-    auto entry = std::unique_ptr<DescriptorSetLayout>(new DescriptorSetLayout(this, layout, std::move(normalized)));
+    auto entry = std::unique_ptr<DescriptorSetLayout>(new DescriptorSetLayout(*this, layout, std::move(normalized)));
     const auto* created = entry.get();
     m_descriptorSetLayouts.push_back(std::move(entry));
     return created;
@@ -306,7 +315,7 @@ const PipelineLayout* Device::RequestPipelineLayout(std::span<const DescriptorSe
     }
 
     std::vector<const DescriptorSetLayout*> owners(setLayouts.begin(), setLayouts.end());
-    auto        entry   = std::unique_ptr<PipelineLayout>(new PipelineLayout(this, layout, std::move(owners)));
+    auto        entry   = std::unique_ptr<PipelineLayout>(new PipelineLayout(*this, layout, std::move(owners)));
     const auto* created = entry.get();
     m_pipelineLayouts.push_back(std::move(entry));
     return created;
@@ -355,16 +364,25 @@ DescriptorSetHandle Device::AllocateDescriptorSet(const DescriptorSetLayout& lay
         SPARK_LOG_ERROR("vkAllocateDescriptorSets failed ({})", static_cast<int>(result));
         return {};
     }
-    return DescriptorSetHandle(new DescriptorSet(this, set, m_descriptorPool, &layout));
+    return DescriptorSetHandle(new DescriptorSet(*this, set, m_descriptorPool, &layout));
 }
 
-void Device::InitFrameContexts(uint32_t frameContextCount)
+bool Device::InitFrameContexts(uint32_t frameContextCount)
 {
     m_frameContexts.clear();
+    m_frameContexts.reserve(frameContextCount);
     for(uint32_t frameContextIndex = 0; frameContextIndex < frameContextCount; ++frameContextIndex)
     {
-        m_frameContexts.emplace_back(std::make_unique<FrameContext>(this, frameContextIndex));
+        auto frame = std::make_unique<FrameContext>(this, frameContextIndex);
+        if(!frame->IsValid())
+        {
+            SPARK_LOG_ERROR("Frame context {} was not fully initialized.", frameContextIndex);
+            m_frameContexts.clear();
+            return false;
+        }
+        m_frameContexts.push_back(std::move(frame));
     }
+    return true;
 }
 
 bool Device::NextFrameContext()
@@ -388,7 +406,16 @@ SemaphoreHandle Device::RequestSemaphore(VkSemaphoreTypeKHR semaphoreType)
 {
     if(semaphoreType != VK_SEMAPHORE_TYPE_BINARY_KHR)
         return nullptr;
-    return MakeHandle<Semaphore>(m_device, semaphoreType);
+
+    const VkSemaphoreCreateInfo createInfo{.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
+    VkSemaphore                 semaphore = VK_NULL_HANDLE;
+    const VkResult              result    = vkCreateSemaphore(m_device, &createInfo, nullptr, &semaphore);
+    if(result != VK_SUCCESS)
+    {
+        SPARK_LOG_ERROR("vkCreateSemaphore failed ({})", static_cast<int>(result));
+        return {};
+    }
+    return SemaphoreHandle(new Semaphore(*this, semaphore, semaphoreType));
 }
 
 VkQueue Device::GetPresentQueue() const
@@ -411,7 +438,7 @@ bool Device::RegisterSwapchainImages(std::span<const VkImage> images, VkExtent2D
        || (usage & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) == 0)
         return false;
 
-    const ImageInfo imageInfo{
+    const ImageDesc imageInfo{
         .format = format,
         .extent = extent,
         .usage  = usage,
@@ -421,8 +448,7 @@ bool Device::RegisterSwapchainImages(std::span<const VkImage> images, VkExtent2D
     swapchainImages.reserve(images.size());
     for(auto image : images)
     {
-        auto backBuffer = MakeHandle<Image>(m_device, image, imageInfo);
-        backBuffer->SetOwner(this);
+        auto backBuffer = MakeHandle<Image>(*this, image, imageInfo);
         if(!backBuffer->IsValid())
         {
             SPARK_LOG_ERROR("Failed to create swapchain image wrapper.");
@@ -497,8 +523,11 @@ bool Device::DrainPendingAcquire()
     return true;
 }
 
-void Device::WaitIdle()
+void Device::WaitIdle() const
 {
+    if(m_device == VK_NULL_HANDLE)
+        return;
+
     VkQueue graphicsQueue = m_queueInfo.queues[static_cast<size_t>(QueueType::Graphics)];
     if(graphicsQueue != VK_NULL_HANDLE && vkQueueWaitIdle(graphicsQueue) != VK_SUCCESS)
         SPARK_LOG_ERROR("vkQueueWaitIdle failed.");
@@ -535,7 +564,7 @@ const RenderPass& Device::RequestRenderPass(const RenderPassInfo& renderPassInfo
         return *it->second;
     }
 
-    auto renderPass = std::unique_ptr<RenderPass>(new RenderPass(hash, m_device, renderPassInfo));
+    auto renderPass = std::unique_ptr<RenderPass>(new RenderPass(*this, hash, renderPassInfo));
     return *m_renderPasses.emplace(hash, std::move(renderPass)).first->second;
 }
 
@@ -544,22 +573,22 @@ const Framebuffer& Device::RequestFramebuffer(const RenderPassInfo& renderPassIn
     return m_framebufferAllocator.RequestFramebuffer(renderPassInfo);
 }
 
-const GraphicsPipeline* Device::RequestGraphicsPipeline(const RenderPassInfo& renderPassInfo, const GraphicsPipelineInfo& pipelineInfo)
+GraphicsPipelineHandle Device::RequestGraphicsPipeline(const RenderPassInfo& renderPassInfo, const GraphicsPipelineDesc& pipelineDesc)
 {
     const auto validSpirv = [](std::span<const uint32_t> spirv) { return spirv.size() >= 5 && spirv[0] == 0x07230203U; };
-    if(m_device == VK_NULL_HANDLE || !validSpirv(pipelineInfo.vertexSpirv) || !validSpirv(pipelineInfo.fragmentSpirv)
-       || pipelineInfo.vertexEntry.empty() || pipelineInfo.fragmentEntry.empty()
+    if(m_device == VK_NULL_HANDLE || !validSpirv(pipelineDesc.vertexSpirv) || !validSpirv(pipelineDesc.fragmentSpirv)
+       || pipelineDesc.vertexEntry.empty() || pipelineDesc.fragmentEntry.empty()
        || renderPassInfo.colorAttachmentCount != 1 || renderPassInfo.colorAttachments[0] == nullptr
-       || renderPassInfo.depthStencilAttachment != nullptr || pipelineInfo.topology != VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST)
+       || renderPassInfo.depthStencilAttachment != nullptr || pipelineDesc.topology != VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST)
     {
         SPARK_LOG_ERROR("Invalid graphics pipeline request.");
         return nullptr;
     }
 
-    for(const VkVertexInputAttributeDescription& attribute : pipelineInfo.vertexAttributes)
+    for(const VkVertexInputAttributeDescription& attribute : pipelineDesc.vertexAttributes)
     {
         bool hasBinding = false;
-        for(const VkVertexInputBindingDescription& binding : pipelineInfo.vertexBindings)
+        for(const VkVertexInputBindingDescription& binding : pipelineDesc.vertexBindings)
             hasBinding = hasBinding || binding.binding == attribute.binding;
         if(!hasBinding)
         {
@@ -575,7 +604,7 @@ const GraphicsPipeline* Device::RequestGraphicsPipeline(const RenderPassInfo& re
         return nullptr;
     }
 
-    const PipelineLayout* resolvedLayout = pipelineInfo.pipelineLayout;
+    const PipelineLayout* resolvedLayout = pipelineDesc.pipelineLayout;
     if(resolvedLayout == nullptr)
     {
         resolvedLayout = RequestPipelineLayout({});
@@ -589,12 +618,18 @@ const GraphicsPipeline* Device::RequestGraphicsPipeline(const RenderPassInfo& re
         return nullptr;
 
     utils::Hasher combinedHasher;
-    combinedHasher.U64(GraphicsPipeline::CalculateGraphicsPipelineHash(renderPassInfo, pipelineInfo));
+    combinedHasher.U64(GraphicsPipeline::CalculateGraphicsPipelineHash(renderPassInfo, pipelineDesc));
     combinedHasher.U64(reinterpret_cast<uint64_t>(resolvedLayout->GetLayout()));
     const utils::Hash hash = combinedHasher.GetHash();
     const auto        it   = m_graphicsPipelines.find(hash);
     if(it != m_graphicsPipelines.end())
-        return it->second.get();
+    {
+        for(const GraphicsPipelineHandle& cached : it->second)
+        {
+            if(cached->Matches(pipelineDesc, renderPassInfo, resolvedLayout->GetLayout()))
+                return cached;
+        }
+    }
 
     const RenderPass& renderPass = RequestRenderPass(renderPassInfo);
     if(renderPass.GetRenderPass() == VK_NULL_HANDLE)
@@ -602,8 +637,8 @@ const GraphicsPipeline* Device::RequestGraphicsPipeline(const RenderPassInfo& re
 
     const VkShaderModuleCreateInfo vertexModuleInfo{
         .sType    = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
-        .codeSize = pipelineInfo.vertexSpirv.size() * sizeof(uint32_t),
-        .pCode    = pipelineInfo.vertexSpirv.data(),
+        .codeSize = pipelineDesc.vertexSpirv.size() * sizeof(uint32_t),
+        .pCode    = pipelineDesc.vertexSpirv.data(),
     };
     VkShaderModule vertexModule = VK_NULL_HANDLE;
     VkResult       result       = vkCreateShaderModule(m_device, &vertexModuleInfo, nullptr, &vertexModule);
@@ -615,8 +650,8 @@ const GraphicsPipeline* Device::RequestGraphicsPipeline(const RenderPassInfo& re
 
     const VkShaderModuleCreateInfo fragmentModuleInfo{
         .sType    = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
-        .codeSize = pipelineInfo.fragmentSpirv.size() * sizeof(uint32_t),
-        .pCode    = pipelineInfo.fragmentSpirv.data(),
+        .codeSize = pipelineDesc.fragmentSpirv.size() * sizeof(uint32_t),
+        .pCode    = pipelineDesc.fragmentSpirv.data(),
     };
     VkShaderModule fragmentModule = VK_NULL_HANDLE;
     result                        = vkCreateShaderModule(m_device, &fragmentModuleInfo, nullptr, &fragmentModule);
@@ -627,8 +662,8 @@ const GraphicsPipeline* Device::RequestGraphicsPipeline(const RenderPassInfo& re
         return nullptr;
     }
 
-    const std::string                     vertexEntry(pipelineInfo.vertexEntry);
-    const std::string                     fragmentEntry(pipelineInfo.fragmentEntry);
+    const std::string                     vertexEntry(pipelineDesc.vertexEntry);
+    const std::string                     fragmentEntry(pipelineDesc.fragmentEntry);
     const VkPipelineShaderStageCreateInfo shaderStages[2]{
         {.sType  = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
          .stage  = VK_SHADER_STAGE_VERTEX_BIT,
@@ -641,14 +676,14 @@ const GraphicsPipeline* Device::RequestGraphicsPipeline(const RenderPassInfo& re
     };
     const VkPipelineVertexInputStateCreateInfo vertexInputInfo{
         .sType                           = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
-        .vertexBindingDescriptionCount   = static_cast<uint32_t>(pipelineInfo.vertexBindings.size()),
-        .pVertexBindingDescriptions      = pipelineInfo.vertexBindings.data(),
-        .vertexAttributeDescriptionCount = static_cast<uint32_t>(pipelineInfo.vertexAttributes.size()),
-        .pVertexAttributeDescriptions    = pipelineInfo.vertexAttributes.data(),
+        .vertexBindingDescriptionCount   = static_cast<uint32_t>(pipelineDesc.vertexBindings.size()),
+        .pVertexBindingDescriptions      = pipelineDesc.vertexBindings.data(),
+        .vertexAttributeDescriptionCount = static_cast<uint32_t>(pipelineDesc.vertexAttributes.size()),
+        .pVertexAttributeDescriptions    = pipelineDesc.vertexAttributes.data(),
     };
     const VkPipelineInputAssemblyStateCreateInfo inputAssemblyInfo{
         .sType                  = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO,
-        .topology               = pipelineInfo.topology,
+        .topology               = pipelineDesc.topology,
         .primitiveRestartEnable = VK_FALSE,
     };
     const VkPipelineViewportStateCreateInfo viewportInfo{
@@ -659,8 +694,8 @@ const GraphicsPipeline* Device::RequestGraphicsPipeline(const RenderPassInfo& re
     const VkPipelineRasterizationStateCreateInfo rasterizationInfo{
         .sType       = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO,
         .polygonMode = VK_POLYGON_MODE_FILL,
-        .cullMode    = pipelineInfo.cullMode,
-        .frontFace   = pipelineInfo.frontFace,
+        .cullMode    = pipelineDesc.cullMode,
+        .frontFace   = pipelineDesc.frontFace,
         .lineWidth   = 1.0F,
     };
     const VkPipelineMultisampleStateCreateInfo multisampleInfo{
@@ -713,11 +748,9 @@ const GraphicsPipeline* Device::RequestGraphicsPipeline(const RenderPassInfo& re
         return nullptr;
     }
 
-    auto newPipeline =
-        std::unique_ptr<GraphicsPipeline>(new GraphicsPipeline(this, pipeline, colorAttachmentFormat, resolvedLayout));
-    const GraphicsPipeline* created = newPipeline.get();
-    m_graphicsPipelines.emplace(hash, std::move(newPipeline));
-    return created;
+    GraphicsPipelineHandle newPipeline(new GraphicsPipeline(*this, pipeline, pipelineDesc, renderPassInfo, resolvedLayout));
+    m_graphicsPipelines[hash].push_back(newPipeline);
+    return newPipeline;
 }
 
 CommandBufferHandle Device::RequestCommandBuffer(CommandBufferType commandBufferType) const
@@ -736,7 +769,15 @@ CommandBufferHandle Device::RequestCommandBuffer(CommandBufferType commandBuffer
 
 FenceHandle Device::CreateFence()
 {
-    return MakeHandle<Fence>(m_device);
+    const VkFenceCreateInfo createInfo{.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+    VkFence                 fence  = VK_NULL_HANDLE;
+    const VkResult          result = vkCreateFence(m_device, &createInfo, nullptr, &fence);
+    if(result != VK_SUCCESS)
+    {
+        SPARK_LOG_ERROR("vkCreateFence failed ({})", static_cast<int>(result));
+        return {};
+    }
+    return FenceHandle(new Fence(*this, fence));
 }
 
 bool Device::EnqueueCommandBuffer(CommandBufferHandle& cmd)
@@ -926,12 +967,22 @@ bool Device::FlushGraphicsQueue(FenceHandle* completion)
 Device::FrameContext::FrameContext(Device* device, uint32_t frameContextIndex)
     : device(*device)
     , frameContextIndex(frameContextIndex)
-    , commandPools{CommandPool(device, device->GetQueueInfo().queueFamilyIndices[static_cast<size_t>(QueueType::Graphics)]),
-                   CommandPool(device, device->GetQueueInfo().queueFamilyIndices[static_cast<size_t>(QueueType::Compute)]),
-                   CommandPool(device, device->GetQueueInfo().queueFamilyIndices[static_cast<size_t>(QueueType::Transfer)])}
-    , fence(MakeHandle<Fence>(device->GetDevice()))
+    , commandPools{CommandPool(*device, device->GetQueueInfo().queueFamilyIndices[static_cast<size_t>(QueueType::Graphics)]),
+                   CommandPool(*device, device->GetQueueInfo().queueFamilyIndices[static_cast<size_t>(QueueType::Compute)]),
+                   CommandPool(*device, device->GetQueueInfo().queueFamilyIndices[static_cast<size_t>(QueueType::Transfer)])}
+    , fence(device->CreateFence())
     , renderAcquireSemaphore(device->RequestSemaphore(VK_SEMAPHORE_TYPE_BINARY_KHR))
 {
+}
+
+bool Device::FrameContext::IsValid() const
+{
+    for(const CommandPool& commandPool : commandPools)
+    {
+        if(!commandPool.IsValid())
+            return false;
+    }
+    return fence && fence->IsValid() && renderAcquireSemaphore && renderAcquireSemaphore->IsValid();
 }
 
 Device::FrameContext::~FrameContext()

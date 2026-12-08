@@ -1,5 +1,8 @@
 #include <array>
 #include <cstddef>
+#include <fstream>
+#include <string>
+#include <vector>
 
 #include <catch2/catch_test_macros.hpp>
 #include <volk.h>
@@ -8,7 +11,9 @@
 #include "context.h"
 #include "descriptor_set.h"
 #include "device.h"
+#include "graphics_pipeline.h"
 #include "image.h"
+#include "render_pass.h"
 #include "sampler.h"
 
 namespace {
@@ -42,21 +47,21 @@ TEST_CASE("RHI image and sampler requests reject invalid descriptions", "[rhi][r
     DeviceFixture fixture;
     Device&       device = fixture.device;
 
-    ImageInfo invalid{};
+    ImageDesc invalid{};
     CHECK_FALSE(device.CreateImage(invalid));
     invalid.format = VK_FORMAT_R8G8B8A8_UNORM;
     CHECK_FALSE(device.CreateImage(invalid));
     invalid.extent = {64, 64};
     CHECK_FALSE(device.CreateImage(invalid));
 
-    const ImageInfo valid{
+    const ImageDesc valid{
         .format = VK_FORMAT_R8G8B8A8_UNORM,
         .extent = {64, 64},
         .usage  = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
     };
     REQUIRE(device.CreateImage(valid));
 
-    SamplerInfo samplerInfo{
+    SamplerDesc samplerInfo{
         .minFilter = VK_FILTER_LINEAR,
     };
     CHECK_FALSE(device.CreateSampler(samplerInfo));
@@ -123,7 +128,7 @@ TEST_CASE("RHI combined image sampler writes are validated and frozen", "[rhi][r
     DeviceFixture fixture;
     Device&       device = fixture.device;
 
-    const ImageInfo imageInfo{
+    const ImageDesc imageInfo{
         .format = VK_FORMAT_R8G8B8A8_UNORM,
         .extent = {64, 64},
         .usage  = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
@@ -163,7 +168,7 @@ TEST_CASE("RHI buffer to image copy validates regions", "[rhi][resource]")
     });
     REQUIRE(staging);
 
-    const ImageInfo imageInfo{
+    const ImageDesc imageInfo{
         .format = VK_FORMAT_R8G8B8A8_UNORM,
         .extent = {64, 64},
         .usage  = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
@@ -189,6 +194,135 @@ TEST_CASE("RHI buffer to image copy validates regions", "[rhi][resource]")
     region.bufferOffset      = 0;
     region.imageExtent.width = 65;
     CHECK_FALSE(command->CopyBufferToImage(*staging, *image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, region));
+}
+
+TEST_CASE("RHI identical buffer descriptions create independent resources", "[rhi][resource]")
+{
+    DeviceFixture    fixture;
+    const BufferDesc desc{
+        .size       = 64,
+        .usage      = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
+        .memoryType = BufferMemoryType::HostVisible,
+    };
+
+    auto first  = fixture.device.CreateBuffer(desc);
+    auto second = fixture.device.CreateBuffer(desc);
+    REQUIRE(first);
+    REQUIRE(second);
+    CHECK(first != second);
+
+    first.Reset();
+    CHECK(second->IsValid());
+}
+
+namespace {
+
+bool ReadShader(const char* name, std::vector<uint32_t>& out)
+{
+    const std::string path = std::string(SPARK_TEST_SHADER_DIR) + name;
+    std::ifstream     stream(path, std::ios::binary);
+    if(!stream)
+        return false;
+
+    stream.seekg(0, std::ios::end);
+    const std::streamsize size = stream.tellg();
+    if(size <= 0 || size % static_cast<std::streamsize>(sizeof(uint32_t)) != 0)
+        return false;
+
+    stream.seekg(0);
+    out.resize(static_cast<size_t>(size) / sizeof(uint32_t));
+    stream.read(reinterpret_cast<char*>(out.data()), size);
+    return static_cast<bool>(stream);
+}
+
+ImageHandle CreateColorAttachment(Device& device)
+{
+    return device.CreateImage({
+        .format = VK_FORMAT_R8G8B8A8_UNORM,
+        .extent = {64, 64},
+        .usage  = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,
+    });
+}
+
+// struct HashCollisionGuard
+// {
+//     HashCollisionGuard() { GraphicsPipeline::ForceHashCollisionForTesting(true); }
+//     ~HashCollisionGuard() { GraphicsPipeline::ForceHashCollisionForTesting(false); }
+// };
+
+}  // namespace
+
+TEST_CASE("RHI equivalent graphics pipelines share one wrapper", "[rhi][resource][pipeline]")
+{
+    DeviceFixture fixture;
+    Device&       device = fixture.device;
+
+    std::vector<uint32_t> vertexSpirv;
+    std::vector<uint32_t> fragmentSpirv;
+    REQUIRE(ReadShader("triangle_VSMain.vert.spv", vertexSpirv));
+    REQUIRE(ReadShader("triangle_PSMain.frag.spv", fragmentSpirv));
+
+    auto image = CreateColorAttachment(device);
+    REQUIRE(image);
+    RenderPassInfo pass;
+    pass.colorAttachments[0]  = &image->GetView();
+    pass.colorAttachmentCount = 1;
+
+    const GraphicsPipelineDesc desc{
+        .vertexSpirv   = vertexSpirv,
+        .fragmentSpirv = fragmentSpirv,
+        .vertexEntry   = "VSMain",
+        .fragmentEntry = "PSMain",
+    };
+
+    auto first  = device.RequestGraphicsPipeline(pass, desc);
+    auto second = device.RequestGraphicsPipeline(pass, desc);
+    REQUIRE(first);
+    REQUIRE(second);
+    CHECK(first == second);
+
+    second.Reset();
+    REQUIRE(first);
+    CHECK(first->GetPipeline() != VK_NULL_HANDLE);
+}
+
+TEST_CASE("RHI graphics pipelines with equal hashes stay distinct", "[rhi][resource][pipeline]")
+{
+    DeviceFixture fixture;
+    Device&       device = fixture.device;
+    auto          image  = CreateColorAttachment(device);
+    REQUIRE(image);
+
+    RenderPassInfo pass;
+    pass.colorAttachments[0]  = &image->GetView();
+    pass.colorAttachmentCount = 1;
+
+    // Each request owns its shader storage only until it returns; cache entries must
+    // keep their own copies so later lookups never read the released spans.
+    const auto requestPipeline = [&](VkCullModeFlags cullMode) {
+        std::vector<uint32_t> vertexSpirv;
+        std::vector<uint32_t> fragmentSpirv;
+        REQUIRE(ReadShader("triangle_VSMain.vert.spv", vertexSpirv));
+        REQUIRE(ReadShader("triangle_PSMain.frag.spv", fragmentSpirv));
+        const GraphicsPipelineDesc desc{
+            .vertexSpirv   = vertexSpirv,
+            .fragmentSpirv = fragmentSpirv,
+            .vertexEntry   = "VSMain",
+            .fragmentEntry = "PSMain",
+            .cullMode      = cullMode,
+        };
+        return device.RequestGraphicsPipeline(pass, desc);
+    };
+
+    // HashCollisionGuard guard;
+    auto first  = requestPipeline(VK_CULL_MODE_NONE);
+    auto second = requestPipeline(VK_CULL_MODE_BACK_BIT);
+    REQUIRE(first);
+    REQUIRE(second);
+    CHECK(first != second);
+
+    CHECK(requestPipeline(VK_CULL_MODE_NONE) == first);
+    CHECK(requestPipeline(VK_CULL_MODE_BACK_BIT) == second);
 }
 
 }  // namespace

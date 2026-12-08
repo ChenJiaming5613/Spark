@@ -14,13 +14,13 @@
 
 namespace {
 
+using spark::rhi::BufferDesc;
 using spark::rhi::BufferHandle;
-using spark::rhi::BufferInfo;
 using spark::rhi::BufferMemoryType;
 using spark::rhi::CommandBuffer;
 using spark::rhi::Device;
 using spark::rhi::FenceHandle;
-using spark::rhi::GraphicsPipelineInfo;
+using spark::rhi::GraphicsPipelineDesc;
 using spark::rhi::SwapchainRenderPassType;
 
 struct Vertex
@@ -70,7 +70,7 @@ protected:
         auto renderPassInfo               = device.GetSwapchainRenderPassInfo(SwapchainRenderPassType::ColorOnly);
         renderPassInfo.clearColorValue[0] = VkClearColorValue{.float32 = {0.04F, 0.04F, 0.04F, 1.0F}};
 
-        const GraphicsPipelineInfo pipelineInfo{
+        const GraphicsPipelineDesc pipelineInfo{
             .vertexSpirv      = m_vertexSpirv,
             .fragmentSpirv    = m_fragmentSpirv,
             .vertexEntry      = "VSMain",
@@ -81,7 +81,7 @@ protected:
             .vertexAttributes = kVertexAttributes,
         };
 
-        const auto* pipeline = device.RequestGraphicsPipeline(renderPassInfo, pipelineInfo);
+        auto pipeline = device.RequestGraphicsPipeline(renderPassInfo, pipelineInfo);
         if(pipeline == nullptr)
             return false;
 
@@ -108,12 +108,12 @@ private:
            || !spark::utils::ReadFile("shaders/indexed_quad_PSMain.frag.spv", m_fragmentSpirv))
             return false;
 
-        m_vertexStaging = device.CreateBuffer(BufferInfo{
+        m_vertexStaging = device.CreateBuffer(BufferDesc{
             .size       = sizeof(kVertices),
             .usage      = VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
             .memoryType = BufferMemoryType::HostVisible,
         });
-        m_indexStaging  = device.CreateBuffer(BufferInfo{
+        m_indexStaging  = device.CreateBuffer(BufferDesc{
             .size       = sizeof(kIndices),
             .usage      = VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
             .memoryType = BufferMemoryType::HostVisible,
@@ -122,12 +122,12 @@ private:
            || !m_indexStaging->WriteHostData(0, std::as_bytes(std::span{kIndices})))
             return false;
 
-        m_vertexBuffer = device.CreateBuffer(BufferInfo{
+        m_vertexBuffer = device.CreateBuffer(BufferDesc{
             .size       = sizeof(kVertices),
             .usage      = VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
             .memoryType = BufferMemoryType::DeviceLocal,
         });
-        m_indexBuffer  = device.CreateBuffer(BufferInfo{
+        m_indexBuffer  = device.CreateBuffer(BufferDesc{
             .size       = sizeof(kIndices),
             .usage      = VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
             .memoryType = BufferMemoryType::DeviceLocal,

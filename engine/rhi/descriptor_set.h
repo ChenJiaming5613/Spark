@@ -28,7 +28,7 @@ public:
 private:
     friend class Device;
 
-    DescriptorSetLayout(Device* device, VkDescriptorSetLayout layout, std::vector<VkDescriptorSetLayoutBinding> bindings);
+    DescriptorSetLayout(Device& device, VkDescriptorSetLayout layout, std::vector<VkDescriptorSetLayoutBinding> bindings);
 
     Device*                                   m_device = nullptr;
     VkDescriptorSetLayout                     m_layout = VK_NULL_HANDLE;
@@ -43,9 +43,9 @@ public:
     bool                       IsValid() const { return m_layout != VK_NULL_HANDLE; }
     VkPipelineLayout           GetLayout() const { return m_layout; }
     Device*                    GetDevice() const { return m_device; }
-    const DescriptorSetLayout* GetDescriptorSetLayout(uint32_t set) const
+    const DescriptorSetLayout* GetDescriptorSetLayout(uint32_t index) const
     {
-        return set < m_setLayouts.size() ? m_setLayouts[set] : nullptr;
+        return index < m_setLayouts.size() ? m_setLayouts[index] : nullptr;
     }
     const std::vector<const DescriptorSetLayout*>& GetSetLayouts() const { return m_setLayouts; }
     bool Matches(std::span<const DescriptorSetLayout* const> setLayouts) const;
@@ -53,7 +53,7 @@ public:
 private:
     friend class Device;
 
-    PipelineLayout(Device* device, VkPipelineLayout layout, std::vector<const DescriptorSetLayout*> setLayouts);
+    PipelineLayout(Device& device, VkPipelineLayout layout, std::vector<const DescriptorSetLayout*> setLayouts);
 
     Device*                                 m_device = nullptr;
     VkPipelineLayout                        m_layout = VK_NULL_HANDLE;
@@ -84,7 +84,7 @@ private:
     friend class Device;
     friend struct DescriptorSetDeleter;
 
-    DescriptorSet(Device* device, VkDescriptorSet set, VkDescriptorPool pool, const DescriptorSetLayout* layout);
+    DescriptorSet(Device& device, VkDescriptorSet set, VkDescriptorPool pool, const DescriptorSetLayout* layout);
     void Release();
 
     Device*                    m_device = nullptr;

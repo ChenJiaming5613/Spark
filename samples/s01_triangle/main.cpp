@@ -10,7 +10,7 @@
 
 namespace {
 
-using spark::rhi::GraphicsPipelineInfo;
+using spark::rhi::GraphicsPipelineDesc;
 using spark::rhi::SwapchainRenderPassType;
 
 class TriangleSampleApp final : public spark::application::Application
@@ -30,7 +30,7 @@ protected:
         auto  pass              = device.GetSwapchainRenderPassInfo(SwapchainRenderPassType::ColorOnly);
         pass.clearColorValue[0] = VkClearColorValue{.float32 = {0.04F, 0.04F, 0.04F, 1.0F}};
 
-        const GraphicsPipelineInfo pipelineInfo{
+        const GraphicsPipelineDesc pipelineInfo{
             .vertexSpirv   = m_vertexSpirv,
             .fragmentSpirv = m_fragmentSpirv,
             .vertexEntry   = "VSMain",
@@ -38,7 +38,7 @@ protected:
             .topology      = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,
             .cullMode      = VK_CULL_MODE_NONE,
         };
-        const auto* pipeline = device.RequestGraphicsPipeline(pass, pipelineInfo);
+        auto pipeline = device.RequestGraphicsPipeline(pass, pipelineInfo);
         if(pipeline == nullptr)
             return false;
 

@@ -11,7 +11,7 @@ class Device;
 class CommandPool
 {
 public:
-    CommandPool(Device* device, uint32_t queueFamilyIndex);
+    CommandPool(Device& device, uint32_t queueFamilyIndex);
     ~CommandPool();
 
     CommandPool(CommandPool&&) noexcept;
@@ -21,6 +21,8 @@ public:
     CommandPool& operator=(const CommandPool&) = delete;
 
     CommandBufferHandle RequestCommandBuffer();
+
+    [[nodiscard]] bool IsValid() const { return m_commandPool != VK_NULL_HANDLE; }
 
     [[nodiscard]] bool Reset();
 

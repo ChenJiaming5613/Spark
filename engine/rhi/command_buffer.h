@@ -77,7 +77,7 @@ private:
     friend class Device;
     friend class CommandPool;
 
-    CommandBuffer(Device* device, VkCommandBuffer cmd);
+    CommandBuffer(Device& device, VkCommandBuffer cmd);
 
     void SetFrameId(uint64_t frameId);
     void ResetPassState();

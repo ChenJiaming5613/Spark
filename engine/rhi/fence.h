@@ -5,10 +5,11 @@
 
 namespace spark::rhi {
 
+class Device;
+
 class Fence : public IntrusivePtrEnabled<Fence, std::default_delete<Fence>, MultiThreadCounter>
 {
 public:
-    explicit Fence(VkDevice device);
     ~Fence();
 
     bool           IsValid() const { return m_fence != VK_NULL_HANDLE; }
@@ -18,8 +19,12 @@ public:
     bool ResetFence() const;
 
 private:
-    VkDevice m_device = VK_NULL_HANDLE;
-    VkFence  m_fence  = VK_NULL_HANDLE;
+    friend class Device;
+
+    Fence(Device& device, VkFence fence);
+
+    Device* m_device = nullptr;
+    VkFence m_fence  = VK_NULL_HANDLE;
 };
 
 using FenceHandle = IntrusivePtr<Fence>;

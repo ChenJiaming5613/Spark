@@ -20,7 +20,8 @@
 namespace spark::rhi {
 
 class GraphicsPipeline;
-struct GraphicsPipelineInfo;
+struct GraphicsPipelineDesc;
+using GraphicsPipelineHandle = IntrusivePtr<GraphicsPipeline>;
 
 class Device : public IntrusivePtrEnabled<Device, std::default_delete<Device>, MultiThreadCounter>
 {
@@ -30,9 +31,13 @@ public:
     Device(Device&&)            = delete;
     Device& operator=(Device&&) = delete;
 
+    // External resource Handles must be released before the Device is destroyed.
+    // The destructor waits for GPU work to finish, but does not extend Handle lifetimes.
     ~Device();
 
-    [[nodiscard]] bool SetContext(const Context& context);
+    // Binds a Context exactly once. Rebinding after success is rejected without
+    // changing existing state; a failed first attempt leaves the Device retryable.
+    bool SetContext(const Context& context);
 
     VkDevice GetDevice() const { return m_device; }
 
@@ -50,24 +55,26 @@ public:
 
     RenderPassInfo GetSwapchainRenderPassInfo(SwapchainRenderPassType type) const;
 
-    const GraphicsPipeline* RequestGraphicsPipeline(const RenderPassInfo& renderPassInfo, const GraphicsPipelineInfo& pipelineInfo);
+    GraphicsPipelineHandle RequestGraphicsPipeline(const RenderPassInfo& renderPassInfo, const GraphicsPipelineDesc& pipelineDesc);
 
     CommandBufferHandle RequestCommandBuffer(CommandBufferType commandBufferType = CommandBufferType::Generic) const;
 
     FenceHandle CreateFence();
 
-    BufferHandle CreateBuffer(const BufferInfo& bufferInfo);
+    BufferHandle CreateBuffer(const BufferDesc& bufferInfo);
 
-    [[nodiscard]] ImageHandle   CreateImage(const ImageInfo& info);
-    [[nodiscard]] SamplerHandle CreateSampler(const SamplerInfo& info);
+    ImageHandle   CreateImage(const ImageDesc& info);
+    SamplerHandle CreateSampler(const SamplerDesc& info);
 
-    [[nodiscard]] const DescriptorSetLayout* RequestDescriptorSetLayout(std::span<const VkDescriptorSetLayoutBinding> bindings);
-    [[nodiscard]] const PipelineLayout* RequestPipelineLayout(std::span<const DescriptorSetLayout* const> setLayouts);
-    [[nodiscard]] DescriptorSetHandle   AllocateDescriptorSet(const DescriptorSetLayout& layout);
+    const DescriptorSetLayout* RequestDescriptorSetLayout(std::span<const VkDescriptorSetLayoutBinding> bindings);
+    const PipelineLayout*      RequestPipelineLayout(std::span<const DescriptorSetLayout* const> setLayouts);
+    DescriptorSetHandle        AllocateDescriptorSet(const DescriptorSetLayout& layout);
 
+    // A successful enqueue moves cmd into the pending batch. If a completion fence
+    // was requested and flushing fails, this may return false after cmd was moved.
     bool Submit(CommandBufferHandle& cmd, FenceHandle* fence = nullptr);
 
-    void WaitIdle();
+    void WaitIdle() const;
 
 private:
     friend class WSI;
@@ -90,6 +97,7 @@ private:
         FrameContext& operator=(const FrameContext&) = delete;
 
         bool Begin();
+        bool IsValid() const;
 
         Device&  device;
         uint32_t frameContextIndex;
@@ -107,7 +115,7 @@ private:
         SwapchainFrameState                     swapchainFrameState = SwapchainFrameState::Idle;
     };
 
-    void InitFrameContexts(uint32_t frameContextCount);
+    bool InitFrameContexts(uint32_t frameContextCount);
 
     FrameContext& GetFrameContext() const;
 
@@ -145,9 +153,9 @@ private:
     VkDescriptorPool                                  m_descriptorPool = VK_NULL_HANDLE;
     std::vector<std::unique_ptr<DescriptorSetLayout>> m_descriptorSetLayouts;
     std::vector<std::unique_ptr<PipelineLayout>>      m_pipelineLayouts;
-    // Graphics pipeline identity is hash-only (Granite style). A 64-bit hash
-    // collision would reuse the wrong pipeline; this matches the Render Pass cache.
-    std::unordered_map<utils::Hash, std::unique_ptr<GraphicsPipeline>> m_graphicsPipelines;
+    // Hash buckets narrow candidates; every entry is then checked against its full
+    // creation description so equal hashes can hold distinct pipelines.
+    std::unordered_map<utils::Hash, std::vector<GraphicsPipelineHandle>> m_graphicsPipelines;
 };
 
 using DeviceHandle = IntrusivePtr<Device>;

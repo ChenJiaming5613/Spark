@@ -19,7 +19,7 @@ enum class BufferMemoryType : uint8_t
     DeviceLocal,
 };
 
-struct BufferInfo
+struct BufferDesc
 {
     VkDeviceSize       size       = 0;
     VkBufferUsageFlags usage      = 0;
@@ -35,22 +35,22 @@ public:
     VkBuffer           GetBuffer() const { return m_buffer; }
     VkDeviceSize       GetSize() const { return m_size; }
     VkBufferUsageFlags GetUsage() const { return m_usage; }
-    Device*            GetDevice() const { return m_owner; }
+    Device*            GetDevice() const { return m_device; }
 
-    bool WriteHostData(VkDeviceSize offset, std::span<const std::byte> data);
+    bool WriteHostData(VkDeviceSize offset, std::span<const std::byte> data) const;
 
 private:
     friend class Device;
 
-    Buffer(VmaAllocator_T* allocator, VkBuffer buffer, VmaAllocation_T* allocation, VkDeviceSize size, bool hostVisible, Device* owner, VkBufferUsageFlags usage);
+    Buffer(Device& device, VmaAllocator_T* allocator, VkBuffer buffer, VmaAllocation_T* allocation, VkDeviceSize size, VkBufferUsageFlags usage, bool hostVisible);
 
+    Device*            m_device      = nullptr;
     VmaAllocator_T*    m_allocator   = nullptr;
     VkBuffer           m_buffer      = VK_NULL_HANDLE;
     VmaAllocation_T*   m_allocation  = nullptr;
     VkDeviceSize       m_size        = 0;
-    bool               m_hostVisible = false;
-    Device*            m_owner       = nullptr;
     VkBufferUsageFlags m_usage       = 0;
+    bool               m_hostVisible = false;
 };
 
 using BufferHandle = IntrusivePtr<Buffer>;

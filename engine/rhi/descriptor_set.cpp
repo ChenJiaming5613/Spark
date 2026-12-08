@@ -9,8 +9,8 @@
 
 namespace spark::rhi {
 
-DescriptorSetLayout::DescriptorSetLayout(Device* device, VkDescriptorSetLayout layout, std::vector<VkDescriptorSetLayoutBinding> bindings)
-    : m_device(device)
+DescriptorSetLayout::DescriptorSetLayout(Device& device, VkDescriptorSetLayout layout, std::vector<VkDescriptorSetLayoutBinding> bindings)
+    : m_device(&device)
     , m_layout(layout)
     , m_bindings(std::move(bindings))
 {
@@ -50,8 +50,8 @@ const VkDescriptorSetLayoutBinding* DescriptorSetLayout::FindBinding(uint32_t bi
     return nullptr;
 }
 
-PipelineLayout::PipelineLayout(Device* device, VkPipelineLayout layout, std::vector<const DescriptorSetLayout*> setLayouts)
-    : m_device(device)
+PipelineLayout::PipelineLayout(Device& device, VkPipelineLayout layout, std::vector<const DescriptorSetLayout*> setLayouts)
+    : m_device(&device)
     , m_layout(layout)
     , m_setLayouts(std::move(setLayouts))
 {
@@ -78,8 +78,8 @@ bool PipelineLayout::Matches(std::span<const DescriptorSetLayout* const> setLayo
     return true;
 }
 
-DescriptorSet::DescriptorSet(Device* device, VkDescriptorSet set, VkDescriptorPool pool, const DescriptorSetLayout* layout)
-    : m_device(device)
+DescriptorSet::DescriptorSet(Device& device, VkDescriptorSet set, VkDescriptorPool pool, const DescriptorSetLayout* layout)
+    : m_device(&device)
     , m_set(set)
     , m_pool(pool)
     , m_layout(layout)

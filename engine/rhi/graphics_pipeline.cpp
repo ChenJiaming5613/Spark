@@ -1,30 +1,43 @@
 #include "graphics_pipeline.h"
+#include <algorithm>
+#include <string_view>
 #include "device.h"
+#include "descriptor_set.h"
 
 namespace spark::rhi {
 
-utils::Hash GraphicsPipeline::CalculateGraphicsPipelineHash(const RenderPassInfo& renderPassInfo, const GraphicsPipelineInfo& pipelineInfo)
+namespace {
+
+template <typename T>
+bool EqualData(const std::vector<T>& owned, std::span<const T> input)
+{
+    return owned.size() == input.size() && std::equal(owned.begin(), owned.end(), input.begin());
+}
+
+}  // namespace
+
+utils::Hash GraphicsPipeline::CalculateGraphicsPipelineHash(const RenderPassInfo& renderPassInfo, const GraphicsPipelineDesc& pipelineDesc)
 {
     utils::Hasher hasher;
-    hasher.Data(pipelineInfo.vertexSpirv.data(), pipelineInfo.vertexSpirv.size());
+    hasher.Data(pipelineDesc.vertexSpirv.data(), pipelineDesc.vertexSpirv.size());
     hasher.U32(0);  // Separator between the two variable-length SPIR-V blobs.
-    hasher.Data(pipelineInfo.fragmentSpirv.data(), pipelineInfo.fragmentSpirv.size());
-    hasher.U32(static_cast<uint32_t>(pipelineInfo.vertexEntry.size()));
-    hasher.Data(reinterpret_cast<const uint8_t*>(pipelineInfo.vertexEntry.data()), pipelineInfo.vertexEntry.size());
-    hasher.U32(static_cast<uint32_t>(pipelineInfo.fragmentEntry.size()));
-    hasher.Data(reinterpret_cast<const uint8_t*>(pipelineInfo.fragmentEntry.data()), pipelineInfo.fragmentEntry.size());
-    hasher.U32(static_cast<uint32_t>(pipelineInfo.topology));
-    hasher.U32(pipelineInfo.cullMode);
-    hasher.U32(static_cast<uint32_t>(pipelineInfo.frontFace));
-    hasher.U32(static_cast<uint32_t>(pipelineInfo.vertexBindings.size()));
-    for(const VkVertexInputBindingDescription& binding : pipelineInfo.vertexBindings)
+    hasher.Data(pipelineDesc.fragmentSpirv.data(), pipelineDesc.fragmentSpirv.size());
+    hasher.U32(static_cast<uint32_t>(pipelineDesc.vertexEntry.size()));
+    hasher.Data(reinterpret_cast<const uint8_t*>(pipelineDesc.vertexEntry.data()), pipelineDesc.vertexEntry.size());
+    hasher.U32(static_cast<uint32_t>(pipelineDesc.fragmentEntry.size()));
+    hasher.Data(reinterpret_cast<const uint8_t*>(pipelineDesc.fragmentEntry.data()), pipelineDesc.fragmentEntry.size());
+    hasher.U32(static_cast<uint32_t>(pipelineDesc.topology));
+    hasher.U32(pipelineDesc.cullMode);
+    hasher.U32(static_cast<uint32_t>(pipelineDesc.frontFace));
+    hasher.U32(static_cast<uint32_t>(pipelineDesc.vertexBindings.size()));
+    for(const VkVertexInputBindingDescription& binding : pipelineDesc.vertexBindings)
     {
         hasher.U32(binding.binding);
         hasher.U32(binding.stride);
         hasher.U32(static_cast<uint32_t>(binding.inputRate));
     }
-    hasher.U32(static_cast<uint32_t>(pipelineInfo.vertexAttributes.size()));
-    for(const VkVertexInputAttributeDescription& attribute : pipelineInfo.vertexAttributes)
+    hasher.U32(static_cast<uint32_t>(pipelineDesc.vertexAttributes.size()));
+    for(const VkVertexInputAttributeDescription& attribute : pipelineDesc.vertexAttributes)
     {
         hasher.U32(attribute.location);
         hasher.U32(attribute.binding);
@@ -40,12 +53,61 @@ utils::Hash GraphicsPipeline::CalculateGraphicsPipelineHash(const RenderPassInfo
     return hasher.GetHash();
 }
 
-GraphicsPipeline::GraphicsPipeline(Device* device, VkPipeline pipeline, VkFormat colorAttachmentFormat, const PipelineLayout* pipelineLayout)
-    : m_device(device)
+GraphicsPipeline::GraphicsPipeline(Device&                     device,
+                                   VkPipeline                  pipeline,
+                                   const GraphicsPipelineDesc& pipelineDesc,
+                                   const RenderPassInfo&       renderPassInfo,
+                                   const PipelineLayout*       pipelineLayout)
+    : m_device(&device)
     , m_pipeline(pipeline)
-    , m_colorAttachmentFormat(colorAttachmentFormat)
     , m_pipelineLayout(pipelineLayout)
+    , m_pipelineLayoutHandle(pipelineLayout->GetLayout())
+    , m_vertexSpirv(pipelineDesc.vertexSpirv.begin(), pipelineDesc.vertexSpirv.end())
+    , m_fragmentSpirv(pipelineDesc.fragmentSpirv.begin(), pipelineDesc.fragmentSpirv.end())
+    , m_vertexEntry(pipelineDesc.vertexEntry)
+    , m_fragmentEntry(pipelineDesc.fragmentEntry)
+    , m_topology(pipelineDesc.topology)
+    , m_cullMode(pipelineDesc.cullMode)
+    , m_frontFace(pipelineDesc.frontFace)
+    , m_vertexBindings(pipelineDesc.vertexBindings.begin(), pipelineDesc.vertexBindings.end())
+    , m_vertexAttributes(pipelineDesc.vertexAttributes.begin(), pipelineDesc.vertexAttributes.end())
+    , m_colorAttachmentFormat(renderPassInfo.colorAttachments[0]->GetImage().GetFormat())
+    , m_colorAttachmentCount(renderPassInfo.colorAttachmentCount)
+    , m_hasDepthStencil(renderPassInfo.depthStencilAttachment != nullptr)
 {
+}
+
+bool GraphicsPipeline::Matches(const GraphicsPipelineDesc& pipelineDesc, const RenderPassInfo& renderPassInfo, VkPipelineLayout layout) const
+{
+    if(m_pipelineLayoutHandle != layout || m_topology != pipelineDesc.topology || m_cullMode != pipelineDesc.cullMode
+       || m_frontFace != pipelineDesc.frontFace || std::string_view(m_vertexEntry) != pipelineDesc.vertexEntry
+       || std::string_view(m_fragmentEntry) != pipelineDesc.fragmentEntry
+       || m_colorAttachmentFormat != renderPassInfo.colorAttachments[0]->GetImage().GetFormat()
+       || m_colorAttachmentCount != renderPassInfo.colorAttachmentCount || m_sampleCount != VK_SAMPLE_COUNT_1_BIT
+       || m_hasDepthStencil != (renderPassInfo.depthStencilAttachment != nullptr))
+        return false;
+
+    if(!EqualData(m_vertexSpirv, pipelineDesc.vertexSpirv) || !EqualData(m_fragmentSpirv, pipelineDesc.fragmentSpirv)
+       || m_vertexBindings.size() != pipelineDesc.vertexBindings.size()
+       || m_vertexAttributes.size() != pipelineDesc.vertexAttributes.size())
+        return false;
+
+    for(size_t index = 0; index < m_vertexBindings.size(); ++index)
+    {
+        const VkVertexInputBindingDescription& owned = m_vertexBindings[index];
+        const VkVertexInputBindingDescription& input = pipelineDesc.vertexBindings[index];
+        if(owned.binding != input.binding || owned.stride != input.stride || owned.inputRate != input.inputRate)
+            return false;
+    }
+    for(size_t index = 0; index < m_vertexAttributes.size(); ++index)
+    {
+        const VkVertexInputAttributeDescription& owned = m_vertexAttributes[index];
+        const VkVertexInputAttributeDescription& input = pipelineDesc.vertexAttributes[index];
+        if(owned.location != input.location || owned.binding != input.binding || owned.format != input.format
+           || owned.offset != input.offset)
+            return false;
+    }
+    return true;
 }
 
 GraphicsPipeline::~GraphicsPipeline()

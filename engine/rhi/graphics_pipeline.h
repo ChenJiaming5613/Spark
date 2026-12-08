@@ -2,9 +2,12 @@
 
 #include <cstdint>
 #include <span>
+#include <string>
 #include <string_view>
+#include <vector>
 #include <volk.h>
 #include "utils/hash.h"
+#include "utils/intrusive.h"
 
 namespace spark::rhi {
 
@@ -12,7 +15,7 @@ class Device;
 class PipelineLayout;
 struct RenderPassInfo;
 
-struct GraphicsPipelineInfo
+struct GraphicsPipelineDesc
 {
     std::span<const uint32_t> vertexSpirv;
     std::span<const uint32_t> fragmentSpirv;
@@ -27,7 +30,7 @@ struct GraphicsPipelineInfo
     const PipelineLayout*                              pipelineLayout = nullptr;
 };
 
-class GraphicsPipeline
+class GraphicsPipeline : public IntrusivePtrEnabled<GraphicsPipeline, std::default_delete<GraphicsPipeline>, MultiThreadCounter>
 {
 public:
     GraphicsPipeline(const GraphicsPipeline&)            = delete;
@@ -41,17 +44,41 @@ public:
     VkFormat              GetColorAttachmentFormat() const { return m_colorAttachmentFormat; }
     const PipelineLayout* GetPipelineLayout() const { return m_pipelineLayout; }
 
-    static utils::Hash CalculateGraphicsPipelineHash(const RenderPassInfo& renderPassInfo, const GraphicsPipelineInfo& pipelineInfo);
+    static utils::Hash CalculateGraphicsPipelineHash(const RenderPassInfo& renderPassInfo, const GraphicsPipelineDesc& pipelineDesc);
 
 private:
     friend class Device;
 
-    GraphicsPipeline(Device* device, VkPipeline pipeline, VkFormat colorAttachmentFormat, const PipelineLayout* pipelineLayout);
+    GraphicsPipeline(Device&                     device,
+                     VkPipeline                  pipeline,
+                     const GraphicsPipelineDesc& pipelineDesc,
+                     const RenderPassInfo&       renderPassInfo,
+                     const PipelineLayout*       pipelineLayout);
 
-    Device*               m_device                = nullptr;
-    VkPipeline            m_pipeline              = VK_NULL_HANDLE;
+    bool Matches(const GraphicsPipelineDesc& pipelineDesc, const RenderPassInfo& renderPassInfo, VkPipelineLayout layout) const;
+
+    Device*               m_device               = nullptr;
+    VkPipeline            m_pipeline             = VK_NULL_HANDLE;
+    const PipelineLayout* m_pipelineLayout       = nullptr;
+    VkPipelineLayout      m_pipelineLayoutHandle = VK_NULL_HANDLE;
+
+    std::vector<uint32_t> m_vertexSpirv;
+    std::vector<uint32_t> m_fragmentSpirv;
+    std::string           m_vertexEntry;
+    std::string           m_fragmentEntry;
+    VkPrimitiveTopology   m_topology  = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+    VkCullModeFlags       m_cullMode  = VK_CULL_MODE_NONE;
+    VkFrontFace           m_frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
+
+    std::vector<VkVertexInputBindingDescription>   m_vertexBindings;
+    std::vector<VkVertexInputAttributeDescription> m_vertexAttributes;
+
     VkFormat              m_colorAttachmentFormat = VK_FORMAT_UNDEFINED;
-    const PipelineLayout* m_pipelineLayout        = nullptr;
+    uint32_t              m_colorAttachmentCount  = 0;
+    VkSampleCountFlagBits m_sampleCount           = VK_SAMPLE_COUNT_1_BIT;
+    bool                  m_hasDepthStencil       = false;
 };
+
+using GraphicsPipelineHandle = IntrusivePtr<GraphicsPipeline>;
 
 }  // namespace spark::rhi

@@ -48,12 +48,12 @@ add_subdirectory(third_party/vma "${CMAKE_BINARY_DIR}/third_party/vma" EXCLUDE_F
 
 add_subdirectory(engine)
 
-if (WIN32 AND BUILD_TESTING)
-    add_subdirectory(tests)
-endif ()
-
 add_subdirectory(samples/s00_clear)
 add_subdirectory(samples/s01_triangle)
 add_subdirectory(samples/s02_indexed_quad)
 add_subdirectory(samples/s03_textured_quad)
 add_subdirectory(samples/sandbox)
+
+if (WIN32 AND BUILD_TESTING)
+    add_subdirectory(tests)
+endif ()

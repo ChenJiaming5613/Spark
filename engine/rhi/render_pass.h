@@ -19,7 +19,6 @@ enum class RenderPassDepthStencilOps : std::uint8_t
 };
 using RenderPassDepthStencilOpFlags = uint32_t;
 
-class Device;
 class ImageView;
 
 struct RenderPassInfo
@@ -52,12 +51,12 @@ public:
 private:
     friend class Device;
 
-    RenderPass(utils::Hash hash, VkDevice device, const RenderPassInfo& renderPassInfo);
+    RenderPass(Device& device, utils::Hash hash, const RenderPassInfo& renderPassInfo);
     static void DeriveAttachment(const RenderPassInfo&                                         renderPassInfo,
                                  std::array<VkAttachmentDescription, MaxColorAttachmentCount>& colorAttachments,
                                  VkAttachmentDescription&                                      depthStencilAttachment);
 
-    VkDevice     m_device     = VK_NULL_HANDLE;
+    Device*      m_device     = nullptr;
     VkRenderPass m_renderPass = VK_NULL_HANDLE;
 };
 
@@ -79,9 +78,9 @@ public:
 private:
     friend class FramebufferAllocator;
 
-    Framebuffer(VkDevice device, const RenderPass& renderPass, const RenderPassInfo& renderPassInfo);
+    Framebuffer(Device& device, const RenderPass& renderPass, const RenderPassInfo& renderPassInfo);
 
-    VkDevice          m_device      = VK_NULL_HANDLE;
+    Device*           m_device      = nullptr;
     VkFramebuffer     m_framebuffer = VK_NULL_HANDLE;
     const RenderPass& m_renderPass;
     RenderPassInfo    m_renderPassInfo;

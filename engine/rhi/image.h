@@ -11,7 +11,7 @@ namespace spark::rhi {
 class Device;
 class Image;
 
-struct ImageInfo
+struct ImageDesc
 {
     VkFormat          format = VK_FORMAT_UNDEFINED;
     VkExtent2D        extent = {};
@@ -21,18 +21,18 @@ struct ImageInfo
 class ImageView : public IntrusivePtrEnabled<ImageView, std::default_delete<ImageView>, MultiThreadCounter>
 {
 public:
-    ImageView(VkDevice device, VkImage image, VkFormat format, Image* imageOwner);
+    ImageView(Device& device, VkImage image, VkFormat format, Image* imageOwner);
     ~ImageView();
 
-    bool         IsValid() const { return m_view != VK_NULL_HANDLE; }
-    VkImageView  GetView() const { return m_view; }
+    bool         IsValid() const { return m_imageView != VK_NULL_HANDLE; }
+    VkImageView  GetView() const { return m_imageView; }
     const Image& GetImage() const { return *m_image; }
     Device*      GetDevice() const;
 
 private:
-    VkDevice     m_device = VK_NULL_HANDLE;
-    const Image* m_image  = nullptr;
-    VkImageView  m_view   = VK_NULL_HANDLE;
+    Device*      m_device    = nullptr;
+    const Image* m_image     = nullptr;
+    VkImageView  m_imageView = VK_NULL_HANDLE;
 };
 
 using ImageViewHandle = IntrusivePtr<ImageView>;
@@ -40,7 +40,7 @@ using ImageViewHandle = IntrusivePtr<ImageView>;
 class Image : public IntrusivePtrEnabled<Image, std::default_delete<Image>, MultiThreadCounter>
 {
 public:
-    Image(VkDevice device, VkImage externalImage, const ImageInfo& info);
+    Image(Device& device, VkImage externalImage, const ImageDesc& info);
     ~Image();
 
     bool              IsValid() const;
@@ -48,24 +48,22 @@ public:
     VkFormat          GetFormat() const { return m_format; }
     VkExtent2D        GetExtent() const { return m_extent; }
     VkImageUsageFlags GetUsage() const { return m_usage; }
-    Device*           GetDevice() const { return m_owner; }
+    Device*           GetDevice() const { return m_device; }
     const ImageView&  GetView() const { return *m_view; }
 
 private:
     friend class Device;
 
-    Image(Device* owner, VmaAllocator_T* allocator, VmaAllocation_T* allocation, VkImage image, const ImageInfo& info);
-    void SetOwner(Device* owner) { m_owner = owner; }
+    Image(Device& device, VmaAllocator_T* allocator, VkImage image, VmaAllocation_T* allocation, const ImageDesc& info);
 
-    Device*           m_owner           = nullptr;
-    VkDevice          m_device          = VK_NULL_HANDLE;
+    Device*           m_device          = nullptr;
+    VmaAllocator_T*   m_allocator       = nullptr;
     VkImage           m_image           = VK_NULL_HANDLE;
+    VmaAllocation_T*  m_allocation      = nullptr;
     bool              m_isExternalImage = false;
     VkFormat          m_format          = VK_FORMAT_UNDEFINED;
-    VkExtent2D        m_extent{};
-    VkImageUsageFlags m_usage      = 0;
-    VmaAllocator_T*   m_allocator  = nullptr;
-    VmaAllocation_T*  m_allocation = nullptr;
+    VkExtent2D        m_extent          = {};
+    VkImageUsageFlags m_usage           = 0;
     ImageViewHandle   m_view;
 };
 

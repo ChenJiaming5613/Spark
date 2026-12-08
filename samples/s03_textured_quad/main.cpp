@@ -128,7 +128,7 @@ protected:
         auto pass               = device.GetSwapchainRenderPassInfo(rhi::SwapchainRenderPassType::ColorOnly);
         pass.clearColorValue[0] = VkClearColorValue{.float32 = {0.04F, 0.04F, 0.04F, 1.0F}};
 
-        const rhi::GraphicsPipelineInfo pipelineInfo{
+        const rhi::GraphicsPipelineDesc pipelineInfo{
             .vertexSpirv      = m_vertexSpirv,
             .fragmentSpirv    = m_fragmentSpirv,
             .vertexEntry      = "VSMain",
@@ -140,7 +140,7 @@ protected:
             .pipelineLayout   = m_pipelineLayout,
         };
 
-        const auto* pipeline = device.RequestGraphicsPipeline(pass, pipelineInfo);
+        auto pipeline = device.RequestGraphicsPipeline(pass, pipelineInfo);
         if(!pipeline)
             return false;
 

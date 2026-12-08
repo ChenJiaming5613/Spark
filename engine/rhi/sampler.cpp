@@ -3,8 +3,8 @@
 
 namespace spark::rhi {
 
-Sampler::Sampler(Device* device, VkSampler sampler)
-    : m_device(device)
+Sampler::Sampler(Device& device, VkSampler sampler)
+    : m_device(&device)
     , m_sampler(sampler)
 {
 }

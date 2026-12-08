@@ -1,5 +1,5 @@
 #include "semaphore.h"
-#include "utils/log.h"
+#include "device.h"
 
 namespace spark::rhi {
 
@@ -8,22 +8,18 @@ void SemaphoreDeleter::operator()(Semaphore* semaphore)
     delete semaphore;
 }
 
-Semaphore::Semaphore(VkDevice device, VkSemaphoreTypeKHR semaphoreType)
-    : m_device(device)
+Semaphore::Semaphore(Device& device, VkSemaphore semaphore, VkSemaphoreTypeKHR semaphoreType)
+    : m_device(&device)
+    , m_semaphore(semaphore)
     , m_semaphoreType(semaphoreType)
 {
-    VkSemaphoreCreateInfo createInfo{.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
-    if(vkCreateSemaphore(m_device, &createInfo, nullptr, &m_semaphore) != VK_SUCCESS)
-    {
-        SPARK_LOG_ERROR("vkCreateSemaphore failed.");
-    }
 }
 
 Semaphore::~Semaphore()
 {
-    if(m_device != VK_NULL_HANDLE && m_semaphore != VK_NULL_HANDLE)
+    if(m_device != nullptr && m_semaphore != VK_NULL_HANDLE)
     {
-        vkDestroySemaphore(m_device, m_semaphore, nullptr);
+        vkDestroySemaphore(m_device->GetDevice(), m_semaphore, nullptr);
     }
 }
 
