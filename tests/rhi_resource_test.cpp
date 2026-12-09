@@ -70,6 +70,79 @@ TEST_CASE("RHI image and sampler requests reject invalid descriptions", "[rhi][r
     REQUIRE(device.CreateSampler(samplerInfo));
 }
 
+TEST_CASE("RHI image creation follows requested usage features", "[rhi][resource]")
+{
+    DeviceFixture fixture;
+    Device&       device = fixture.device;
+
+    const ImageDesc colorAttachment{
+        .format = VK_FORMAT_R8G8B8A8_UNORM,
+        .extent = {64, 64},
+        .usage  = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,
+    };
+    REQUIRE(device.CreateImage(colorAttachment));
+
+    const ImageDesc colorAttachmentAndSampled{
+        .format = VK_FORMAT_R8G8B8A8_UNORM,
+        .extent = {64, 64},
+        .usage  = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+    };
+    REQUIRE(device.CreateImage(colorAttachmentAndSampled));
+}
+
+TEST_CASE("RHI render pass accepts a normal color attachment", "[rhi][resource]")
+{
+    DeviceFixture fixture;
+    Device&       device = fixture.device;
+    REQUIRE(device.NextFrameContext());
+
+    const ImageDesc colorAttachment{
+        .format = VK_FORMAT_R8G8B8A8_UNORM,
+        .extent = {64, 64},
+        .usage  = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,
+    };
+    const ImageDesc sampledOnly{
+        .format = VK_FORMAT_R8G8B8A8_UNORM,
+        .extent = {64, 64},
+        .usage  = VK_IMAGE_USAGE_SAMPLED_BIT,
+    };
+    auto image   = device.CreateImage(colorAttachment);
+    auto texture = device.CreateImage(sampledOnly);
+    REQUIRE(image);
+    REQUIRE(texture);
+
+    auto cmd = device.AllocateCommandBuffer();
+    REQUIRE(cmd);
+    REQUIRE(cmd->ImageBarrier(*image, {
+                                          .srcStageMask     = VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+                                          .dstStageMask     = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                                          .dstAccessMask    = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+                                          .newLayout        = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                                          .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1},
+                                      }));
+
+    RenderPassInfo pass{};
+    pass.colorAttachmentCount     = 1;
+    pass.colorAttachments[0]      = &image->GetView();
+    pass.colorAttachmentClearMask = 1;
+    pass.colorAttachmentStoreMask = 1;
+    pass.renderArea.extent        = {64, 64};
+    CHECK(cmd->BeginRenderPass(pass));
+    cmd->EndRenderPass();
+
+    auto wrongAreaCmd = device.AllocateCommandBuffer();
+    REQUIRE(wrongAreaCmd);
+    RenderPassInfo wrongArea    = pass;
+    wrongArea.renderArea.extent = {32, 32};
+    CHECK_FALSE(wrongAreaCmd->BeginRenderPass(wrongArea));
+
+    auto wrongViewCmd = device.AllocateCommandBuffer();
+    REQUIRE(wrongViewCmd);
+    RenderPassInfo wrongView      = pass;
+    wrongView.colorAttachments[0] = &texture->GetView();
+    CHECK_FALSE(wrongViewCmd->BeginRenderPass(wrongView));
+}
+
 TEST_CASE("RHI descriptor set layout caching rejects invalid bindings", "[rhi][resource]")
 {
     DeviceFixture fixture;

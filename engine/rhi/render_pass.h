@@ -60,6 +60,18 @@ private:
     VkRenderPass m_renderPass = VK_NULL_HANDLE;
 };
 
+struct FramebufferKey
+{
+    utils::Hash                                   renderPassHash     = 0;
+    uint32_t                                      width              = 0;
+    uint32_t                                      height             = 0;
+    uint32_t                                      colorCount         = 0;
+    std::array<uint64_t, MaxColorAttachmentCount> colorViewIds       = {};
+    uint64_t                                      depthStencilViewId = 0;
+
+    bool operator==(const FramebufferKey&) const = default;
+};
+
 class Framebuffer
 {
 public:
@@ -71,21 +83,17 @@ public:
 
     VkFramebuffer         GetFramebuffer() const { return m_framebuffer; }
     const RenderPass&     GetCompatibleRenderPass() const { return m_renderPass; }
-    const RenderPassInfo& GetRenderPassInfo() const { return m_renderPassInfo; }
-    uint32_t              GetWidth() const { return m_width; }
-    uint32_t              GetHeight() const { return m_height; }
+    const FramebufferKey& GetKey() const { return m_key; }
 
 private:
     friend class FramebufferAllocator;
 
-    Framebuffer(Device& device, const RenderPass& renderPass, const RenderPassInfo& renderPassInfo);
+    Framebuffer(Device& device, const RenderPass& renderPass, const RenderPassInfo& renderPassInfo, const FramebufferKey& key);
 
     Device*           m_device      = nullptr;
     VkFramebuffer     m_framebuffer = VK_NULL_HANDLE;
     const RenderPass& m_renderPass;
-    RenderPassInfo    m_renderPassInfo;
-    uint32_t          m_width  = 0;
-    uint32_t          m_height = 0;
+    FramebufferKey    m_key;
 };
 
 class FramebufferAllocator

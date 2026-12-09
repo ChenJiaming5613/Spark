@@ -136,9 +136,14 @@ ImageHandle Device::CreateImage(const ImageDesc& info)
 
     VkFormatProperties formatProperties{};
     vkGetPhysicalDeviceFormatProperties(m_physicalDevice, info.format, &formatProperties);
-    if((formatProperties.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT) == 0)
+    VkFormatFeatureFlags requiredFeatures = 0;
+    if((info.usage & VK_IMAGE_USAGE_SAMPLED_BIT) != 0)
+        requiredFeatures |= VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT;
+    if((info.usage & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) != 0)
+        requiredFeatures |= VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT;
+    if((formatProperties.optimalTilingFeatures & requiredFeatures) != requiredFeatures)
     {
-        SPARK_LOG_ERROR("Image format does not support sampled optimal tiling.");
+        SPARK_LOG_ERROR("Image format does not support the requested optimal tiling features.");
         return {};
     }
 
@@ -435,11 +440,11 @@ SemaphoreHandle Device::GetRenderAcquireSemaphore()
     return GetFrameContext().renderAcquireSemaphore;
 }
 
-bool Device::RegisterSwapchainImages(std::span<const VkImage> images, VkExtent2D extent, VkFormat format, VkImageUsageFlags usage)
+bool Device::RegisterSwapchainImages(std::span<const VkImage> images, VkExtent2D extent, VkFormat format, VkImageUsageFlags usage, VkImageLayout swapchainLayout)
 {
     SPARK_ASSERT(m_swapchainImages.empty());
     if(images.empty() || extent.width == 0 || extent.height == 0 || format == VK_FORMAT_UNDEFINED
-       || (usage & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) == 0)
+       || (usage & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) == 0 || swapchainLayout == VK_IMAGE_LAYOUT_UNDEFINED)
         return false;
 
     const ImageDesc imageInfo{
@@ -453,6 +458,7 @@ bool Device::RegisterSwapchainImages(std::span<const VkImage> images, VkExtent2D
     for(auto image : images)
     {
         auto backBuffer = MakeHandle<Image>(*this, image, imageInfo);
+        backBuffer->SetSwapchainLayout(swapchainLayout);
         if(!backBuffer->IsValid())
         {
             SPARK_LOG_ERROR("Failed to create swapchain image wrapper.");
@@ -475,6 +481,11 @@ void Device::UnregisterSwapchainImages()
     }
     m_framebufferAllocator.Clear();
     m_swapchainImages.clear();
+}
+
+uint64_t Device::AllocateImageViewId()
+{
+    return m_nextImageViewId++;
 }
 
 void Device::SetSwapchainImageIndex(uint32_t index)
@@ -601,7 +612,15 @@ GraphicsPipelineHandle Device::RequestGraphicsPipeline(const RenderPassInfo& ren
         }
     }
 
-    const VkFormat colorAttachmentFormat = renderPassInfo.colorAttachments[0]->GetImage().GetFormat();
+    const ImageView& attachmentView = *renderPassInfo.colorAttachments[0];
+    if(!attachmentView.IsValid() || attachmentView.GetDevice() != this
+       || (attachmentView.GetImage().GetUsage() & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) == 0)
+    {
+        SPARK_LOG_ERROR("Color attachment is invalid or unusable for graphics pipeline rendering.");
+        return nullptr;
+    }
+
+    const VkFormat colorAttachmentFormat = attachmentView.GetImage().GetFormat();
     if(colorAttachmentFormat == VK_FORMAT_UNDEFINED)
     {
         SPARK_LOG_ERROR("Invalid color attachment format for graphics pipeline.");

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <volk.h>
 #include "utils/intrusive.h"
 
@@ -10,6 +11,8 @@ namespace spark::rhi {
 
 class Device;
 class Image;
+class CommandBuffer;
+class RenderPass;
 
 struct ImageDesc
 {
@@ -28,11 +31,13 @@ public:
     VkImageView  GetView() const { return m_imageView; }
     const Image& GetImage() const { return *m_image; }
     Device*      GetDevice() const;
+    uint64_t     GetId() const { return m_imageViewId; }
 
 private:
-    Device*      m_device    = nullptr;
-    const Image* m_image     = nullptr;
-    VkImageView  m_imageView = VK_NULL_HANDLE;
+    Device*        m_device    = nullptr;
+    const Image*   m_image     = nullptr;
+    VkImageView    m_imageView = VK_NULL_HANDLE;
+    const uint64_t m_imageViewId;
 };
 
 using ImageViewHandle = IntrusivePtr<ImageView>;
@@ -52,7 +57,13 @@ public:
     const ImageView&  GetView() const { return *m_view; }
 
 private:
+    friend class CommandBuffer;
     friend class Device;
+    friend class RenderPass;
+
+    bool          IsSwapchainImage() const { return m_swapchainLayout != VK_IMAGE_LAYOUT_UNDEFINED; }
+    VkImageLayout GetSwapchainLayout() const { return m_swapchainLayout; }
+    void          SetSwapchainLayout(VkImageLayout layout) { m_swapchainLayout = layout; }
 
     Image(Device& device, VmaAllocator_T* allocator, VkImage image, VmaAllocation_T* allocation, const ImageDesc& info);
 
@@ -61,6 +72,7 @@ private:
     VkImage           m_image           = VK_NULL_HANDLE;
     VmaAllocation_T*  m_allocation      = nullptr;
     bool              m_isExternalImage = false;
+    VkImageLayout     m_swapchainLayout = VK_IMAGE_LAYOUT_UNDEFINED;
     VkFormat          m_format          = VK_FORMAT_UNDEFINED;
     VkExtent2D        m_extent          = {};
     VkImageUsageFlags m_usage           = 0;

@@ -72,10 +72,12 @@ public:
 
     void WaitIdle() const;
 
+    uint64_t AllocateImageViewId();
+
 private:
-    friend class WSI;
     friend class CommandBuffer;
     friend class FramebufferAllocator;
+    friend class WSI;
 
     enum class SwapchainFrameState : uint8_t
     {
@@ -115,7 +117,7 @@ private:
 
     FrameContext& GetFrameContext() const;
 
-    bool RegisterSwapchainImages(std::span<const VkImage> images, VkExtent2D extent, VkFormat format, VkImageUsageFlags usage);
+    bool RegisterSwapchainImages(std::span<const VkImage> images, VkExtent2D extent, VkFormat format, VkImageUsageFlags usage, VkImageLayout swapchainLayout);
     void               UnregisterSwapchainImages();
     SemaphoreHandle    GetRenderAcquireSemaphore();
     void               SetSwapchainImageIndex(uint32_t index);
@@ -144,7 +146,8 @@ private:
     // would reuse the wrong pass; add a full key comparison if that becomes a concern.
     std::unordered_map<utils::Hash, std::unique_ptr<RenderPass>> m_renderPasses;
     FramebufferAllocator                                         m_framebufferAllocator;
-    uint64_t                                                     m_frameId = 0;
+    uint64_t                                                     m_frameId         = 0;
+    uint64_t                                                     m_nextImageViewId = 1;
 
     VkDescriptorPool                                  m_descriptorPool = VK_NULL_HANDLE;
     std::vector<std::unique_ptr<DescriptorSetLayout>> m_descriptorSetLayouts;

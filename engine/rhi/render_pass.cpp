@@ -28,26 +28,42 @@ void RenderPass::DeriveAttachment(const RenderPassInfo&                         
     for(uint32_t i = 0; i < colorCount; ++i)
     {
         SPARK_ASSERT(renderPassInfo.colorAttachments[i] != nullptr);
-        const uint32_t bit  = 1U << i;
-        const bool     load = (renderPassInfo.colorAttachmentLoadMask & bit) != 0;
+        const auto&    image     = renderPassInfo.colorAttachments[i]->GetImage();
+        const uint32_t bit       = 1U << i;
+        const bool     clearMask = (renderPassInfo.colorAttachmentClearMask & bit) != 0;
+        const bool     loadMask  = (renderPassInfo.colorAttachmentLoadMask & bit) != 0;
+        const bool     storeMask = (renderPassInfo.colorAttachmentStoreMask & bit) != 0;
 
         auto& attachment   = colorAttachments[i];
         attachment         = {};
-        attachment.format  = renderPassInfo.colorAttachments[i]->GetImage().GetFormat();
+        attachment.format  = image.GetFormat();
         attachment.samples = VK_SAMPLE_COUNT_1_BIT;
-        attachment.loadOp  = (renderPassInfo.colorAttachmentClearMask & bit) != 0 ?
-                                 VK_ATTACHMENT_LOAD_OP_CLEAR :
-                                 (load ? VK_ATTACHMENT_LOAD_OP_LOAD : VK_ATTACHMENT_LOAD_OP_DONT_CARE);
-        attachment.storeOp = (renderPassInfo.colorAttachmentStoreMask & bit) != 0 ? VK_ATTACHMENT_STORE_OP_STORE :
-                                                                                    VK_ATTACHMENT_STORE_OP_DONT_CARE;
+        if(clearMask)
+            attachment.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+        else if(loadMask)
+            attachment.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+        else
+            attachment.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+        attachment.storeOp        = storeMask ? VK_ATTACHMENT_STORE_OP_STORE : VK_ATTACHMENT_STORE_OP_DONT_CARE;
         attachment.stencilLoadOp  = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
         attachment.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
-        // 当前 Image 只表示交换链图像；LOAD 需要保留 acquired image 的内容。
-        attachment.initialLayout = load ? VK_IMAGE_LAYOUT_PRESENT_SRC_KHR : VK_IMAGE_LAYOUT_UNDEFINED;
-        attachment.finalLayout   = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+        if(image.IsSwapchainImage())
+        {
+            const VkImageLayout swapchainLayout = image.GetSwapchainLayout();
+            attachment.initialLayout            = loadMask ? swapchainLayout : VK_IMAGE_LAYOUT_UNDEFINED;
+            attachment.finalLayout              = swapchainLayout;
+        }
+        else
+        {
+            attachment.initialLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+            attachment.finalLayout   = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+        }
     }
+
     for(uint32_t i = colorCount; i < MaxColorAttachmentCount; ++i)
+    {
         colorAttachments[i] = {};
+    }
 
     depthStencilAttachment                = {};
     depthStencilAttachment.samples        = VK_SAMPLE_COUNT_1_BIT;
@@ -151,6 +167,7 @@ RenderPass::RenderPass(Device& device, utils::Hash hash, const RenderPassInfo& r
     dependency.srcSubpass    = VK_SUBPASS_EXTERNAL;
     dependency.dstSubpass    = 0;
     dependency.srcStageMask  = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+    dependency.srcAccessMask = 0;
     dependency.dstStageMask  = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
     dependency.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
     if(hasDepthStencil)
@@ -182,18 +199,15 @@ RenderPass::~RenderPass()
     }
 }
 
-Framebuffer::Framebuffer(Device& device, const RenderPass& renderPass, const RenderPassInfo& renderPassInfo)
+Framebuffer::Framebuffer(Device& device, const RenderPass& renderPass, const RenderPassInfo& renderPassInfo, const FramebufferKey& key)
     : m_device(&device)
     , m_renderPass(renderPass)
-    , m_renderPassInfo(renderPassInfo)
+    , m_key(key)
 {
     if(renderPass.GetRenderPass() == VK_NULL_HANDLE)
         return;
 
     const uint32_t colorCount = renderPassInfo.colorAttachmentCount;
-    const auto     extent     = renderPassInfo.colorAttachments[0]->GetImage().GetExtent();
-    m_width                   = extent.width;
-    m_height                  = extent.height;
 
     VkImageView views[MaxColorAttachmentCount + 1]{};
     for(uint32_t i = 0; i < colorCount; ++i)
@@ -206,8 +220,8 @@ Framebuffer::Framebuffer(Device& device, const RenderPass& renderPass, const Ren
     createInfo.renderPass      = renderPass.GetRenderPass();
     createInfo.attachmentCount = viewCount;
     createInfo.pAttachments    = views;
-    createInfo.width           = m_width;
-    createInfo.height          = m_height;
+    createInfo.width           = key.width;
+    createInfo.height          = key.height;
     createInfo.layers          = 1;
 
     if(vkCreateFramebuffer(m_device->GetDevice(), &createInfo, nullptr, &m_framebuffer) != VK_SUCCESS)
@@ -233,26 +247,26 @@ const Framebuffer& FramebufferAllocator::RequestFramebuffer(const RenderPassInfo
 {
     const RenderPass& renderPass = m_device.RequestRenderPass(renderPassInfo);
 
-    const uint32_t colorCount = renderPassInfo.colorAttachmentCount;
-    const auto     extent     = renderPassInfo.colorAttachments[0]->GetImage().GetExtent();
+    FramebufferKey key{};
+    key.renderPassHash = renderPass.GetHash();
+    const auto extent  = renderPassInfo.colorAttachments[0]->GetImage().GetExtent();
+    key.width          = extent.width;
+    key.height         = extent.height;
+    key.colorCount     = renderPassInfo.colorAttachmentCount;
+    for(uint32_t i = 0; i < key.colorCount; ++i)
+        key.colorViewIds[i] = renderPassInfo.colorAttachments[i]->GetId();
+    if(renderPassInfo.depthStencilAttachment != nullptr)
+        key.depthStencilViewId = renderPassInfo.depthStencilAttachment->GetId();
+
     for(const auto& framebuffer : m_framebuffers)
     {
-        const RenderPassInfo& cached = framebuffer->GetRenderPassInfo();
-        if(&framebuffer->GetCompatibleRenderPass() != &renderPass || cached.colorAttachmentCount != colorCount
-           || cached.depthStencilAttachment != renderPassInfo.depthStencilAttachment
-           || framebuffer->GetWidth() != extent.width || framebuffer->GetHeight() != extent.height)
-        {
+        if(framebuffer->GetFramebuffer() == VK_NULL_HANDLE)
             continue;
-        }
-
-        bool sameAttachments = true;
-        for(uint32_t i = 0; i < colorCount; ++i)
-            sameAttachments = sameAttachments && cached.colorAttachments[i] == renderPassInfo.colorAttachments[i];
-        if(sameAttachments)
+        if(framebuffer->GetKey() == key)
             return *framebuffer;
     }
 
-    auto framebuffer = std::unique_ptr<Framebuffer>(new Framebuffer(m_device, renderPass, renderPassInfo));
+    auto framebuffer = std::unique_ptr<Framebuffer>(new Framebuffer(m_device, renderPass, renderPassInfo, key));
     m_framebuffers.push_back(std::move(framebuffer));
     return *m_framebuffers.back();
 }

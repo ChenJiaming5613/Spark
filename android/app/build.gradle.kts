@@ -92,6 +92,18 @@ android {
 
             buildConfigField("String", "NATIVE_LIB_NAME", "\"spark_s03_textured_quad\"")
         }
+        create("spark_s04_render_to_texture") {
+            dimension = "sample"
+
+            externalNativeBuild {
+                cmake {
+                    targets += "spark_s04_render_to_texture"
+                    arguments += "-DSPARK_ANDROID_FLAVOR=spark_s04_render_to_texture"
+                }
+            }
+
+            buildConfigField("String", "NATIVE_LIB_NAME", "\"spark_s04_render_to_texture\"")
+        }
     }
 
     buildFeatures {
@@ -107,6 +119,9 @@ android {
         }
         getByName("spark_s03_textured_quad") {
             assets.directories.add("build/generated/spark_s03_textured_quad_assets")
+        }
+        getByName("spark_s04_render_to_texture") {
+            assets.directories.add("build/generated/spark_s04_render_to_texture_assets")
         }
     }
 }
@@ -125,6 +140,14 @@ tasks.matching { task ->
 }.configureEach {
     val buildType = if (name.contains("Release")) "Release" else "Debug"
     dependsOn("externalNativeBuildSpark_s03_textured_quad$buildType")
+}
+
+tasks.matching { task ->
+    task.name.startsWith("mergeSpark_s04_render_to_texture") && task.name.endsWith("Assets")
+        && !task.name.contains("AndroidTest")
+}.configureEach {
+    val buildType = if (name.contains("Release")) "Release" else "Debug"
+    dependsOn("externalNativeBuildSpark_s04_render_to_texture$buildType")
 }
 
 dependencies {

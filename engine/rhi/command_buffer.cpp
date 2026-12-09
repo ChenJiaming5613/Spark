@@ -84,10 +84,9 @@ bool CommandBuffer::End()
 bool CommandBuffer::BeginRenderPass(const RenderPassInfo& renderPassInfo, VkSubpassContents subPassContents)
 {
     ResetPassState();
-    if(m_device == nullptr || m_renderPassOpen || m_frameId != m_device->GetFrameId()
-       || m_device->GetFrameContext().swapchainFrameState != Device::SwapchainFrameState::AcquirePending)
+    if(m_device == nullptr || !m_recording || m_renderPassOpen || m_frameId != m_device->GetFrameId())
     {
-        SPARK_LOG_ERROR("Invalid command buffer or missing swapchain synchronization.");
+        SPARK_LOG_ERROR("Command buffer is not recording the current frame.");
         return Fail();
     }
 
@@ -111,18 +110,31 @@ bool CommandBuffer::BeginRenderPass(const RenderPassInfo& renderPassInfo, VkSubp
     bool hasSwapchainAttachment = false;
     for(uint32_t i = 0; i < colorCount; ++i)
     {
-        if(renderPassInfo.colorAttachments[i] == nullptr)
+        const ImageView* view = renderPassInfo.colorAttachments[i];
+        if(view == nullptr || !view->IsValid() || view->GetDevice() != m_device
+           || (view->GetImage().GetUsage() & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) == 0)
         {
-            SPARK_LOG_ERROR("Null color attachment.");
+            SPARK_LOG_ERROR("Invalid color attachment.");
             return Fail();
         }
-        hasSwapchainAttachment =
-            hasSwapchainAttachment || renderPassInfo.colorAttachments[i] == &m_device->GetSwapchainImageView();
+        hasSwapchainAttachment = hasSwapchainAttachment || view->GetImage().IsSwapchainImage();
     }
-    if(!hasSwapchainAttachment)
+    if(hasSwapchainAttachment)
     {
-        SPARK_LOG_ERROR("Render pass does not target the current swapchain image.");
-        return Fail();
+        if(m_device->GetFrameContext().swapchainFrameState != Device::SwapchainFrameState::AcquirePending)
+        {
+            SPARK_LOG_ERROR("Missing swapchain synchronization.");
+            return Fail();
+        }
+        const ImageView& acquired        = m_device->GetSwapchainImageView();
+        bool             targetsAcquired = false;
+        for(uint32_t i = 0; i < colorCount; ++i)
+            targetsAcquired = targetsAcquired || renderPassInfo.colorAttachments[i] == &acquired;
+        if(!targetsAcquired)
+        {
+            SPARK_LOG_ERROR("Render pass does not target the acquired swapchain image.");
+            return Fail();
+        }
     }
 
     const auto flags = renderPassInfo.depthStencilOps;
@@ -133,20 +145,20 @@ bool CommandBuffer::BeginRenderPass(const RenderPassInfo& renderPassInfo, VkSubp
         return Fail();
     }
 
-    const auto extent = m_device->GetSwapchainImageView().GetImage().GetExtent();
+    const auto extent = renderPassInfo.colorAttachments[0]->GetImage().GetExtent();
     for(uint32_t i = 0; i < colorCount; ++i)
     {
         const auto attachmentExtent = renderPassInfo.colorAttachments[i]->GetImage().GetExtent();
         if(attachmentExtent.width != extent.width || attachmentExtent.height != extent.height)
         {
-            SPARK_LOG_ERROR("Color attachment extent does not match the swapchain.");
+            SPARK_LOG_ERROR("Color attachment extent does not match the first attachment.");
             return Fail();
         }
     }
     if(renderPassInfo.renderArea.offset.x != 0 || renderPassInfo.renderArea.offset.y != 0
        || renderPassInfo.renderArea.extent.width != extent.width || renderPassInfo.renderArea.extent.height != extent.height)
     {
-        SPARK_LOG_ERROR("Swapchain clear requires the full render area.");
+        SPARK_LOG_ERROR("Render pass requires the full attachment area.");
         return Fail();
     }
 
@@ -183,7 +195,10 @@ bool CommandBuffer::BeginRenderPass(const RenderPassInfo& renderPassInfo, VkSubp
     m_renderPassOpen        = true;
     m_colorAttachmentFormat = renderPassInfo.colorAttachments[0]->GetImage().GetFormat();
     m_renderArea            = renderPassInfo.renderArea;
-    m_swapchainStageFlags |= VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+    if(hasSwapchainAttachment)
+    {
+        m_swapchainStageFlags |= VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+    }
     return true;
 }
 

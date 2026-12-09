@@ -25,10 +25,10 @@ set(SHADERMAKE_FIND_COMPILERS ON CACHE BOOL "")
 option(SPARK_USE_LOCAL_SLANGC "Use slangc from the local Vulkan SDK instead of downloading Slang" ON)
 if (SPARK_USE_LOCAL_SLANGC)
     find_program(SPARK_LOCAL_SLANGC
-        NAMES slangc
-        HINTS "$ENV{VULKAN_SDK}/Bin" "$ENV{VULKAN_SDK}/bin"
-        NO_CMAKE_FIND_ROOT_PATH
-        REQUIRED)
+            NAMES slangc
+            HINTS "$ENV{VULKAN_SDK}/Bin" "$ENV{VULKAN_SDK}/bin"
+            NO_CMAKE_FIND_ROOT_PATH
+            REQUIRED)
     set(SHADERMAKE_SLANG_PATH "${SPARK_LOCAL_SLANGC}" CACHE FILEPATH "" FORCE)
     set(SHADERMAKE_FIND_SLANG OFF CACHE BOOL "" FORCE)
 else ()
@@ -52,6 +52,7 @@ add_subdirectory(samples/s00_clear)
 add_subdirectory(samples/s01_triangle)
 add_subdirectory(samples/s02_indexed_quad)
 add_subdirectory(samples/s03_textured_quad)
+add_subdirectory(samples/s04_render_to_texture)
 add_subdirectory(samples/sandbox)
 
 if (WIN32 AND BUILD_TESTING)

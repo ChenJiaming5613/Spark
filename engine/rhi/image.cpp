@@ -13,6 +13,7 @@ Device* ImageView::GetDevice() const
 ImageView::ImageView(Device& device, VkImage image, VkFormat format, Image* imageOwner)
     : m_device(&device)
     , m_image(imageOwner)
+    , m_imageViewId(device.AllocateImageViewId())
 {
     VkImageViewCreateInfo createInfo{.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
     createInfo.image            = image;
