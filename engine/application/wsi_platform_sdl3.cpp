@@ -25,6 +25,8 @@ bool WSIPlatformSDL3::Init(const std::string& title, uint32_t width, uint32_t he
         return false;
     }
 
+    SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight");
+
     if(!SDL_Vulkan_LoadLibrary(nullptr))
     {
         SPARK_LOG_ERROR("Failed to load Vulkan library.");

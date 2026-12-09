@@ -116,7 +116,7 @@ private:
 
     bool InitFrameContexts(uint32_t frameContextCount);
 
-    void             SelectDefaultDepthFormat();
+    void             SelectDefaultDepthImageFormat();
     const ImageView* GetOrCreateDefaultDepthAttachment(VkExtent2D extent);
 
     FrameContext& GetFrameContext() const;
@@ -146,11 +146,11 @@ private:
     uint32_t                                   m_frameContextIndex = 0;
 
     std::vector<ImageHandle> m_swapchainImages;
-    uint64_t                 m_swapchainGeneration = 0;
-    VkFormat                 m_defaultDepthFormat  = VK_FORMAT_UNDEFINED;
+    uint64_t                 m_swapchainImageGeneration = 0;
+    VkFormat                 m_defaultDepthImageFormat  = VK_FORMAT_UNDEFINED;
     ImageHandle              m_defaultDepthImage;
-    uint64_t                 m_defaultDepthGeneration = 0;
-    VkExtent2D               m_defaultDepthExtent     = {};
+    uint64_t                 m_defaultDepthImageGeneration = 0;
+    VkExtent2D               m_defaultDepthImageExtent     = {};
     // Render pass identity is hash-only (Granite style). A 64-bit hash collision
     // would reuse the wrong pass; add a full key comparison if that becomes a concern.
     std::unordered_map<utils::Hash, std::unique_ptr<RenderPass>> m_renderPasses;

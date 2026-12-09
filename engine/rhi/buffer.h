@@ -42,15 +42,15 @@ public:
 private:
     friend class Device;
 
-    Buffer(Device& device, VmaAllocator_T* allocator, VkBuffer buffer, VmaAllocation_T* allocation, VkDeviceSize size, VkBufferUsageFlags usage, bool hostVisible);
+    Buffer(Device& device, VmaAllocator_T* allocator, VkBuffer buffer, VmaAllocation_T* allocation, const BufferDesc& bufferDesc);
 
-    Device*            m_device      = nullptr;
-    VmaAllocator_T*    m_allocator   = nullptr;
-    VkBuffer           m_buffer      = VK_NULL_HANDLE;
-    VmaAllocation_T*   m_allocation  = nullptr;
-    VkDeviceSize       m_size        = 0;
-    VkBufferUsageFlags m_usage       = 0;
-    bool               m_hostVisible = false;
+    Device*            m_device     = nullptr;
+    VmaAllocator_T*    m_allocator  = nullptr;
+    VkBuffer           m_buffer     = VK_NULL_HANDLE;
+    VmaAllocation_T*   m_allocation = nullptr;
+    VkDeviceSize       m_size       = 0;
+    VkBufferUsageFlags m_usage      = 0;
+    BufferMemoryType   m_memoryType = {};
 };
 
 using BufferHandle = IntrusivePtr<Buffer>;

@@ -85,25 +85,28 @@ bool Device::SetContext(const Context& context)
         return false;
     }
 
-    SelectDefaultDepthFormat();
+    SelectDefaultDepthImageFormat();
     return true;
 }
 
-void Device::SelectDefaultDepthFormat()
+void Device::SelectDefaultDepthImageFormat()
 {
-    m_defaultDepthFormat = VK_FORMAT_UNDEFINED;
+    m_defaultDepthImageFormat = VK_FORMAT_UNDEFINED;
     if(m_physicalDevice == VK_NULL_HANDLE)
         return;
 
-    constexpr VkFormat candidates[] = {VK_FORMAT_D32_SFLOAT, VK_FORMAT_D16_UNORM};
-    for(VkFormat format : candidates)
+    constexpr VkFormat Candidates[] = {VK_FORMAT_D32_SFLOAT, VK_FORMAT_D16_UNORM};
+    for(VkFormat format : Candidates)
     {
         VkFormatProperties properties{};
         vkGetPhysicalDeviceFormatProperties(m_physicalDevice, format, &properties);
         if((properties.optimalTilingFeatures & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT) != 0)
         {
-            m_defaultDepthFormat = format;
-            SPARK_LOG_INFO("[RHI] Default depth format: {}", static_cast<int>(format));
+            m_defaultDepthImageFormat = format;
+            if(format == VK_FORMAT_D32_SFLOAT)
+                SPARK_LOG_INFO("[RHI] Default depth format: VK_FORMAT_D32_SFLOAT");
+            else if(format == VK_FORMAT_D16_UNORM)
+                SPARK_LOG_INFO("[RHI] Default depth format: VK_FORMAT_D16_UNORM");
             return;
         }
     }
@@ -113,7 +116,7 @@ void Device::SelectDefaultDepthFormat()
 const ImageView* Device::GetOrCreateDefaultDepthAttachment(VkExtent2D extent)
 {
     if(m_device == VK_NULL_HANDLE || m_allocator == nullptr || extent.width == 0 || extent.height == 0
-       || m_defaultDepthFormat == VK_FORMAT_UNDEFINED)
+       || m_defaultDepthImageFormat == VK_FORMAT_UNDEFINED)
     {
         SPARK_LOG_ERROR("Default depth attachment is unavailable.");
         return nullptr;
@@ -121,9 +124,9 @@ const ImageView* Device::GetOrCreateDefaultDepthAttachment(VkExtent2D extent)
 
     if(m_defaultDepthImage)
     {
-        if(m_defaultDepthGeneration == m_swapchainGeneration && m_defaultDepthExtent.width == extent.width
-           && m_defaultDepthExtent.height == extent.height && m_defaultDepthImage->GetFormat() == m_defaultDepthFormat
-           && m_defaultDepthImage->IsValid())
+        if(m_defaultDepthImageGeneration == m_swapchainImageGeneration
+           && m_defaultDepthImageExtent.width == extent.width && m_defaultDepthImageExtent.height == extent.height
+           && m_defaultDepthImage->GetFormat() == m_defaultDepthImageFormat && m_defaultDepthImage->IsValid())
         {
             return &m_defaultDepthImage->GetView();
         }
@@ -131,16 +134,17 @@ const ImageView* Device::GetOrCreateDefaultDepthAttachment(VkExtent2D extent)
         return nullptr;
     }
 
-    ImageHandle depth = CreateImage({m_defaultDepthFormat, extent, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT});
-    if(!depth || !depth->IsValid())
+    ImageHandle depthImage = CreateImage(
+        {.format = m_defaultDepthImageFormat, .extent = extent, .usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT});
+    if(!depthImage || !depthImage->IsValid())
     {
         SPARK_LOG_ERROR("Failed to create the default depth attachment.");
         return nullptr;
     }
 
-    m_defaultDepthImage      = std::move(depth);
-    m_defaultDepthGeneration = m_swapchainGeneration;
-    m_defaultDepthExtent     = extent;
+    m_defaultDepthImage           = std::move(depthImage);
+    m_defaultDepthImageGeneration = m_swapchainImageGeneration;
+    m_defaultDepthImageExtent     = extent;
     return &m_defaultDepthImage->GetView();
 }
 
@@ -153,7 +157,6 @@ BufferHandle Device::CreateBuffer(const BufferDesc& bufferInfo)
         return {};
     }
 
-    const bool               hostVisible = bufferInfo.memoryType == BufferMemoryType::HostVisible;
     const VkBufferCreateInfo bufferCreateInfo{
         .sType       = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
         .size        = bufferInfo.size,
@@ -161,7 +164,7 @@ BufferHandle Device::CreateBuffer(const BufferDesc& bufferInfo)
         .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
     };
     VmaAllocationCreateInfo allocationInfo{};
-    if(hostVisible)
+    if(bufferInfo.memoryType == BufferMemoryType::HostVisible)
     {
         allocationInfo.usage = VMA_MEMORY_USAGE_AUTO;
         allocationInfo.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT;
@@ -180,7 +183,7 @@ BufferHandle Device::CreateBuffer(const BufferDesc& bufferInfo)
         return {};
     }
 
-    return BufferHandle(new Buffer(*this, m_allocator, buffer, allocation, bufferInfo.size, bufferInfo.usage, hostVisible));
+    return BufferHandle(new Buffer(*this, m_allocator, buffer, allocation, bufferInfo));
 }
 
 ImageHandle Device::CreateImage(const ImageDesc& info)
@@ -368,10 +371,8 @@ const PipelineLayout* Device::RequestPipelineLayout(std::span<const DescriptorSe
     }
 
     constexpr VkShaderStageFlags supportedStages = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
-    VkPhysicalDeviceProperties   deviceProperties{};
-    vkGetPhysicalDeviceProperties(m_physicalDevice, &deviceProperties);
-    const uint32_t     maxPushConstantsSize = deviceProperties.limits.maxPushConstantsSize;
-    VkShaderStageFlags usedStages           = 0;
+    const uint32_t     maxPushConstantsSize      = m_context->GetPhysicalDeviceProperties().limits.maxPushConstantsSize;
+    VkShaderStageFlags usedStages                = 0;
     for(const VkPushConstantRange& range : pushConstantRanges)
     {
         if(range.stageFlags == 0 || (range.stageFlags & ~supportedStages) != 0 || range.size == 0
@@ -579,10 +580,10 @@ void Device::UnregisterSwapchainImages()
     }
     m_framebufferAllocator.Clear();
     m_defaultDepthImage.Reset();
-    m_defaultDepthGeneration = 0;
-    m_defaultDepthExtent     = {};
+    m_defaultDepthImageGeneration = 0;
+    m_defaultDepthImageExtent     = {};
     m_swapchainImages.clear();
-    ++m_swapchainGeneration;
+    ++m_swapchainImageGeneration;
 }
 
 uint64_t Device::AllocateImageViewId()

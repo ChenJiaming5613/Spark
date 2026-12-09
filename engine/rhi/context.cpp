@@ -464,6 +464,9 @@ bool Context::CreateDevice(const char* const* deviceExtensions, uint32_t deviceE
     volkLoadDevice(m_device);  // single device only
 
     queueCreationHelper.FillQueueInfo(m_device, m_queueInfo);
+
+    vkGetPhysicalDeviceProperties(m_physicalDevice, &m_physicalDeviceProperties);
+    vkGetPhysicalDeviceMemoryProperties(m_physicalDevice, &m_physicalDeviceMemoryProperties);
     return true;
 }
 

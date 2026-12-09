@@ -4,14 +4,14 @@
 
 namespace spark::rhi {
 
-Buffer::Buffer(Device& device, VmaAllocator_T* allocator, VkBuffer buffer, VmaAllocation_T* allocation, VkDeviceSize size, VkBufferUsageFlags usage, bool hostVisible)
+Buffer::Buffer(Device& device, VmaAllocator_T* allocator, VkBuffer buffer, VmaAllocation_T* allocation, const BufferDesc& bufferDesc)
     : m_device(&device)
     , m_allocator(allocator)
     , m_buffer(buffer)
     , m_allocation(allocation)
-    , m_size(size)
-    , m_usage(usage)
-    , m_hostVisible(hostVisible)
+    , m_size(bufferDesc.size)
+    , m_usage(bufferDesc.usage)
+    , m_memoryType(bufferDesc.memoryType)
 {
 }
 
@@ -25,8 +25,8 @@ Buffer::~Buffer()
 
 bool Buffer::WriteHostData(VkDeviceSize offset, std::span<const std::byte> data) const
 {
-    if(!m_hostVisible || m_buffer == VK_NULL_HANDLE || m_allocation == nullptr || data.empty() || offset > m_size
-       || data.size() > m_size - offset)
+    if(m_memoryType != BufferMemoryType::HostVisible || m_buffer == VK_NULL_HANDLE || m_allocation == nullptr
+       || data.empty() || offset > m_size || data.size() > m_size - offset)
     {
         SPARK_LOG_ERROR("Invalid host buffer write.");
         return false;
