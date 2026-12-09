@@ -94,6 +94,28 @@ bool CheckInstanceExtensionsSupport(const std::vector<const char*>& requiredInst
     return true;
 }
 
+bool HasDeviceExtension(VkPhysicalDevice physicalDevice, const char* name)
+{
+    uint32_t extensionCount = 0;
+    if(vkEnumerateDeviceExtensionProperties(physicalDevice, nullptr, &extensionCount, nullptr) != VK_SUCCESS)
+    {
+        SPARK_LOG_ERROR("[RHI] Failed to enumerate device extension properties.");
+        return false;
+    }
+
+    std::vector<VkExtensionProperties> extensions(extensionCount);
+    if(extensionCount > 0
+       && vkEnumerateDeviceExtensionProperties(physicalDevice, nullptr, &extensionCount, extensions.data()) != VK_SUCCESS)
+    {
+        SPARK_LOG_ERROR("[RHI] Failed to enumerate device extension properties.");
+        return false;
+    }
+
+    return std::any_of(extensions.begin(), extensions.end(), [name](const VkExtensionProperties& extension) {
+        return std::strcmp(extension.extensionName, name) == 0;
+    });
+}
+
 bool CheckInstanceLayersSupport(const std::vector<const char*>& requiredInstanceLayers)
 {
     uint32_t layerCount = 0;
@@ -389,13 +411,48 @@ bool Context::CreateDevice(const char* const* deviceExtensions, uint32_t deviceE
 
     const auto queueCreateInfos = queueCreationHelper.MakeQueueCreateInfos();
 
+    std::vector<const char*> enabledExtensions(deviceExtensions, deviceExtensions + deviceExtensionCount);
+    const bool wantsSwapchain = std::any_of(enabledExtensions.begin(), enabledExtensions.end(), [](const char* name) {
+        return std::strcmp(name, VK_KHR_SWAPCHAIN_EXTENSION_NAME) == 0;
+    });
+    const bool hasPresentIdExtension = wantsSwapchain && HasDeviceExtension(m_physicalDevice, VK_KHR_PRESENT_ID_EXTENSION_NAME);
+    const bool hasPresentWaitExtension = wantsSwapchain && HasDeviceExtension(m_physicalDevice, VK_KHR_PRESENT_WAIT_EXTENSION_NAME);
+
+    VkPhysicalDeviceFeatures2 features2{.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
+    VkPhysicalDevicePresentIdFeaturesKHR presentIdFeatures{.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_ID_FEATURES_KHR};
+    VkPhysicalDevicePresentWaitFeaturesKHR presentWaitFeatures{.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_WAIT_FEATURES_KHR};
+    if(hasPresentIdExtension && hasPresentWaitExtension)
+    {
+        features2.pNext         = &presentIdFeatures;
+        presentIdFeatures.pNext = &presentWaitFeatures;
+    }
+    vkGetPhysicalDeviceFeatures2(m_physicalDevice, &features2);
+
+    const bool canUsePresentWait = hasPresentIdExtension && hasPresentWaitExtension
+                                   && presentIdFeatures.presentId == VK_TRUE && presentWaitFeatures.presentWait == VK_TRUE;
+    if(canUsePresentWait)
+    {
+        enabledExtensions.push_back(VK_KHR_PRESENT_ID_EXTENSION_NAME);
+        enabledExtensions.push_back(VK_KHR_PRESENT_WAIT_EXTENSION_NAME);
+        features2.features              = m_deviceFeatures.features;
+        presentIdFeatures.presentId     = VK_TRUE;
+        presentWaitFeatures.presentWait = VK_TRUE;
+    }
+    m_deviceFeatures.supportsPresentId   = canUsePresentWait;
+    m_deviceFeatures.supportsPresentWait = canUsePresentWait;
+    if(wantsSwapchain && !canUsePresentWait)
+    {
+        SPARK_LOG_WARN("[RHI] Present ID/wait is unavailable; swapchain rebuild will use the device-idle fallback.");
+    }
+
     VkDeviceCreateInfo createInfo{};
     createInfo.sType                   = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
     createInfo.queueCreateInfoCount    = static_cast<uint32_t>(queueCreateInfos.size());
     createInfo.pQueueCreateInfos       = queueCreateInfos.data();
-    createInfo.pEnabledFeatures        = &m_deviceFeatures.features;
-    createInfo.enabledExtensionCount   = deviceExtensionCount;
-    createInfo.ppEnabledExtensionNames = deviceExtensions;
+    createInfo.pEnabledFeatures        = canUsePresentWait ? nullptr : &m_deviceFeatures.features;
+    createInfo.pNext                   = canUsePresentWait ? &features2 : nullptr;
+    createInfo.enabledExtensionCount   = static_cast<uint32_t>(enabledExtensions.size());
+    createInfo.ppEnabledExtensionNames = enabledExtensions.data();
     createInfo.enabledLayerCount       = 0;
 
     if(vkCreateDevice(m_physicalDevice, &createInfo, nullptr, &m_device) != VK_SUCCESS)

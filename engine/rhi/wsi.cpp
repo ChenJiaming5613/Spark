@@ -40,13 +40,13 @@ VkSurfaceFormatKHR ChooseSurfaceFormat(const std::vector<VkSurfaceFormatKHR>& av
 
 VkPresentModeKHR ChoosePresentMode(const std::vector<VkPresentModeKHR>& availablePresentModes)
 {
-    for(const auto& availablePresentMode : availablePresentModes)
-    {
-        if(availablePresentMode == VK_PRESENT_MODE_MAILBOX_KHR)
-        {
-            return availablePresentMode;
-        }
-    }
+    // for(const auto& availablePresentMode : availablePresentModes)
+    // {
+    //     if(availablePresentMode == VK_PRESENT_MODE_MAILBOX_KHR)
+    //     {
+    //         return availablePresentMode;
+    //     }
+    // }
 
     return VK_PRESENT_MODE_FIFO_KHR;
 }
@@ -112,6 +112,8 @@ bool WSI::Init()
         return false;
     }
 
+    m_presentWaitEnabled = m_context->GetDeviceFeatures().supportsPresentWait;
+
     if(!InitSwapchain())
     {
         DestroySwapchain();
@@ -149,7 +151,11 @@ bool WSI::BeginFrame()
         result = vkAcquireNextImageKHR(m_device->GetDevice(), m_swapchain, UINT64_MAX, acquireSemaphore->GetSemaphore(),
                                        VK_NULL_HANDLE, &imageIndex);
 
-        if(result == VK_SUBOPTIMAL_KHR)
+        // When we render with IDENTITY and let the compositor apply the device
+        // rotation, Android reports SUBOPTIMAL because the surface transform
+        // differs. That is expected for this path, not a reason to rebuild.
+        const bool expectedSuboptimal = result == VK_SUBOPTIMAL_KHR && m_swapchainPreTransform != m_surfaceCurrentTransform;
+        if(result == VK_SUBOPTIMAL_KHR && !expectedSuboptimal)
         {
             SPARK_LOG_WARN("[RHI] Swapchain acquire is suboptimal; rebuilding next frame.");
             m_swapchainDirty = true;
@@ -211,18 +217,34 @@ bool WSI::EndFrame()
     }
     const SemaphoreHandle& renderFinishedSemaphore = m_renderFinishedSemaphores[m_swapchainImageIndex];
 
+    const uint64_t   presentId = ++m_presentId;
+    VkPresentIdKHR   presentIdInfo{.sType = VK_STRUCTURE_TYPE_PRESENT_ID_KHR};
     VkPresentInfoKHR presentInfo{.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};
     presentInfo.waitSemaphoreCount = 1;
     presentInfo.pWaitSemaphores    = &renderFinishedSemaphore->GetSemaphore();
     presentInfo.swapchainCount     = 1;
     presentInfo.pSwapchains        = &m_swapchain;
     presentInfo.pImageIndices      = &m_swapchainImageIndex;
-    VkResult result                = vkQueuePresentKHR(presentQueue, &presentInfo);
-    m_swapchainImageIndex          = UINT32_MAX;
+    if(m_presentWaitEnabled)
+    {
+        presentIdInfo.swapchainCount = 1;
+        presentIdInfo.pPresentIds    = &presentId;
+        presentInfo.pNext            = &presentIdInfo;
+    }
+    VkResult result       = vkQueuePresentKHR(presentQueue, &presentInfo);
+    m_swapchainImageIndex = UINT32_MAX;
     if(result >= 0)
+    {
         m_device->MarkSwapchainPresented();
+        if(m_presentWaitEnabled)
+            m_lastPresentedId = presentId;
+    }
 
     if(result == VK_SUCCESS)
+        return true;
+
+    const bool expectedSuboptimal = result == VK_SUBOPTIMAL_KHR && m_swapchainPreTransform != m_surfaceCurrentTransform;
+    if(expectedSuboptimal)
         return true;
 
     if(result == VK_SUBOPTIMAL_KHR || result == VK_ERROR_OUT_OF_DATE_KHR || result == VK_ERROR_FULL_SCREEN_EXCLUSIVE_MODE_LOST_EXT)
@@ -309,12 +331,9 @@ bool WSI::InitSwapchain()
 
     // Resize events pumped while waiting for restore are already reflected in surfaceExtent.
     m_wsiPlatform->ConsumeResizeRequest();
-
-    uint32_t imageCount = surfaceInfo.surfaceCapabilities.minImageCount + 1;
-    if(surfaceInfo.surfaceCapabilities.maxImageCount > 0 && imageCount > surfaceInfo.surfaceCapabilities.maxImageCount)
-    {
-        imageCount = surfaceInfo.surfaceCapabilities.maxImageCount;
-    }
+    uint32_t imageCount =
+        std::clamp(3U, surfaceInfo.surfaceCapabilities.minImageCount,
+                   surfaceInfo.surfaceCapabilities.maxImageCount > 0 ? surfaceInfo.surfaceCapabilities.maxImageCount : UINT32_MAX);
 
     SPARK_ASSERT(m_swapchain == VK_NULL_HANDLE);
     VkSwapchainCreateInfoKHR createInfo{};
@@ -327,11 +346,24 @@ bool WSI::InitSwapchain()
     createInfo.imageArrayLayers = 1;
     createInfo.imageUsage       = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
     createInfo.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
-    createInfo.preTransform     = surfaceInfo.surfaceCapabilities.currentTransform;
-    auto alpha                  = surfaceInfo.surfaceCapabilities.supportedCompositeAlpha;
-    createInfo.compositeAlpha   = static_cast<VkCompositeAlphaFlagBitsKHR>(alpha & (~alpha + 1u));
-    createInfo.presentMode      = presentMode;
-    createInfo.clipped          = VK_TRUE;
+    // Render in the surface's own coordinate system and let the compositor apply
+    // the device rotation. Using currentTransform here would require every sample
+    // to rotate its viewport and projection to match.
+    if((surfaceInfo.surfaceCapabilities.supportedTransforms & VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR) != 0)
+    {
+        createInfo.preTransform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
+    }
+    else
+    {
+        createInfo.preTransform = surfaceInfo.surfaceCapabilities.currentTransform;
+        SPARK_LOG_WARN("[RHI] IDENTITY preTransform is unsupported; falling back to currentTransform.");
+    }
+    m_swapchainPreTransform   = createInfo.preTransform;
+    m_surfaceCurrentTransform = surfaceInfo.surfaceCapabilities.currentTransform;
+    auto alpha                = surfaceInfo.surfaceCapabilities.supportedCompositeAlpha;
+    createInfo.compositeAlpha = static_cast<VkCompositeAlphaFlagBitsKHR>(alpha & (~alpha + 1u));
+    createInfo.presentMode    = presentMode;
+    createInfo.clipped        = VK_TRUE;
 
     if(vkCreateSwapchainKHR(m_context->GetDevice(), &createInfo, nullptr, &m_swapchain) != VK_SUCCESS)
     {
@@ -396,6 +428,18 @@ void WSI::WaitSwapchainIdle()
     // An acquired image may have no rendering submission on the error path.
     if(!m_device->DrainPendingAcquire())
         SPARK_LOG_ERROR("Failed to drain acquire semaphore.");
+
+    // vkDeviceWaitIdle() does not guarantee that presentation has consumed the
+    // backbuffer. Without this wait, rebuilding during rotation destroys the
+    // swapchain while the consumer side still holds its acquired frames.
+    if(m_presentWaitEnabled && m_lastPresentedId != 0 && m_swapchain != VK_NULL_HANDLE)
+    {
+        const VkResult result = vkWaitForPresentKHR(m_device->GetDevice(), m_swapchain, m_lastPresentedId, UINT64_MAX);
+        if(result != VK_SUCCESS)
+            SPARK_LOG_WARN("[RHI] vkWaitForPresentKHR failed ({}).", static_cast<int>(result));
+        m_lastPresentedId = 0;
+    }
+
     m_device->WaitIdle();
 }
 

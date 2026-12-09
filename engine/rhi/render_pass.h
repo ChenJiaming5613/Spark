@@ -19,6 +19,7 @@ enum class RenderPassDepthStencilOps : std::uint8_t
 };
 using RenderPassDepthStencilOpFlags = uint32_t;
 
+class Device;
 class ImageView;
 
 struct RenderPassInfo

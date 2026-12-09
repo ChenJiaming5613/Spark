@@ -73,16 +73,21 @@ private:
     bool RebuildSwapchain();
     void WaitSwapchainIdle();
 
-    WSIPlatform*                 m_wsiPlatform = nullptr;
-    ContextHandle                m_context;
-    DeviceHandle                 m_device;
-    VkSurfaceKHR                 m_surface   = VK_NULL_HANDLE;
-    VkSwapchainKHR               m_swapchain = VK_NULL_HANDLE;
-    std::vector<VkImage>         m_swapchainImages;
-    std::vector<SemaphoreHandle> m_renderFinishedSemaphores;
-    uint32_t                     m_swapchainImageIndex = UINT32_MAX;
-    VkExtent2D                   m_swapchainExtent{};
-    bool                         m_swapchainDirty = false;
+    WSIPlatform*                  m_wsiPlatform = nullptr;
+    ContextHandle                 m_context;
+    DeviceHandle                  m_device;
+    VkSurfaceKHR                  m_surface   = VK_NULL_HANDLE;
+    VkSwapchainKHR                m_swapchain = VK_NULL_HANDLE;
+    std::vector<VkImage>          m_swapchainImages;
+    std::vector<SemaphoreHandle>  m_renderFinishedSemaphores;
+    uint32_t                      m_swapchainImageIndex = UINT32_MAX;
+    VkExtent2D                    m_swapchainExtent{};
+    bool                          m_swapchainDirty          = false;
+    bool                          m_presentWaitEnabled      = false;
+    uint64_t                      m_presentId               = 0;
+    uint64_t                      m_lastPresentedId         = 0;
+    VkSurfaceTransformFlagBitsKHR m_swapchainPreTransform   = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
+    VkSurfaceTransformFlagBitsKHR m_surfaceCurrentTransform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
 };
 
 }  // namespace spark::rhi

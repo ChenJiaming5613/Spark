@@ -35,8 +35,10 @@ struct QueueInfo
 
 struct DeviceFeatures
 {
-    bool                     supportsDebugUtils = false;
-    VkPhysicalDeviceFeatures features           = {};
+    bool                     supportsDebugUtils  = false;
+    bool                     supportsPresentId   = false;
+    bool                     supportsPresentWait = false;
+    VkPhysicalDeviceFeatures features            = {};
 };
 
 class Context : public IntrusivePtrEnabled<Context, std::default_delete<Context>, MultiThreadCounter>
