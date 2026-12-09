@@ -48,16 +48,21 @@ public:
         return index < m_setLayouts.size() ? m_setLayouts[index] : nullptr;
     }
     const std::vector<const DescriptorSetLayout*>& GetSetLayouts() const { return m_setLayouts; }
-    bool Matches(std::span<const DescriptorSetLayout* const> setLayouts) const;
+    const std::vector<VkPushConstantRange>&        GetPushConstantRanges() const { return m_pushConstantRanges; }
+    bool Matches(std::span<const DescriptorSetLayout* const> setLayouts, std::span<const VkPushConstantRange> pushConstantRanges) const;
 
 private:
     friend class Device;
 
-    PipelineLayout(Device& device, VkPipelineLayout layout, std::vector<const DescriptorSetLayout*> setLayouts);
+    PipelineLayout(Device&                                 device,
+                   VkPipelineLayout                        layout,
+                   std::vector<const DescriptorSetLayout*> setLayouts,
+                   std::vector<VkPushConstantRange>        pushConstantRanges);
 
     Device*                                 m_device = nullptr;
     VkPipelineLayout                        m_layout = VK_NULL_HANDLE;
     std::vector<const DescriptorSetLayout*> m_setLayouts;
+    std::vector<VkPushConstantRange>        m_pushConstantRanges;
 };
 
 struct DescriptorSetDeleter

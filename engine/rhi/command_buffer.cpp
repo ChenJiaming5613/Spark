@@ -1,4 +1,6 @@
 #include "command_buffer.h"
+#include <algorithm>
+#include <limits>
 #include "buffer.h"
 #include "descriptor_set.h"
 #include "device.h"
@@ -28,6 +30,7 @@ void CommandBuffer::ResetPassState()
 {
     m_boundGraphicsPipeline     = nullptr;
     m_colorAttachmentFormat     = VK_FORMAT_UNDEFINED;
+    m_depthAttachmentFormat     = VK_FORMAT_UNDEFINED;
     m_renderArea                = {};
     m_viewportScissorConfigured = false;
     m_boundSet0                 = nullptr;
@@ -137,12 +140,32 @@ bool CommandBuffer::BeginRenderPass(const RenderPassInfo& renderPassInfo, VkSubp
         }
     }
 
-    const auto flags = renderPassInfo.depthStencilOps;
-    const auto hasOp = [flags](RenderPassDepthStencilOps op) { return (flags & static_cast<uint32_t>(op)) != 0; };
+    const auto       flags = renderPassInfo.depthStencilOps;
+    const auto       hasOp = [flags](RenderPassDepthStencilOps op) { return (flags & static_cast<uint32_t>(op)) != 0; };
+    const ImageView* depthView = renderPassInfo.depthStencilAttachment;
     if(hasOp(RenderPassDepthStencilOps::Clear) && hasOp(RenderPassDepthStencilOps::Load))
     {
         SPARK_LOG_ERROR("Invalid depth/stencil render pass ops.");
         return Fail();
+    }
+    if(depthView == nullptr)
+    {
+        if(flags != 0)
+        {
+            SPARK_LOG_ERROR("Depth/stencil ops require a depth/stencil attachment.");
+            return Fail();
+        }
+    }
+    else
+    {
+        const VkImageAspectFlags aspectMask = depthView->GetAspectMask();
+        if(!depthView->IsValid() || depthView->GetDevice() != m_device || !IsDepthStencilFormat(depthView->GetImage().GetFormat())
+           || (depthView->GetImage().GetUsage() & VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT) == 0
+           || (aspectMask & VK_IMAGE_ASPECT_DEPTH_BIT) == 0)
+        {
+            SPARK_LOG_ERROR("Invalid depth/stencil attachment.");
+            return Fail();
+        }
     }
 
     const auto extent = renderPassInfo.colorAttachments[0]->GetImage().GetExtent();
@@ -152,6 +175,15 @@ bool CommandBuffer::BeginRenderPass(const RenderPassInfo& renderPassInfo, VkSubp
         if(attachmentExtent.width != extent.width || attachmentExtent.height != extent.height)
         {
             SPARK_LOG_ERROR("Color attachment extent does not match the first attachment.");
+            return Fail();
+        }
+    }
+    if(depthView != nullptr)
+    {
+        const auto depthExtent = depthView->GetImage().GetExtent();
+        if(depthExtent.width != extent.width || depthExtent.height != extent.height)
+        {
+            SPARK_LOG_ERROR("Depth/stencil attachment extent does not match the color attachment.");
             return Fail();
         }
     }
@@ -194,6 +226,7 @@ bool CommandBuffer::BeginRenderPass(const RenderPassInfo& renderPassInfo, VkSubp
     vkCmdBeginRenderPass(m_cmd, &renderPassBeginInfo, subPassContents);
     m_renderPassOpen        = true;
     m_colorAttachmentFormat = renderPassInfo.colorAttachments[0]->GetImage().GetFormat();
+    m_depthAttachmentFormat = depthView != nullptr ? depthView->GetImage().GetFormat() : VK_FORMAT_UNDEFINED;
     m_renderArea            = renderPassInfo.renderArea;
     if(hasSwapchainAttachment)
     {
@@ -213,7 +246,7 @@ void CommandBuffer::EndRenderPass()
 bool CommandBuffer::BindGraphicsPipeline(const GraphicsPipeline& pipeline)
 {
     if(!m_recording || !m_renderPassOpen || pipeline.GetDevice() != m_device || pipeline.GetPipeline() == VK_NULL_HANDLE
-       || pipeline.GetColorAttachmentFormat() != m_colorAttachmentFormat)
+       || pipeline.GetColorAttachmentFormat() != m_colorAttachmentFormat || pipeline.GetDepthAttachmentFormat() != m_depthAttachmentFormat)
     {
         SPARK_LOG_ERROR("Cannot bind graphics pipeline in the current render pass state.");
         return Fail();
@@ -322,6 +355,59 @@ bool CommandBuffer::SetViewportAndScissor(VkRect2D area)
     vkCmdSetViewport(m_cmd, 0, 1, &viewport);
     vkCmdSetScissor(m_cmd, 0, 1, &area);
     m_viewportScissorConfigured = true;
+    return true;
+}
+
+bool CommandBuffer::PushConstants(VkShaderStageFlags stages, uint32_t offset, std::span<const std::byte> data)
+{
+    const PipelineLayout* layout = m_boundGraphicsPipeline != nullptr ? m_boundGraphicsPipeline->GetPipelineLayout() : nullptr;
+    if(!m_recording || !m_renderPassOpen || layout == nullptr || !layout->IsValid() || layout->GetDevice() != m_device
+       || stages == 0 || data.empty() || data.size() > std::numeric_limits<uint32_t>::max() || (offset % 4U) != 0
+       || (data.size() % 4U) != 0)
+    {
+        SPARK_LOG_ERROR("Invalid push constants command state or data.");
+        return Fail();
+    }
+
+    const uint32_t     size      = static_cast<uint32_t>(data.size());
+    const uint64_t     end       = static_cast<uint64_t>(offset) + size;
+    const auto&        ranges    = layout->GetPushConstantRanges();
+    VkShaderStageFlags remaining = stages;
+    while(remaining != 0)
+    {
+        const VkShaderStageFlags stage = remaining & (~remaining + 1U);
+        remaining &= ~stage;
+        bool covered = false;
+        for(const VkPushConstantRange& range : ranges)
+        {
+            if((range.stageFlags & stage) == 0)
+                continue;
+            const uint64_t rangeEnd = static_cast<uint64_t>(range.offset) + range.size;
+            if(range.offset <= offset && end <= rangeEnd)
+            {
+                covered = true;
+                break;
+            }
+        }
+        if(!covered)
+        {
+            SPARK_LOG_ERROR("Push constant update is not authorized for one of the requested stages.");
+            return Fail();
+        }
+    }
+
+    for(const VkPushConstantRange& range : ranges)
+    {
+        const uint64_t rangeEnd   = static_cast<uint64_t>(range.offset) + range.size;
+        const bool     intersects = std::max<uint64_t>(range.offset, offset) < std::min<uint64_t>(rangeEnd, end);
+        if(intersects && (range.stageFlags & ~stages) != 0)
+        {
+            SPARK_LOG_ERROR("Push constant update covers only part of a layout range's stages.");
+            return Fail();
+        }
+    }
+
+    vkCmdPushConstants(m_cmd, layout->GetLayout(), stages, offset, size, data.data());
     return true;
 }
 

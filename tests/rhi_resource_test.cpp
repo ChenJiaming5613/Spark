@@ -194,6 +194,59 @@ TEST_CASE("RHI pipeline layouts are shared by equivalent definitions", "[rhi][re
     CHECK(withTexture->GetDescriptorSetLayout(0) == dsl);
     CHECK(device.RequestPipelineLayout(setLayouts) == withTexture);
     CHECK(withTexture != emptyA);
+
+    constexpr VkPushConstantRange vsRange[] = {{VK_SHADER_STAGE_VERTEX_BIT, 0, 64}};
+    const auto*                   pushed    = device.RequestPipelineLayout({}, vsRange);
+    REQUIRE(pushed != nullptr);
+    CHECK(pushed->GetPushConstantRanges().size() == 1);
+    CHECK(pushed != emptyA);
+    CHECK(device.RequestPipelineLayout({}, vsRange) == pushed);
+
+    constexpr VkPushConstantRange sameAgain[] = {{VK_SHADER_STAGE_VERTEX_BIT, 0, 64}};
+    CHECK(device.RequestPipelineLayout({}, sameAgain) == pushed);
+
+    constexpr VkPushConstantRange twoRanges[] = {
+        {VK_SHADER_STAGE_VERTEX_BIT, 0, 64},
+        {VK_SHADER_STAGE_FRAGMENT_BIT, 64, 64},
+    };
+    constexpr VkPushConstantRange swappedRanges[] = {
+        {VK_SHADER_STAGE_FRAGMENT_BIT, 64, 64},
+        {VK_SHADER_STAGE_VERTEX_BIT, 0, 64},
+    };
+    const auto* layered = device.RequestPipelineLayout({}, twoRanges);
+    REQUIRE(layered != nullptr);
+    CHECK(device.RequestPipelineLayout({}, swappedRanges) == layered);
+
+    constexpr VkPushConstantRange different[] = {{VK_SHADER_STAGE_VERTEX_BIT, 0, 32}};
+    CHECK(device.RequestPipelineLayout({}, different) != pushed);
+}
+
+TEST_CASE("RHI pipeline layouts validate push constant ranges", "[rhi][resource]")
+{
+    DeviceFixture              fixture;
+    Device&                    device = fixture.device;
+    VkPhysicalDeviceProperties properties{};
+    vkGetPhysicalDeviceProperties(fixture.context->GetPhysicalDevice(), &properties);
+    const uint32_t maxPushConstantsSize = properties.limits.maxPushConstantsSize;
+
+    constexpr VkPushConstantRange noStages[]         = {{static_cast<VkShaderStageFlags>(0), 0, 4}};
+    constexpr VkPushConstantRange zeroSize[]         = {{VK_SHADER_STAGE_VERTEX_BIT, 0, 0}};
+    constexpr VkPushConstantRange misalignedOffset[] = {{VK_SHADER_STAGE_VERTEX_BIT, 2, 4}};
+    constexpr VkPushConstantRange misalignedSize[]   = {{VK_SHADER_STAGE_VERTEX_BIT, 0, 3}};
+    constexpr VkPushConstantRange unsupportedStage[] = {{VK_SHADER_STAGE_COMPUTE_BIT, 0, 4}};
+    constexpr VkPushConstantRange duplicateStage[]   = {
+        {VK_SHADER_STAGE_VERTEX_BIT, 0, 4},
+        {VK_SHADER_STAGE_VERTEX_BIT, 4, 4},
+    };
+    const VkPushConstantRange outOfBounds[] = {{VK_SHADER_STAGE_VERTEX_BIT, maxPushConstantsSize, 4}};
+
+    CHECK(device.RequestPipelineLayout({}, noStages) == nullptr);
+    CHECK(device.RequestPipelineLayout({}, zeroSize) == nullptr);
+    CHECK(device.RequestPipelineLayout({}, misalignedOffset) == nullptr);
+    CHECK(device.RequestPipelineLayout({}, misalignedSize) == nullptr);
+    CHECK(device.RequestPipelineLayout({}, unsupportedStage) == nullptr);
+    CHECK(device.RequestPipelineLayout({}, duplicateStage) == nullptr);
+    CHECK(device.RequestPipelineLayout({}, outOfBounds) == nullptr);
 }
 
 TEST_CASE("RHI combined image sampler writes are validated and frozen", "[rhi][resource]")
@@ -317,6 +370,19 @@ ImageHandle CreateColorAttachment(Device& device)
     });
 }
 
+VkFormat SelectTestDepthFormat(const Context& context)
+{
+    constexpr VkFormat candidates[] = {VK_FORMAT_D32_SFLOAT, VK_FORMAT_D16_UNORM};
+    for(VkFormat format : candidates)
+    {
+        VkFormatProperties properties{};
+        vkGetPhysicalDeviceFormatProperties(context.GetPhysicalDevice(), format, &properties);
+        if((properties.optimalTilingFeatures & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT) != 0)
+            return format;
+    }
+    return VK_FORMAT_UNDEFINED;
+}
+
 // struct HashCollisionGuard
 // {
 //     HashCollisionGuard() { GraphicsPipeline::ForceHashCollisionForTesting(true); }
@@ -396,6 +462,72 @@ TEST_CASE("RHI graphics pipelines with equal hashes stay distinct", "[rhi][resou
 
     CHECK(requestPipeline(VK_CULL_MODE_NONE) == first);
     CHECK(requestPipeline(VK_CULL_MODE_BACK_BIT) == second);
+}
+
+TEST_CASE("RHI graphics pipelines distinguish depth state", "[rhi][resource][pipeline]")
+{
+    DeviceFixture fixture;
+    Device&       device = fixture.device;
+
+    std::vector<uint32_t> vertexSpirv;
+    std::vector<uint32_t> fragmentSpirv;
+    REQUIRE(ReadShader("triangle_VSMain.vert.spv", vertexSpirv));
+    REQUIRE(ReadShader("triangle_PSMain.frag.spv", fragmentSpirv));
+
+    auto color = CreateColorAttachment(device);
+    REQUIRE(color);
+    const VkFormat depthFormat = SelectTestDepthFormat(*fixture.context);
+    REQUIRE(depthFormat != VK_FORMAT_UNDEFINED);
+    auto depth = device.CreateImage({
+        .format = depthFormat,
+        .extent = {64, 64},
+        .usage  = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT,
+    });
+    REQUIRE(depth);
+
+    RenderPassInfo pass;
+    pass.colorAttachments[0]    = &color->GetView();
+    pass.colorAttachmentCount   = 1;
+    pass.depthStencilAttachment = &depth->GetView();
+    pass.depthStencilOps        = static_cast<uint32_t>(RenderPassDepthStencilOps::Clear);
+    pass.clearDepthStencilValue = {1.f, 0};
+
+    const auto makeDesc = [&](bool test, bool write, VkCompareOp compare) {
+        return GraphicsPipelineDesc{
+            .vertexSpirv      = vertexSpirv,
+            .fragmentSpirv    = fragmentSpirv,
+            .vertexEntry      = "VSMain",
+            .fragmentEntry    = "PSMain",
+            .depthTestEnable  = test,
+            .depthWriteEnable = write,
+            .depthCompareOp   = compare,
+        };
+    };
+
+    auto less      = device.RequestGraphicsPipeline(pass, makeDesc(true, true, VK_COMPARE_OP_LESS));
+    auto lessAgain = device.RequestGraphicsPipeline(pass, makeDesc(true, true, VK_COMPARE_OP_LESS));
+    auto greater   = device.RequestGraphicsPipeline(pass, makeDesc(true, true, VK_COMPARE_OP_GREATER));
+    auto noTest    = device.RequestGraphicsPipeline(pass, makeDesc(false, false, VK_COMPARE_OP_LESS));
+    REQUIRE(less);
+    REQUIRE(lessAgain);
+    REQUIRE(greater);
+    REQUIRE(noTest);
+    CHECK(less == lessAgain);
+    CHECK(less != greater);
+    CHECK(less != noTest);
+    CHECK(device.RequestGraphicsPipeline(pass, makeDesc(true, true, VK_COMPARE_OP_LESS)) == less);
+    CHECK(device.RequestGraphicsPipeline(pass, makeDesc(false, true, VK_COMPARE_OP_LESS)) == nullptr);
+
+    RenderPassInfo colorPass;
+    colorPass.colorAttachments[0]  = &color->GetView();
+    colorPass.colorAttachmentCount = 1;
+    auto colorOnly = device.RequestGraphicsPipeline(colorPass, makeDesc(false, false, VK_COMPARE_OP_LESS));
+    REQUIRE(colorOnly);
+    CHECK(device.RequestGraphicsPipeline(colorPass, makeDesc(true, false, VK_COMPARE_OP_LESS)) == nullptr);
+
+    GraphicsPipelineDesc disabledWithOtherCompare = makeDesc(false, false, VK_COMPARE_OP_GREATER);
+    CHECK(GraphicsPipeline::CalculateGraphicsPipelineHash(pass, makeDesc(false, false, VK_COMPARE_OP_LESS))
+          == GraphicsPipeline::CalculateGraphicsPipelineHash(pass, disabledWithOtherCompare));
 }
 
 }  // namespace

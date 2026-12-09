@@ -14,6 +14,17 @@ bool EqualData(const std::vector<T>& owned, std::span<const T> input)
     return owned.size() == input.size() && std::equal(owned.begin(), owned.end(), input.begin());
 }
 
+VkFormat GetPassDepthFormat(const RenderPassInfo& renderPassInfo)
+{
+    return renderPassInfo.depthStencilAttachment != nullptr ? renderPassInfo.depthStencilAttachment->GetImage().GetFormat() :
+                                                              VK_FORMAT_UNDEFINED;
+}
+
+VkCompareOp NormalizeDepthCompare(const GraphicsPipelineDesc& pipelineDesc)
+{
+    return pipelineDesc.depthTestEnable ? pipelineDesc.depthCompareOp : VK_COMPARE_OP_LESS;
+}
+
 }  // namespace
 
 utils::Hash GraphicsPipeline::CalculateGraphicsPipelineHash(const RenderPassInfo& renderPassInfo, const GraphicsPipelineDesc& pipelineDesc)
@@ -49,7 +60,10 @@ utils::Hash GraphicsPipeline::CalculateGraphicsPipelineHash(const RenderPassInfo
     hasher.U32(static_cast<uint32_t>(renderPassInfo.colorAttachments[0]->GetImage().GetFormat()));
     hasher.U32(renderPassInfo.colorAttachmentCount);
     hasher.U32(static_cast<uint32_t>(VK_SAMPLE_COUNT_1_BIT));
-    hasher.U32(renderPassInfo.depthStencilAttachment != nullptr ? 1U : 0U);
+    hasher.U32(static_cast<uint32_t>(GetPassDepthFormat(renderPassInfo)));
+    hasher.U32(pipelineDesc.depthTestEnable ? 1U : 0U);
+    hasher.U32(pipelineDesc.depthWriteEnable ? 1U : 0U);
+    hasher.U32(static_cast<uint32_t>(NormalizeDepthCompare(pipelineDesc)));
     return hasher.GetHash();
 }
 
@@ -72,8 +86,11 @@ GraphicsPipeline::GraphicsPipeline(Device&                     device,
     , m_vertexBindings(pipelineDesc.vertexBindings.begin(), pipelineDesc.vertexBindings.end())
     , m_vertexAttributes(pipelineDesc.vertexAttributes.begin(), pipelineDesc.vertexAttributes.end())
     , m_colorAttachmentFormat(renderPassInfo.colorAttachments[0]->GetImage().GetFormat())
+    , m_depthAttachmentFormat(GetPassDepthFormat(renderPassInfo))
     , m_colorAttachmentCount(renderPassInfo.colorAttachmentCount)
-    , m_hasDepthStencil(renderPassInfo.depthStencilAttachment != nullptr)
+    , m_depthTestEnable(pipelineDesc.depthTestEnable)
+    , m_depthWriteEnable(pipelineDesc.depthWriteEnable)
+    , m_depthCompareOp(NormalizeDepthCompare(pipelineDesc))
 {
 }
 
@@ -84,7 +101,8 @@ bool GraphicsPipeline::Matches(const GraphicsPipelineDesc& pipelineDesc, const R
        || std::string_view(m_fragmentEntry) != pipelineDesc.fragmentEntry
        || m_colorAttachmentFormat != renderPassInfo.colorAttachments[0]->GetImage().GetFormat()
        || m_colorAttachmentCount != renderPassInfo.colorAttachmentCount || m_sampleCount != VK_SAMPLE_COUNT_1_BIT
-       || m_hasDepthStencil != (renderPassInfo.depthStencilAttachment != nullptr))
+       || m_depthAttachmentFormat != GetPassDepthFormat(renderPassInfo) || m_depthTestEnable != pipelineDesc.depthTestEnable
+       || m_depthWriteEnable != pipelineDesc.depthWriteEnable || m_depthCompareOp != NormalizeDepthCompare(pipelineDesc))
         return false;
 
     if(!EqualData(m_vertexSpirv, pipelineDesc.vertexSpirv) || !EqualData(m_fragmentSpirv, pipelineDesc.fragmentSpirv)

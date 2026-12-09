@@ -1,4 +1,5 @@
 #include "device.h"
+#include <algorithm>
 #include <string>
 #include <utility>
 #include "graphics_pipeline.h"
@@ -83,7 +84,64 @@ bool Device::SetContext(const Context& context)
         SPARK_LOG_ERROR("Failed to initialize frame contexts.");
         return false;
     }
+
+    SelectDefaultDepthFormat();
     return true;
+}
+
+void Device::SelectDefaultDepthFormat()
+{
+    m_defaultDepthFormat = VK_FORMAT_UNDEFINED;
+    if(m_physicalDevice == VK_NULL_HANDLE)
+        return;
+
+    constexpr VkFormat candidates[] = {VK_FORMAT_D32_SFLOAT, VK_FORMAT_D16_UNORM};
+    for(VkFormat format : candidates)
+    {
+        VkFormatProperties properties{};
+        vkGetPhysicalDeviceFormatProperties(m_physicalDevice, format, &properties);
+        if((properties.optimalTilingFeatures & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT) != 0)
+        {
+            m_defaultDepthFormat = format;
+            SPARK_LOG_INFO("[RHI] Default depth format: {}", static_cast<int>(format));
+            return;
+        }
+    }
+    SPARK_LOG_WARN("[RHI] No supported default depth format; ColorDepth render passes are unavailable.");
+}
+
+const ImageView* Device::GetOrCreateDefaultDepthAttachment(VkExtent2D extent)
+{
+    if(m_device == VK_NULL_HANDLE || m_allocator == nullptr || extent.width == 0 || extent.height == 0
+       || m_defaultDepthFormat == VK_FORMAT_UNDEFINED)
+    {
+        SPARK_LOG_ERROR("Default depth attachment is unavailable.");
+        return nullptr;
+    }
+
+    if(m_defaultDepthImage)
+    {
+        if(m_defaultDepthGeneration == m_swapchainGeneration && m_defaultDepthExtent.width == extent.width
+           && m_defaultDepthExtent.height == extent.height && m_defaultDepthImage->GetFormat() == m_defaultDepthFormat
+           && m_defaultDepthImage->IsValid())
+        {
+            return &m_defaultDepthImage->GetView();
+        }
+        SPARK_LOG_ERROR("Default depth attachment does not match the current swapchain generation or extent.");
+        return nullptr;
+    }
+
+    ImageHandle depth = CreateImage({m_defaultDepthFormat, extent, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT});
+    if(!depth || !depth->IsValid())
+    {
+        SPARK_LOG_ERROR("Failed to create the default depth attachment.");
+        return nullptr;
+    }
+
+    m_defaultDepthImage      = std::move(depth);
+    m_defaultDepthGeneration = m_swapchainGeneration;
+    m_defaultDepthExtent     = extent;
+    return &m_defaultDepthImage->GetView();
 }
 
 BufferHandle Device::CreateBuffer(const BufferDesc& bufferInfo)
@@ -134,6 +192,13 @@ ImageHandle Device::CreateImage(const ImageDesc& info)
         return {};
     }
 
+    const bool usesDepthStencil = (info.usage & VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT) != 0;
+    if(usesDepthStencil && !IsDepthStencilFormat(info.format))
+    {
+        SPARK_LOG_ERROR("Depth/stencil attachment usage requires a depth/stencil format.");
+        return {};
+    }
+
     VkFormatProperties formatProperties{};
     vkGetPhysicalDeviceFormatProperties(m_physicalDevice, info.format, &formatProperties);
     VkFormatFeatureFlags requiredFeatures = 0;
@@ -141,6 +206,8 @@ ImageHandle Device::CreateImage(const ImageDesc& info)
         requiredFeatures |= VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT;
     if((info.usage & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) != 0)
         requiredFeatures |= VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT;
+    if(usesDepthStencil)
+        requiredFeatures |= VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT;
     if((formatProperties.optimalTilingFeatures & requiredFeatures) != requiredFeatures)
     {
         SPARK_LOG_ERROR("Image format does not support the requested optimal tiling features.");
@@ -283,9 +350,10 @@ const DescriptorSetLayout* Device::RequestDescriptorSetLayout(std::span<const Vk
     return created;
 }
 
-const PipelineLayout* Device::RequestPipelineLayout(std::span<const DescriptorSetLayout* const> setLayouts)
+const PipelineLayout* Device::RequestPipelineLayout(std::span<const DescriptorSetLayout* const> setLayouts,
+                                                    std::span<const VkPushConstantRange>        pushConstantRanges)
 {
-    if(m_device == VK_NULL_HANDLE || setLayouts.size() > 1)
+    if(m_device == VK_NULL_HANDLE || m_context == nullptr || setLayouts.size() > 1)
     {
         SPARK_LOG_ERROR("Invalid pipeline layout request.");
         return nullptr;
@@ -299,9 +367,36 @@ const PipelineLayout* Device::RequestPipelineLayout(std::span<const DescriptorSe
         }
     }
 
+    constexpr VkShaderStageFlags supportedStages = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
+    VkPhysicalDeviceProperties   deviceProperties{};
+    vkGetPhysicalDeviceProperties(m_physicalDevice, &deviceProperties);
+    const uint32_t     maxPushConstantsSize = deviceProperties.limits.maxPushConstantsSize;
+    VkShaderStageFlags usedStages           = 0;
+    for(const VkPushConstantRange& range : pushConstantRanges)
+    {
+        if(range.stageFlags == 0 || (range.stageFlags & ~supportedStages) != 0 || range.size == 0
+           || (range.offset % 4U) != 0 || (range.size % 4U) != 0 || range.offset > maxPushConstantsSize
+           || range.size > maxPushConstantsSize - range.offset || (range.stageFlags & usedStages) != 0)
+        {
+            SPARK_LOG_ERROR("Invalid push constant range (stage={}, offset={}, size={}, max={}).", range.stageFlags,
+                            range.offset, range.size, maxPushConstantsSize);
+            return nullptr;
+        }
+        usedStages |= range.stageFlags;
+    }
+
+    std::vector<VkPushConstantRange> normalizedRanges(pushConstantRanges.begin(), pushConstantRanges.end());
+    std::sort(normalizedRanges.begin(), normalizedRanges.end(), [](const VkPushConstantRange& a, const VkPushConstantRange& b) {
+        if(a.offset != b.offset)
+            return a.offset < b.offset;
+        if(a.size != b.size)
+            return a.size < b.size;
+        return a.stageFlags < b.stageFlags;
+    });
+
     for(const std::unique_ptr<PipelineLayout>& existing : m_pipelineLayouts)
     {
-        if(existing->Matches(setLayouts))
+        if(existing->Matches(setLayouts, normalizedRanges))
             return existing.get();
     }
 
@@ -311,9 +406,11 @@ const PipelineLayout* Device::RequestPipelineLayout(std::span<const DescriptorSe
         nativeLayouts.push_back(layout->GetLayout());
 
     const VkPipelineLayoutCreateInfo createInfo{
-        .sType          = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
-        .setLayoutCount = static_cast<uint32_t>(nativeLayouts.size()),
-        .pSetLayouts    = nativeLayouts.empty() ? nullptr : nativeLayouts.data(),
+        .sType                  = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
+        .setLayoutCount         = static_cast<uint32_t>(nativeLayouts.size()),
+        .pSetLayouts            = nativeLayouts.empty() ? nullptr : nativeLayouts.data(),
+        .pushConstantRangeCount = static_cast<uint32_t>(normalizedRanges.size()),
+        .pPushConstantRanges    = normalizedRanges.empty() ? nullptr : normalizedRanges.data(),
     };
     VkPipelineLayout layout = VK_NULL_HANDLE;
     const VkResult   result = vkCreatePipelineLayout(m_device, &createInfo, nullptr, &layout);
@@ -324,7 +421,8 @@ const PipelineLayout* Device::RequestPipelineLayout(std::span<const DescriptorSe
     }
 
     std::vector<const DescriptorSetLayout*> owners(setLayouts.begin(), setLayouts.end());
-    auto        entry   = std::unique_ptr<PipelineLayout>(new PipelineLayout(*this, layout, std::move(owners)));
+    auto                                    entry =
+        std::unique_ptr<PipelineLayout>(new PipelineLayout(*this, layout, std::move(owners), std::move(normalizedRanges)));
     const auto* created = entry.get();
     m_pipelineLayouts.push_back(std::move(entry));
     return created;
@@ -480,7 +578,11 @@ void Device::UnregisterSwapchainImages()
         frame->renderFinishedSemaphore.Reset();
     }
     m_framebufferAllocator.Clear();
+    m_defaultDepthImage.Reset();
+    m_defaultDepthGeneration = 0;
+    m_defaultDepthExtent     = {};
     m_swapchainImages.clear();
+    ++m_swapchainGeneration;
 }
 
 uint64_t Device::AllocateImageViewId()
@@ -557,16 +659,46 @@ const ImageView& Device::GetSwapchainImageView() const
     return *view;
 }
 
-RenderPassInfo Device::GetSwapchainRenderPassInfo(SwapchainRenderPassType type) const
+RenderPassInfo Device::GetSwapchainRenderPassInfo(SwapchainRenderPassType type)
 {
-    SPARK_ASSERT(type == SwapchainRenderPassType::ColorOnly
-                 && GetFrameContext().swapchainFrameState == SwapchainFrameState::AcquirePending);
     RenderPassInfo info{};
-    info.colorAttachments[0]      = &GetSwapchainImageView();
+    if(type != SwapchainRenderPassType::ColorOnly && type != SwapchainRenderPassType::ColorDepth)
+    {
+        SPARK_LOG_ERROR("Invalid swapchain render pass type.");
+        return info;
+    }
+
+    const FrameContext& frame = GetFrameContext();
+    if(m_device == VK_NULL_HANDLE || frame.swapchainFrameState != SwapchainFrameState::AcquirePending
+       || frame.swapchainImageView == nullptr || !frame.swapchainImageView->IsValid())
+    {
+        SPARK_LOG_ERROR("Swapchain render pass requested without a valid acquired image.");
+        return info;
+    }
+
+    const ImageView* color  = frame.swapchainImageView;
+    const VkExtent2D extent = color->GetImage().GetExtent();
+    if(extent.width == 0 || extent.height == 0)
+    {
+        SPARK_LOG_ERROR("Acquired swapchain image has an invalid extent.");
+        return info;
+    }
+
+    info.colorAttachments[0]      = color;
     info.colorAttachmentCount     = 1;
     info.colorAttachmentClearMask = 1;
     info.colorAttachmentStoreMask = 1;
-    info.renderArea.extent        = info.colorAttachments[0]->GetImage().GetExtent();
+    info.renderArea.extent        = extent;
+
+    if(type == SwapchainRenderPassType::ColorDepth)
+    {
+        const ImageView* depth = GetOrCreateDefaultDepthAttachment(extent);
+        if(depth == nullptr)
+            return RenderPassInfo{};
+        info.depthStencilAttachment = depth;
+        info.depthStencilOps        = static_cast<uint32_t>(RenderPassDepthStencilOps::Clear);
+        info.clearDepthStencilValue = {1.f, 0};
+    }
     return info;
 }
 
@@ -592,11 +724,18 @@ GraphicsPipelineHandle Device::RequestGraphicsPipeline(const RenderPassInfo& ren
 {
     const auto validSpirv = [](std::span<const uint32_t> spirv) { return spirv.size() >= 5 && spirv[0] == 0x07230203U; };
     if(m_device == VK_NULL_HANDLE || !validSpirv(pipelineDesc.vertexSpirv) || !validSpirv(pipelineDesc.fragmentSpirv)
-       || pipelineDesc.vertexEntry.empty() || pipelineDesc.fragmentEntry.empty()
-       || renderPassInfo.colorAttachmentCount != 1 || renderPassInfo.colorAttachments[0] == nullptr
-       || renderPassInfo.depthStencilAttachment != nullptr || pipelineDesc.topology != VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST)
+       || pipelineDesc.vertexEntry.empty() || pipelineDesc.fragmentEntry.empty() || renderPassInfo.colorAttachmentCount != 1
+       || renderPassInfo.colorAttachments[0] == nullptr || pipelineDesc.topology != VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST
+       || (pipelineDesc.depthWriteEnable && !pipelineDesc.depthTestEnable))
     {
         SPARK_LOG_ERROR("Invalid graphics pipeline request.");
+        return nullptr;
+    }
+
+    const ImageView* depthView = renderPassInfo.depthStencilAttachment;
+    if(depthView == nullptr && pipelineDesc.depthTestEnable)
+    {
+        SPARK_LOG_ERROR("Depth testing requires a depth/stencil attachment.");
         return nullptr;
     }
 
@@ -625,6 +764,24 @@ GraphicsPipelineHandle Device::RequestGraphicsPipeline(const RenderPassInfo& ren
     {
         SPARK_LOG_ERROR("Invalid color attachment format for graphics pipeline.");
         return nullptr;
+    }
+
+    if(depthView != nullptr)
+    {
+        if(!depthView->IsValid() || depthView->GetDevice() != this || !IsDepthStencilFormat(depthView->GetImage().GetFormat())
+           || (depthView->GetImage().GetUsage() & VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT) == 0
+           || (depthView->GetAspectMask() & VK_IMAGE_ASPECT_DEPTH_BIT) == 0)
+        {
+            SPARK_LOG_ERROR("Depth/stencil attachment is invalid or unusable for graphics pipeline rendering.");
+            return nullptr;
+        }
+        const VkExtent2D colorExtent = attachmentView.GetImage().GetExtent();
+        const VkExtent2D depthExtent = depthView->GetImage().GetExtent();
+        if(depthExtent.width != colorExtent.width || depthExtent.height != colorExtent.height)
+        {
+            SPARK_LOG_ERROR("Depth/stencil attachment extent does not match the color attachment.");
+            return nullptr;
+        }
     }
 
     const PipelineLayout* resolvedLayout = pipelineDesc.pipelineLayout;
@@ -726,7 +883,12 @@ GraphicsPipelineHandle Device::RequestGraphicsPipeline(const RenderPassInfo& ren
         .rasterizationSamples = VK_SAMPLE_COUNT_1_BIT,
     };
     const VkPipelineDepthStencilStateCreateInfo depthStencilInfo{
-        .sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO,
+        .sType                 = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO,
+        .depthTestEnable       = pipelineDesc.depthTestEnable ? VK_TRUE : VK_FALSE,
+        .depthWriteEnable      = pipelineDesc.depthWriteEnable ? VK_TRUE : VK_FALSE,
+        .depthCompareOp        = pipelineDesc.depthTestEnable ? pipelineDesc.depthCompareOp : VK_COMPARE_OP_LESS,
+        .depthBoundsTestEnable = VK_FALSE,
+        .stencilTestEnable     = VK_FALSE,
     };
     const VkPipelineColorBlendAttachmentState blendAttachment{
         .blendEnable = VK_FALSE,

@@ -19,11 +19,14 @@ struct GraphicsPipelineDesc
 {
     std::span<const uint32_t> vertexSpirv;
     std::span<const uint32_t> fragmentSpirv;
-    std::string_view          vertexEntry   = "main";
-    std::string_view          fragmentEntry = "main";
-    VkPrimitiveTopology       topology      = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
-    VkCullModeFlags           cullMode      = VK_CULL_MODE_NONE;
-    VkFrontFace               frontFace     = VK_FRONT_FACE_COUNTER_CLOCKWISE;
+    std::string_view          vertexEntry      = "main";
+    std::string_view          fragmentEntry    = "main";
+    VkPrimitiveTopology       topology         = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+    VkCullModeFlags           cullMode         = VK_CULL_MODE_NONE;
+    VkFrontFace               frontFace        = VK_FRONT_FACE_COUNTER_CLOCKWISE;
+    bool                      depthTestEnable  = false;
+    bool                      depthWriteEnable = false;
+    VkCompareOp               depthCompareOp   = VK_COMPARE_OP_LESS;
 
     std::span<const VkVertexInputBindingDescription>   vertexBindings;
     std::span<const VkVertexInputAttributeDescription> vertexAttributes;
@@ -42,6 +45,7 @@ public:
     VkPipeline            GetPipeline() const { return m_pipeline; }
     Device*               GetDevice() const { return m_device; }
     VkFormat              GetColorAttachmentFormat() const { return m_colorAttachmentFormat; }
+    VkFormat              GetDepthAttachmentFormat() const { return m_depthAttachmentFormat; }
     const PipelineLayout* GetPipelineLayout() const { return m_pipelineLayout; }
 
     static utils::Hash CalculateGraphicsPipelineHash(const RenderPassInfo& renderPassInfo, const GraphicsPipelineDesc& pipelineDesc);
@@ -74,9 +78,12 @@ private:
     std::vector<VkVertexInputAttributeDescription> m_vertexAttributes;
 
     VkFormat              m_colorAttachmentFormat = VK_FORMAT_UNDEFINED;
+    VkFormat              m_depthAttachmentFormat = VK_FORMAT_UNDEFINED;
     uint32_t              m_colorAttachmentCount  = 0;
     VkSampleCountFlagBits m_sampleCount           = VK_SAMPLE_COUNT_1_BIT;
-    bool                  m_hasDepthStencil       = false;
+    bool                  m_depthTestEnable       = false;
+    bool                  m_depthWriteEnable      = false;
+    VkCompareOp           m_depthCompareOp        = VK_COMPARE_OP_LESS;
 };
 
 using GraphicsPipelineHandle = IntrusivePtr<GraphicsPipeline>;

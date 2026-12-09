@@ -21,23 +21,28 @@ struct ImageDesc
     VkImageUsageFlags usage  = 0;
 };
 
+[[nodiscard]] VkImageAspectFlags GetImageAspectMask(VkFormat format);
+[[nodiscard]] bool               IsDepthStencilFormat(VkFormat format);
+
 class ImageView : public IntrusivePtrEnabled<ImageView, std::default_delete<ImageView>, MultiThreadCounter>
 {
 public:
     ImageView(Device& device, VkImage image, VkFormat format, Image* imageOwner);
     ~ImageView();
 
-    bool         IsValid() const { return m_imageView != VK_NULL_HANDLE; }
-    VkImageView  GetView() const { return m_imageView; }
-    const Image& GetImage() const { return *m_image; }
-    Device*      GetDevice() const;
-    uint64_t     GetId() const { return m_imageViewId; }
+    bool               IsValid() const { return m_imageView != VK_NULL_HANDLE; }
+    VkImageView        GetView() const { return m_imageView; }
+    VkImageAspectFlags GetAspectMask() const { return m_aspectMask; }
+    const Image&       GetImage() const { return *m_image; }
+    Device*            GetDevice() const;
+    uint64_t           GetId() const { return m_imageViewId; }
 
 private:
-    Device*        m_device    = nullptr;
-    const Image*   m_image     = nullptr;
-    VkImageView    m_imageView = VK_NULL_HANDLE;
-    const uint64_t m_imageViewId;
+    Device*            m_device     = nullptr;
+    const Image*       m_image      = nullptr;
+    VkImageView        m_imageView  = VK_NULL_HANDLE;
+    VkImageAspectFlags m_aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+    const uint64_t     m_imageViewId;
 };
 
 using ImageViewHandle = IntrusivePtr<ImageView>;

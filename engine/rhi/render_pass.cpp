@@ -1,5 +1,6 @@
 #include "render_pass.h"
 #include "device.h"
+#include "image.h"
 #include "utils/log.h"
 
 namespace spark::rhi {
@@ -90,11 +91,13 @@ void RenderPass::DeriveAttachment(const RenderPassInfo&                         
                                             VK_ATTACHMENT_STORE_OP_STORE :
                                             VK_ATTACHMENT_STORE_OP_DONT_CARE;
 
-    depthStencilAttachment.format         = renderPassInfo.depthStencilAttachment->GetImage().GetFormat();
+    const VkFormat depthFormat            = renderPassInfo.depthStencilAttachment->GetImage().GetFormat();
+    const bool     hasStencil             = (GetImageAspectMask(depthFormat) & VK_IMAGE_ASPECT_STENCIL_BIT) != 0;
+    depthStencilAttachment.format         = depthFormat;
     depthStencilAttachment.loadOp         = loadOp;
     depthStencilAttachment.storeOp        = storeOp;
-    depthStencilAttachment.stencilLoadOp  = loadOp;
-    depthStencilAttachment.stencilStoreOp = storeOp;
+    depthStencilAttachment.stencilLoadOp  = hasStencil ? loadOp : VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+    depthStencilAttachment.stencilStoreOp = hasStencil ? storeOp : VK_ATTACHMENT_STORE_OP_DONT_CARE;
     depthStencilAttachment.initialLayout = loadOp == VK_ATTACHMENT_LOAD_OP_LOAD ? depthStencilLayout : VK_IMAGE_LAYOUT_UNDEFINED;
     depthStencilAttachment.finalLayout = depthStencilLayout;
 }
@@ -173,8 +176,9 @@ RenderPass::RenderPass(Device& device, utils::Hash hash, const RenderPassInfo& r
     if(hasDepthStencil)
     {
         dependency.srcStageMask |= VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
+        dependency.srcAccessMask |= VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
         dependency.dstStageMask |= VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
-        dependency.dstAccessMask |= VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+        dependency.dstAccessMask |= VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
     }
 
     VkRenderPassCreateInfo createInfo{.sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};

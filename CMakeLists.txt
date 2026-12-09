@@ -53,6 +53,7 @@ add_subdirectory(samples/s01_triangle)
 add_subdirectory(samples/s02_indexed_quad)
 add_subdirectory(samples/s03_textured_quad)
 add_subdirectory(samples/s04_render_to_texture)
+add_subdirectory(samples/s05_depth_tested_cube)
 add_subdirectory(samples/sandbox)
 
 if (WIN32 AND BUILD_TESTING)

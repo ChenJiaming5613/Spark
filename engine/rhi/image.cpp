@@ -5,6 +5,29 @@
 
 namespace spark::rhi {
 
+VkImageAspectFlags GetImageAspectMask(VkFormat format)
+{
+    switch(format)
+    {
+        case VK_FORMAT_D16_UNORM:
+        case VK_FORMAT_D32_SFLOAT:
+            return VK_IMAGE_ASPECT_DEPTH_BIT;
+        case VK_FORMAT_D16_UNORM_S8_UINT:
+        case VK_FORMAT_D24_UNORM_S8_UINT:
+        case VK_FORMAT_D32_SFLOAT_S8_UINT:
+            return VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT;
+        case VK_FORMAT_S8_UINT:
+            return VK_IMAGE_ASPECT_STENCIL_BIT;
+        default:
+            return VK_IMAGE_ASPECT_COLOR_BIT;
+    }
+}
+
+bool IsDepthStencilFormat(VkFormat format)
+{
+    return (GetImageAspectMask(format) & (VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT)) != 0;
+}
+
 Device* ImageView::GetDevice() const
 {
     return m_device;
@@ -13,6 +36,7 @@ Device* ImageView::GetDevice() const
 ImageView::ImageView(Device& device, VkImage image, VkFormat format, Image* imageOwner)
     : m_device(&device)
     , m_image(imageOwner)
+    , m_aspectMask(GetImageAspectMask(format))
     , m_imageViewId(device.AllocateImageViewId())
 {
     VkImageViewCreateInfo createInfo{.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
@@ -20,7 +44,7 @@ ImageView::ImageView(Device& device, VkImage image, VkFormat format, Image* imag
     createInfo.viewType         = VK_IMAGE_VIEW_TYPE_2D;
     createInfo.format           = format;
     createInfo.subresourceRange = {
-        .aspectMask     = VK_IMAGE_ASPECT_COLOR_BIT,
+        .aspectMask     = m_aspectMask,
         .baseMipLevel   = 0,
         .levelCount     = 1,
         .baseArrayLayer = 0,

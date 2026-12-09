@@ -50,10 +50,14 @@ const VkDescriptorSetLayoutBinding* DescriptorSetLayout::FindBinding(uint32_t bi
     return nullptr;
 }
 
-PipelineLayout::PipelineLayout(Device& device, VkPipelineLayout layout, std::vector<const DescriptorSetLayout*> setLayouts)
+PipelineLayout::PipelineLayout(Device&                                 device,
+                               VkPipelineLayout                        layout,
+                               std::vector<const DescriptorSetLayout*> setLayouts,
+                               std::vector<VkPushConstantRange>        pushConstantRanges)
     : m_device(&device)
     , m_layout(layout)
     , m_setLayouts(std::move(setLayouts))
+    , m_pushConstantRanges(std::move(pushConstantRanges))
 {
 }
 
@@ -65,14 +69,22 @@ PipelineLayout::~PipelineLayout()
     }
 }
 
-bool PipelineLayout::Matches(std::span<const DescriptorSetLayout* const> setLayouts) const
+bool PipelineLayout::Matches(std::span<const DescriptorSetLayout* const> setLayouts,
+                             std::span<const VkPushConstantRange>        pushConstantRanges) const
 {
-    if(m_setLayouts.size() != setLayouts.size())
+    if(m_setLayouts.size() != setLayouts.size() || m_pushConstantRanges.size() != pushConstantRanges.size())
         return false;
 
     for(size_t i = 0; i < m_setLayouts.size(); ++i)
     {
         if(m_setLayouts[i] != setLayouts[i])
+            return false;
+    }
+    for(size_t i = 0; i < m_pushConstantRanges.size(); ++i)
+    {
+        const VkPushConstantRange& owned = m_pushConstantRanges[i];
+        const VkPushConstantRange& input = pushConstantRanges[i];
+        if(owned.stageFlags != input.stageFlags || owned.offset != input.offset || owned.size != input.size)
             return false;
     }
     return true;

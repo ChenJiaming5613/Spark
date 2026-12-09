@@ -1,6 +1,8 @@
 #pragma once
 
 #include <array>
+#include <cstddef>
+#include <span>
 #include <volk.h>
 #include "utils/intrusive.h"
 #include "render_pass.h"
@@ -16,7 +18,8 @@ class PipelineLayout;
 
 enum class SwapchainRenderPassType
 {
-    ColorOnly
+    ColorOnly,
+    ColorDepth,
 };
 
 struct ImageBarrierInfo
@@ -51,6 +54,8 @@ public:
     bool BindIndexBuffer(const Buffer& buffer, VkDeviceSize offset, VkIndexType indexType);
 
     bool SetViewportAndScissor(VkRect2D area);
+
+    [[nodiscard]] bool PushConstants(VkShaderStageFlags stages, uint32_t offset, std::span<const std::byte> data);
 
     bool Draw(uint32_t vertexCount, uint32_t instanceCount = 1, uint32_t firstVertex = 0, uint32_t firstInstance = 0);
     bool DrawIndexed(uint32_t indexCount, uint32_t instanceCount = 1, uint32_t firstIndex = 0, int32_t vertexOffset = 0, uint32_t firstInstance = 0);
@@ -93,6 +98,7 @@ private:
     bool                    m_hasError              = false;
     const GraphicsPipeline* m_boundGraphicsPipeline = nullptr;
     VkFormat                m_colorAttachmentFormat = VK_FORMAT_UNDEFINED;
+    VkFormat                m_depthAttachmentFormat = VK_FORMAT_UNDEFINED;
     VkRect2D                m_renderArea{};
     bool                    m_viewportScissorConfigured = false;
     const DescriptorSet*    m_boundSet0                 = nullptr;

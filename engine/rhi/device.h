@@ -51,11 +51,12 @@ public:
 
     const ImageView& GetSwapchainImageView() const;
 
-    RenderPassInfo GetSwapchainRenderPassInfo(SwapchainRenderPassType type) const;
+    RenderPassInfo GetSwapchainRenderPassInfo(SwapchainRenderPassType type);
 
     GraphicsPipelineHandle RequestGraphicsPipeline(const RenderPassInfo& renderPassInfo, const GraphicsPipelineDesc& pipelineDesc);
     const DescriptorSetLayout* RequestDescriptorSetLayout(std::span<const VkDescriptorSetLayoutBinding> bindings);
-    const PipelineLayout*      RequestPipelineLayout(std::span<const DescriptorSetLayout* const> setLayouts);
+    const PipelineLayout*      RequestPipelineLayout(std::span<const DescriptorSetLayout* const> setLayouts,
+                                                     std::span<const VkPushConstantRange>        pushConstantRanges = {});
 
     CommandBufferHandle AllocateCommandBuffer(CommandBufferType commandBufferType = CommandBufferType::Generic) const;
     DescriptorSetHandle AllocateDescriptorSet(const DescriptorSetLayout& layout);
@@ -115,6 +116,9 @@ private:
 
     bool InitFrameContexts(uint32_t frameContextCount);
 
+    void             SelectDefaultDepthFormat();
+    const ImageView* GetOrCreateDefaultDepthAttachment(VkExtent2D extent);
+
     FrameContext& GetFrameContext() const;
 
     bool RegisterSwapchainImages(std::span<const VkImage> images, VkExtent2D extent, VkFormat format, VkImageUsageFlags usage, VkImageLayout swapchainLayout);
@@ -142,6 +146,11 @@ private:
     uint32_t                                   m_frameContextIndex = 0;
 
     std::vector<ImageHandle> m_swapchainImages;
+    uint64_t                 m_swapchainGeneration = 0;
+    VkFormat                 m_defaultDepthFormat  = VK_FORMAT_UNDEFINED;
+    ImageHandle              m_defaultDepthImage;
+    uint64_t                 m_defaultDepthGeneration = 0;
+    VkExtent2D               m_defaultDepthExtent     = {};
     // Render pass identity is hash-only (Granite style). A 64-bit hash collision
     // would reuse the wrong pass; add a full key comparison if that becomes a concern.
     std::unordered_map<utils::Hash, std::unique_ptr<RenderPass>> m_renderPasses;
