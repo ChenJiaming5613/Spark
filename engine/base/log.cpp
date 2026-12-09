@@ -64,8 +64,8 @@ void InitializeLog()
     spdlog::set_default_logger(logger);
     spdlog::set_pattern("%v");
 #else
-   auto logger = spdlog::stdout_color_mt("spark");
-   spdlog::set_default_logger(logger);
+    auto logger = spdlog::stdout_color_mt("spark");
+    spdlog::set_default_logger(logger);
     spdlog::set_pattern("[%Y-%m-%d %H:%M:%S.%e] [%^%l%$] %v");
 #endif
 

@@ -7,7 +7,7 @@
 #include <SDL3/SDL_filesystem.h>
 #include <SDL3/SDL_iostream.h>
 
-#include "utils/log.h"
+#include "base/log.h"
 
 namespace spark::application {
 

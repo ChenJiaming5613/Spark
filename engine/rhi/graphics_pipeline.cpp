@@ -27,9 +27,9 @@ VkCompareOp NormalizeDepthCompare(const GraphicsPipelineDesc& pipelineDesc)
 
 }  // namespace
 
-utils::Hash GraphicsPipeline::CalculateGraphicsPipelineHash(const RenderPassInfo& renderPassInfo, const GraphicsPipelineDesc& pipelineDesc)
+Hash GraphicsPipeline::CalculateGraphicsPipelineHash(const RenderPassInfo& renderPassInfo, const GraphicsPipelineDesc& pipelineDesc)
 {
-    utils::Hasher hasher;
+    Hasher hasher;
     hasher.Data(pipelineDesc.vertexSpirv.data(), pipelineDesc.vertexSpirv.size());
     hasher.U32(0);  // Separator between the two variable-length SPIR-V blobs.
     hasher.Data(pipelineDesc.fragmentSpirv.data(), pipelineDesc.fragmentSpirv.size());

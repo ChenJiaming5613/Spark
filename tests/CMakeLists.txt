@@ -13,10 +13,13 @@ add_executable(spark_tests
         context_test.cpp
         intrusive_test.cpp
         file_test.cpp
+        frame_clock_test.cpp
+        run_config_test.cpp
         rhi_resource_test.cpp
 )
 
 target_link_libraries(spark_tests PRIVATE
+        spark_application
         spark_rhi
         spark_utils
         Catch2::Catch2WithMain

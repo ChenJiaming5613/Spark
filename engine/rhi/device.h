@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <memory>
 #include <span>
 #include <unordered_map>
@@ -15,13 +16,22 @@
 #include "render_pass.h"
 #include "sampler.h"
 #include "semaphore.h"
-#include "utils/intrusive.h"
+#include "base/intrusive.h"
 
 namespace spark::rhi {
 
 class GraphicsPipeline;
 struct GraphicsPipelineDesc;
 using GraphicsPipelineHandle = IntrusivePtr<GraphicsPipeline>;
+
+struct CapturedFrame
+{
+    uint32_t               width    = 0;
+    uint32_t               height   = 0;
+    VkFormat               format   = VK_FORMAT_UNDEFINED;
+    uint32_t               rowPitch = 0;
+    std::vector<std::byte> bytes;
+};
 
 class Device : public IntrusivePtrEnabled<Device, std::default_delete<Device>, MultiThreadCounter>
 {
@@ -43,15 +53,22 @@ public:
 
     uint64_t GetFrameId() const { return m_frameId; }
 
+    uint32_t GetFrameContextCount() const { return static_cast<uint32_t>(m_frameContexts.size()); }
+
     VkQueue GetPresentQueue() const;
 
     const QueueInfo& GetQueueInfo() const { return m_queueInfo; }
 
     bool NextFrameContext();
 
-    const ImageView& GetSwapchainImageView() const;
+    bool InitOffscreenBackbuffer(VkExtent2D extent, VkFormat format, uint32_t imageCount);
+    void ShutdownOffscreenBackbuffer();
+    bool BeginOffscreenFrame();
+    bool EndOffscreenFrame(CapturedFrame* capture = nullptr);
 
-    RenderPassInfo GetSwapchainRenderPassInfo(SwapchainRenderPassType type);
+    const ImageView& GetBackbufferImageView() const;
+
+    RenderPassInfo GetBackbufferRenderPassInfo(BackbufferRenderPassType type);
 
     GraphicsPipelineHandle RequestGraphicsPipeline(const RenderPassInfo& renderPassInfo, const GraphicsPipelineDesc& pipelineDesc);
     const DescriptorSetLayout* RequestDescriptorSetLayout(std::span<const VkDescriptorSetLayoutBinding> bindings);
@@ -112,6 +129,8 @@ private:
         uint32_t                                swapchainImageIndex = UINT32_MAX;
         const ImageView*                        swapchainImageView  = nullptr;
         SwapchainFrameState                     swapchainFrameState = SwapchainFrameState::Idle;
+        const ImageView*                        backbufferView      = nullptr;
+        bool                                    frameStarted        = false;
     };
 
     bool InitFrameContexts(uint32_t frameContextCount);
@@ -125,6 +144,7 @@ private:
     void               UnregisterSwapchainImages();
     SemaphoreHandle    GetRenderAcquireSemaphore();
     void               SetSwapchainImageIndex(uint32_t index);
+    void               SetOffscreenBackbufferView(const ImageView& view);
     void               SetRenderFinishedSemaphore(SemaphoreHandle renderFinishedSemaphore);
     bool               DrainPendingAcquire();
     bool               EnqueueCommandBuffer(CommandBufferHandle& cmd);
@@ -147,23 +167,26 @@ private:
 
     std::vector<ImageHandle> m_swapchainImages;
     uint64_t                 m_swapchainImageGeneration = 0;
-    VkFormat                 m_defaultDepthImageFormat  = VK_FORMAT_UNDEFINED;
+    std::vector<ImageHandle> m_offscreenBackbufferImages;
+    std::vector<bool>        m_offscreenBackbufferInitialized;
+    VkFormat                 m_offscreenBackbufferFormat = VK_FORMAT_UNDEFINED;
+    VkFormat                 m_defaultDepthImageFormat   = VK_FORMAT_UNDEFINED;
     ImageHandle              m_defaultDepthImage;
     uint64_t                 m_defaultDepthImageGeneration = 0;
     VkExtent2D               m_defaultDepthImageExtent     = {};
     // Render pass identity is hash-only (Granite style). A 64-bit hash collision
     // would reuse the wrong pass; add a full key comparison if that becomes a concern.
-    std::unordered_map<utils::Hash, std::unique_ptr<RenderPass>> m_renderPasses;
-    FramebufferAllocator                                         m_framebufferAllocator;
-    uint64_t                                                     m_frameId         = 0;
-    uint64_t                                                     m_nextImageViewId = 1;
+    std::unordered_map<Hash, std::unique_ptr<RenderPass>> m_renderPasses;
+    FramebufferAllocator                                  m_framebufferAllocator;
+    uint64_t                                              m_frameId         = 0;
+    uint64_t                                              m_nextImageViewId = 1;
 
     VkDescriptorPool                                  m_descriptorPool = VK_NULL_HANDLE;
     std::vector<std::unique_ptr<DescriptorSetLayout>> m_descriptorSetLayouts;
     std::vector<std::unique_ptr<PipelineLayout>>      m_pipelineLayouts;
     // Hash buckets narrow candidates; every entry is then checked against its full
     // creation description so equal hashes can hold distinct pipelines.
-    std::unordered_map<utils::Hash, std::vector<GraphicsPipelineHandle>> m_graphicsPipelines;
+    std::unordered_map<Hash, std::vector<GraphicsPipelineHandle>> m_graphicsPipelines;
 };
 
 using DeviceHandle = IntrusivePtr<Device>;

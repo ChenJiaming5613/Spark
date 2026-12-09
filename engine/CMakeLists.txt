@@ -1,14 +1,24 @@
-add_subdirectory(utils)
+add_subdirectory(base)
 add_subdirectory(rhi)
-add_subdirectory(application)
+
+if (SPARK_BUILD_APPLICATION)
+    add_subdirectory(utils)
+    add_subdirectory(application)
+endif ()
 
 add_library(spark_engine INTERFACE)
 
 target_link_libraries(spark_engine INTERFACE
-    spark_application
     spark_rhi
-    spark_utils
+    spark_base
 )
+
+if (SPARK_BUILD_APPLICATION)
+    target_link_libraries(spark_engine INTERFACE
+        spark_application
+        spark_utils
+    )
+endif ()
 
 function(add_spark_application target)
     if (ANDROID)

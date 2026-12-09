@@ -10,8 +10,8 @@
 
 namespace {
 
+using spark::rhi::BackbufferRenderPassType;
 using spark::rhi::GraphicsPipelineDesc;
-using spark::rhi::SwapchainRenderPassType;
 
 class TriangleSampleApp final : public spark::application::Application
 {
@@ -27,7 +27,7 @@ protected:
             return false;
 
         auto& device                      = GetWSI().GetDevice();
-        auto  renderPassInfo              = device.GetSwapchainRenderPassInfo(SwapchainRenderPassType::ColorOnly);
+        auto  renderPassInfo              = device.GetBackbufferRenderPassInfo(BackbufferRenderPassType::ColorOnly);
         renderPassInfo.clearColorValue[0] = VkClearColorValue{.float32 = {0.04F, 0.04F, 0.04F, 1.0F}};
 
         const GraphicsPipelineDesc pipelineDesc{

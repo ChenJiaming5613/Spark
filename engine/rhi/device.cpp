@@ -1,9 +1,10 @@
 #include "device.h"
 #include <algorithm>
+#include <limits>
 #include <string>
 #include <utility>
 #include "graphics_pipeline.h"
-#include "utils/log.h"
+#include "base/log.h"
 #include "vma.h"
 
 #ifdef _WIN32
@@ -151,7 +152,8 @@ const ImageView* Device::GetOrCreateDefaultDepthAttachment(VkExtent2D extent)
 BufferHandle Device::CreateBuffer(const BufferDesc& bufferInfo)
 {
     if(m_device == VK_NULL_HANDLE || m_allocator == nullptr || bufferInfo.size == 0 || bufferInfo.usage == 0
-       || (bufferInfo.memoryType != BufferMemoryType::HostVisible && bufferInfo.memoryType != BufferMemoryType::DeviceLocal))
+       || (bufferInfo.memoryType != BufferMemoryType::HostVisible && bufferInfo.memoryType != BufferMemoryType::DeviceLocal
+           && bufferInfo.memoryType != BufferMemoryType::Readback))
     {
         SPARK_LOG_ERROR("Invalid buffer request.");
         return {};
@@ -168,6 +170,12 @@ BufferHandle Device::CreateBuffer(const BufferDesc& bufferInfo)
     {
         allocationInfo.usage = VMA_MEMORY_USAGE_AUTO;
         allocationInfo.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT;
+    }
+    else if(bufferInfo.memoryType == BufferMemoryType::Readback)
+    {
+        allocationInfo.usage          = VMA_MEMORY_USAGE_AUTO;
+        allocationInfo.flags          = VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT;
+        allocationInfo.preferredFlags = VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
     }
     else
     {
@@ -577,6 +585,8 @@ void Device::UnregisterSwapchainImages()
         frame->swapchainImageView  = nullptr;
         frame->swapchainFrameState = SwapchainFrameState::Idle;
         frame->renderFinishedSemaphore.Reset();
+        frame->backbufferView = nullptr;
+        frame->frameStarted   = false;
     }
     m_framebufferAllocator.Clear();
     m_defaultDepthImage.Reset();
@@ -584,6 +594,159 @@ void Device::UnregisterSwapchainImages()
     m_defaultDepthImageExtent     = {};
     m_swapchainImages.clear();
     ++m_swapchainImageGeneration;
+}
+
+bool Device::InitOffscreenBackbuffer(VkExtent2D extent, VkFormat format, uint32_t imageCount)
+{
+    if(!m_offscreenBackbufferImages.empty() || extent.width == 0 || extent.height == 0 || format == VK_FORMAT_UNDEFINED
+       || imageCount == 0 || m_frameContexts.empty())
+    {
+        SPARK_LOG_ERROR("Invalid offscreen backbuffer request.");
+        return false;
+    }
+
+    const ImageDesc desc{
+        .format = format,
+        .extent = extent,
+        .usage  = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
+    };
+    std::vector<ImageHandle> images;
+    images.reserve(imageCount);
+    for(uint32_t i = 0; i < imageCount; ++i)
+    {
+        ImageHandle image = CreateImage(desc);
+        if(!image || !image->IsValid())
+        {
+            SPARK_LOG_ERROR("Failed to create offscreen backbuffer image {}.", i);
+            return false;
+        }
+        images.push_back(std::move(image));
+    }
+
+    m_offscreenBackbufferImages = std::move(images);
+    m_offscreenBackbufferInitialized.assign(imageCount, false);
+    m_offscreenBackbufferFormat = format;
+    return true;
+}
+
+void Device::ShutdownOffscreenBackbuffer()
+{
+    WaitIdle();
+    for(auto& frame : m_frameContexts)
+    {
+        frame->backbufferView = nullptr;
+        frame->frameStarted   = false;
+    }
+    m_framebufferAllocator.Clear();
+    m_defaultDepthImage.Reset();
+    m_defaultDepthImageGeneration = 0;
+    m_defaultDepthImageExtent     = {};
+    m_offscreenBackbufferImages.clear();
+    m_offscreenBackbufferInitialized.clear();
+    m_offscreenBackbufferFormat = VK_FORMAT_UNDEFINED;
+}
+
+bool Device::BeginOffscreenFrame()
+{
+    if(m_offscreenBackbufferImages.empty())
+        return false;
+
+    auto&        frame = GetFrameContext();
+    const size_t index = frame.frameContextIndex % m_offscreenBackbufferImages.size();
+    ImageHandle& image = m_offscreenBackbufferImages[index];
+
+    if(!m_offscreenBackbufferInitialized[index])
+    {
+        CommandBufferHandle cmd = AllocateCommandBuffer();
+        if(!cmd)
+            return false;
+
+        const ImageBarrierInfo barrier{
+            .srcStageMask     = VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+            .srcAccessMask    = 0,
+            .dstStageMask     = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+            .dstAccessMask    = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+            .oldLayout        = VK_IMAGE_LAYOUT_UNDEFINED,
+            .newLayout        = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+            .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1},
+        };
+        if(!cmd->ImageBarrier(*image, barrier) || !Submit(cmd))
+            return false;
+
+        m_offscreenBackbufferInitialized[index] = true;
+    }
+
+    SetOffscreenBackbufferView(image->GetView());
+    return true;
+}
+
+bool Device::EndOffscreenFrame(CapturedFrame* capture)
+{
+    if(capture == nullptr)
+        return FlushFrameSubmission();
+
+    const FrameContext& frame = GetFrameContext();
+    if(!frame.frameStarted || frame.backbufferView == nullptr)
+    {
+        SPARK_LOG_ERROR("Cannot capture a frame without a valid backbuffer.");
+        return false;
+    }
+
+    const Image&     image      = frame.backbufferView->GetImage();
+    const VkExtent2D extent     = image.GetExtent();
+    const uint64_t   rowBytes   = static_cast<uint64_t>(extent.width) * 4U;
+    const uint64_t   totalBytes = rowBytes * extent.height;
+    if(totalBytes == 0 || totalBytes > (std::numeric_limits<size_t>::max)())
+    {
+        SPARK_LOG_ERROR("Capture size overflows the host address space.");
+        return false;
+    }
+
+    BufferHandle readback = CreateBuffer({
+        .size       = totalBytes,
+        .usage      = VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+        .memoryType = BufferMemoryType::Readback,
+    });
+    if(!readback)
+        return false;
+
+    CommandBufferHandle cmd = AllocateCommandBuffer();
+    if(!cmd)
+        return false;
+
+    const ImageBarrierInfo toTransfer{
+        .srcStageMask     = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+        .srcAccessMask    = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+        .dstStageMask     = VK_PIPELINE_STAGE_TRANSFER_BIT,
+        .dstAccessMask    = VK_ACCESS_TRANSFER_READ_BIT,
+        .oldLayout        = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+        .newLayout        = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+        .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1},
+    };
+    if(!cmd->ImageBarrier(image, toTransfer))
+        return false;
+
+    const VkBufferImageCopy region{
+        .bufferOffset      = 0,
+        .bufferRowLength   = 0,
+        .bufferImageHeight = 0,
+        .imageSubresource  = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
+        .imageOffset       = {0, 0, 0},
+        .imageExtent       = {extent.width, extent.height, 1},
+    };
+    if(!cmd->CopyImageToBuffer(image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, *readback, region))
+        return false;
+
+    FenceHandle done;
+    if(!Submit(cmd, &done) || !done || !done->WaitFence())
+        return false;
+
+    capture->width    = extent.width;
+    capture->height   = extent.height;
+    capture->format   = image.GetFormat();
+    capture->rowPitch = static_cast<uint32_t>(rowBytes);
+    capture->bytes.resize(static_cast<size_t>(totalBytes));
+    return readback->ReadHostData(0, capture->bytes);
 }
 
 uint64_t Device::AllocateImageViewId()
@@ -601,6 +764,15 @@ void Device::SetSwapchainImageIndex(uint32_t index)
     frame.swapchainImageIndex = index;
     frame.swapchainImageView  = &m_swapchainImages[index]->GetView();
     frame.swapchainFrameState = SwapchainFrameState::AcquirePending;
+    frame.backbufferView      = frame.swapchainImageView;
+    frame.frameStarted        = true;
+}
+
+void Device::SetOffscreenBackbufferView(const ImageView& view)
+{
+    auto& frame          = GetFrameContext();
+    frame.backbufferView = &view;
+    frame.frameStarted   = true;
 }
 
 void Device::SetRenderFinishedSemaphore(SemaphoreHandle renderFinishedSemaphore)
@@ -653,35 +825,34 @@ void Device::WaitIdle() const
         SPARK_LOG_ERROR("vkDeviceWaitIdle failed.");
 }
 
-const ImageView& Device::GetSwapchainImageView() const
+const ImageView& Device::GetBackbufferImageView() const
 {
-    const ImageView* view = GetFrameContext().swapchainImageView;
+    const ImageView* view = GetFrameContext().backbufferView;
     SPARK_ASSERT(view != nullptr);
     return *view;
 }
 
-RenderPassInfo Device::GetSwapchainRenderPassInfo(SwapchainRenderPassType type)
+RenderPassInfo Device::GetBackbufferRenderPassInfo(BackbufferRenderPassType type)
 {
     RenderPassInfo info{};
-    if(type != SwapchainRenderPassType::ColorOnly && type != SwapchainRenderPassType::ColorDepth)
+    if(type != BackbufferRenderPassType::ColorOnly && type != BackbufferRenderPassType::ColorDepth)
     {
         SPARK_LOG_ERROR("Invalid swapchain render pass type.");
         return info;
     }
 
     const FrameContext& frame = GetFrameContext();
-    if(m_device == VK_NULL_HANDLE || frame.swapchainFrameState != SwapchainFrameState::AcquirePending
-       || frame.swapchainImageView == nullptr || !frame.swapchainImageView->IsValid())
+    if(m_device == VK_NULL_HANDLE || !frame.frameStarted || frame.backbufferView == nullptr || !frame.backbufferView->IsValid())
     {
-        SPARK_LOG_ERROR("Swapchain render pass requested without a valid acquired image.");
+        SPARK_LOG_ERROR("Backbuffer render pass requested without a valid frame backbuffer.");
         return info;
     }
 
-    const ImageView* color  = frame.swapchainImageView;
+    const ImageView* color  = frame.backbufferView;
     const VkExtent2D extent = color->GetImage().GetExtent();
     if(extent.width == 0 || extent.height == 0)
     {
-        SPARK_LOG_ERROR("Acquired swapchain image has an invalid extent.");
+        SPARK_LOG_ERROR("Frame backbuffer has an invalid extent.");
         return info;
     }
 
@@ -691,7 +862,7 @@ RenderPassInfo Device::GetSwapchainRenderPassInfo(SwapchainRenderPassType type)
     info.colorAttachmentStoreMask = 1;
     info.renderArea.extent        = extent;
 
-    if(type == SwapchainRenderPassType::ColorDepth)
+    if(type == BackbufferRenderPassType::ColorDepth)
     {
         const ImageView* depth = GetOrCreateDefaultDepthAttachment(extent);
         if(depth == nullptr)
@@ -705,8 +876,8 @@ RenderPassInfo Device::GetSwapchainRenderPassInfo(SwapchainRenderPassType type)
 
 const RenderPass& Device::RequestRenderPass(const RenderPassInfo& renderPassInfo)
 {
-    const utils::Hash hash = RenderPass::CalculateHash(renderPassInfo);
-    auto              it   = m_renderPasses.find(hash);
+    const Hash hash = RenderPass::CalculateHash(renderPassInfo);
+    auto       it   = m_renderPasses.find(hash);
     if(it != m_renderPasses.end())
     {
         return *it->second;
@@ -798,11 +969,11 @@ GraphicsPipelineHandle Device::RequestGraphicsPipeline(const RenderPassInfo& ren
     if(resolvedLayout == nullptr || !resolvedLayout->IsValid())
         return nullptr;
 
-    utils::Hasher combinedHasher;
+    Hasher combinedHasher;
     combinedHasher.U64(GraphicsPipeline::CalculateGraphicsPipelineHash(renderPassInfo, pipelineDesc));
     combinedHasher.U64(reinterpret_cast<uint64_t>(resolvedLayout->GetLayout()));
-    const utils::Hash hash = combinedHasher.GetHash();
-    const auto        it   = m_graphicsPipelines.find(hash);
+    const Hash hash = combinedHasher.GetHash();
+    const auto it   = m_graphicsPipelines.find(hash);
     if(it != m_graphicsPipelines.end())
     {
         for(const GraphicsPipelineHandle& cached : it->second)
@@ -1207,6 +1378,8 @@ bool Device::FrameContext::Begin()
     swapchainFrameState = SwapchainFrameState::Idle;
     swapchainImageIndex = UINT32_MAX;
     swapchainImageView  = nullptr;
+    backbufferView      = nullptr;
+    frameStarted        = false;
     renderFinishedSemaphore.Reset();
     return commandPools[static_cast<uint8_t>(QueueType::Graphics)].Reset();
 }

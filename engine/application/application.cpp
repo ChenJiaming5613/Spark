@@ -1,15 +1,27 @@
 #include "application.h"
-#include <chrono>
-#include <optional>
+#include <cstdlib>
+#include "base/log.h"
 #include "file_system_sdl3.h"
+#include "utils/frame_clock.h"
+#include "utils/png_writer.h"
+#include "wsi_platform_headless.h"
 #include "wsi_platform_sdl3.h"
-#include "utils/file.h"
-#include "utils/log.h"
 
 namespace spark::application {
+namespace {
 
-std::unique_ptr<rhi::WSIPlatform> Application::CreateWSIPlatform()
+bool HasExplicitConfigPath()
 {
+    const char* path = std::getenv("SPARK_RUN_CONFIG");
+    return path != nullptr && *path != '\0';
+}
+
+}  // namespace
+
+std::unique_ptr<rhi::WSIPlatform> Application::CreateWSIPlatform(const RunConfig& config)
+{
+    if(config.wsiPlatformType == WSIPlatformType::Headless)
+        return std::make_unique<WSIPlatformHeadless>();
     return std::make_unique<WSIPlatformSDL3>();
 }
 
@@ -28,9 +40,18 @@ bool Application::Run()
     }
     s_runStarted = true;
 
-    m_wsiPlatform = CreateWSIPlatform();
-    if(!m_wsiPlatform || !m_wsiPlatform->Init(GetName(), GetDefaultWidth(), GetDefaultHeight()))
+    const auto  configPath = ResolveRunConfigPath();
+    std::string error;
+    if(!LoadRunConfig(configPath, HasExplicitConfigPath(), GetDefaultWidth(), GetDefaultHeight(), m_config, error))
     {
+        SPARK_LOG_ERROR("Failed to load configuration from {}: {}", configPath.string(), error);
+        return false;
+    }
+
+    m_wsiPlatform = CreateWSIPlatform(m_config);
+    if(!m_wsiPlatform || !m_wsiPlatform->Init(GetName(), m_config.width, m_config.height))
+    {
+        SPARK_LOG_ERROR("Failed to initialize the WSI platform.");
         return false;
     }
 
@@ -47,15 +68,15 @@ bool Application::Run()
     } fileSystemRegistration(m_fileSystem.get());
 
     m_wsi.SetWSIPlatform(m_wsiPlatform.get());
+    m_wsi.SetBackend(m_config.wsiPlatformType == WSIPlatformType::Headless ? rhi::WsiBackend::Offscreen : rhi::WsiBackend::Surface);
     if(!m_wsi.Init())
     {
+        SPARK_LOG_ERROR("Failed to initialize WSI.");
         return false;
     }
 
-    using Clock   = std::chrono::steady_clock;
-    using Seconds = std::chrono::duration<double>;
-    std::optional<Clock::time_point> firstFrame;
-    Clock::time_point                previousFrame{};
+    utils::FrameClock clock(m_config.wsiPlatformType == WSIPlatformType::Headless);
+    uint64_t          completedFrames = 0;
 
     while(m_wsiPlatform->PollEvents())
     {
@@ -65,30 +86,37 @@ bool Application::Run()
             return false;
         }
 
-        const auto now = Clock::now();
-        if(!firstFrame)
-        {
-            firstFrame    = now;
-            previousFrame = now;
-        }
-        const double deltaTime   = Seconds(now - previousFrame).count();
-        const double elapsedTime = Seconds(now - *firstFrame).count();
-        previousFrame            = now;
-
+        const auto [deltaTime, elapsedTime] = clock.Next();
         if(!RenderFrame(deltaTime, elapsedTime))
         {
             SPARK_LOG_ERROR("Failed to render frame.");
             return false;
         }
 
-        if(!m_wsi.EndFrame())
+        const bool capture = m_config.wsiPlatformType == WSIPlatformType::Headless && completedFrames + 1 == m_config.captureFrameId;
+        rhi::CapturedFrame pixels;
+        if(!m_wsi.EndFrame(capture ? &pixels : nullptr))
         {
             SPARK_LOG_ERROR("Failed to end frame.");
             return false;
         }
+
+        ++completedFrames;
+        if(capture)
+        {
+            std::string error;
+            const bool  bgra = pixels.format == VK_FORMAT_B8G8R8A8_SRGB || pixels.format == VK_FORMAT_B8G8R8A8_UNORM;
+            if(!utils::WritePng(m_config.path, pixels.width, pixels.height, pixels.rowPitch, bgra, pixels.bytes, error))
+            {
+                SPARK_LOG_ERROR("Failed to write PNG: {}", error);
+                return false;
+            }
+            return true;
+        }
     }
 
-    return true;
+    // Headless must reach the requested frame; a windowed run ends on a normal quit.
+    return m_config.wsiPlatformType != WSIPlatformType::Headless;
 }
 
 }  // namespace spark::application

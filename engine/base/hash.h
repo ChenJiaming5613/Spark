@@ -2,7 +2,7 @@
 
 #include <cstdint>
 
-namespace spark::utils {
+namespace spark {
 
 using Hash = uint64_t;
 
@@ -47,4 +47,4 @@ private:
     Hash m_hash = 0;
 };
 
-}  // namespace spark::utils
+}  // namespace spark

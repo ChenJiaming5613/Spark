@@ -70,7 +70,7 @@ private:
         scene.renderArea.extent        = kExtent;
         scene.clearColorValue[0]       = VkClearColorValue{.float32 = {0.12f, 0.18f, 0.27f, 1.f}};
 
-        auto screen               = device.GetSwapchainRenderPassInfo(rhi::SwapchainRenderPassType::ColorOnly);
+        auto screen               = device.GetBackbufferRenderPassInfo(rhi::BackbufferRenderPassType::ColorOnly);
         screen.clearColorValue[0] = VkClearColorValue{.float32 = {0.025f, 0.025f, 0.035f, 1.f}};
 
         auto scenePSO = device.RequestGraphicsPipeline(scene, {

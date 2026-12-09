@@ -1,6 +1,6 @@
 #include "wsi_platform_sdl3.h"
 
-#include "utils/log.h"
+#include "base/log.h"
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_vulkan.h>

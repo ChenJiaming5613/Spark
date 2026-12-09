@@ -1,7 +1,7 @@
 #include "render_pass.h"
 #include "device.h"
 #include "image.h"
-#include "utils/log.h"
+#include "base/log.h"
 
 namespace spark::rhi {
 
@@ -102,14 +102,14 @@ void RenderPass::DeriveAttachment(const RenderPassInfo&                         
     depthStencilAttachment.finalLayout = depthStencilLayout;
 }
 
-utils::Hash RenderPass::CalculateHash(const RenderPassInfo& renderPassInfo)
+Hash RenderPass::CalculateHash(const RenderPassInfo& renderPassInfo)
 {
     std::array<VkAttachmentDescription, MaxColorAttachmentCount> colorAttachments{};
     VkAttachmentDescription                                      depthStencil{};
     DeriveAttachment(renderPassInfo, colorAttachments, depthStencil);
 
-    utils::Hasher hasher;
-    const auto    hashAttachment = [&hasher](const VkAttachmentDescription& attachment) {
+    Hasher     hasher;
+    const auto hashAttachment = [&hasher](const VkAttachmentDescription& attachment) {
         hasher.U32(static_cast<uint32_t>(attachment.format));
         hasher.U32(static_cast<uint32_t>(attachment.samples));
         hasher.U32(static_cast<uint32_t>(attachment.loadOp));
@@ -133,7 +133,7 @@ utils::Hash RenderPass::CalculateHash(const RenderPassInfo& renderPassInfo)
     return hasher.GetHash();
 }
 
-RenderPass::RenderPass(Device& device, utils::Hash hash, const RenderPassInfo& renderPassInfo)
+RenderPass::RenderPass(Device& device, Hash hash, const RenderPassInfo& renderPassInfo)
     : HashedObject(hash)
     , m_device(&device)
 {

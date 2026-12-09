@@ -5,7 +5,7 @@
 #include "device.h"
 #include "image.h"
 #include "sampler.h"
-#include "utils/log.h"
+#include "base/log.h"
 
 namespace spark::rhi {
 

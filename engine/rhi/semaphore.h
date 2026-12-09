@@ -1,7 +1,7 @@
 #pragma once
 
 #include <volk.h>
-#include "utils/intrusive.h"
+#include "base/intrusive.h"
 
 namespace spark::rhi {
 

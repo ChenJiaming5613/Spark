@@ -1,6 +1,6 @@
 #include "fence.h"
 #include "device.h"
-#include "utils/log.h"
+#include "base/log.h"
 
 namespace spark::rhi {
 

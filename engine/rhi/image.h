@@ -2,7 +2,7 @@
 
 #include <cstdint>
 #include <volk.h>
-#include "utils/intrusive.h"
+#include "base/intrusive.h"
 
 struct VmaAllocator_T;
 struct VmaAllocation_T;

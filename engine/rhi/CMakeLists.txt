@@ -71,5 +71,5 @@ target_link_libraries(spark_rhi PUBLIC
         Vulkan::Headers
         volk::volk
         GPUOpen::VulkanMemoryAllocator
-        spark_utils
+        spark_base
 )

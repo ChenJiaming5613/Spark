@@ -3,6 +3,7 @@
 #include <memory>
 #include <string>
 #include "rhi/wsi.h"
+#include "run_config.h"
 #include "utils/file.h"
 
 namespace spark::application {
@@ -21,12 +22,13 @@ public:
     virtual uint32_t    GetDefaultHeight() { return 720; }
 
 protected:
-    virtual std::unique_ptr<rhi::WSIPlatform>   CreateWSIPlatform();
+    virtual std::unique_ptr<rhi::WSIPlatform>   CreateWSIPlatform(const RunConfig& config);
     virtual std::unique_ptr<utils::IFileSystem> CreateFileSystem();
 
     virtual bool RenderFrame(double deltaTime, double elapsedTime) = 0;
 
 private:
+    RunConfig                           m_config;
     std::unique_ptr<rhi::WSIPlatform>   m_wsiPlatform;
     std::unique_ptr<utils::IFileSystem> m_fileSystem;
     rhi::WSI                            m_wsi;

@@ -4,7 +4,7 @@
 #include <cstddef>
 #include <span>
 #include <volk.h>
-#include "utils/intrusive.h"
+#include "base/intrusive.h"
 #include "render_pass.h"
 
 namespace spark::rhi {
@@ -16,7 +16,7 @@ class GraphicsPipeline;
 class Image;
 class PipelineLayout;
 
-enum class SwapchainRenderPassType
+enum class BackbufferRenderPassType
 {
     ColorOnly,
     ColorDepth,
@@ -71,6 +71,7 @@ public:
 
     [[nodiscard]] bool ImageBarrier(const Image& image, const ImageBarrierInfo& info);
     [[nodiscard]] bool CopyBufferToImage(const Buffer& src, const Image& dst, VkImageLayout dstLayout, const VkBufferImageCopy& region);
+    [[nodiscard]] bool CopyImageToBuffer(const Image& src, VkImageLayout srcLayout, const Buffer& dst, const VkBufferImageCopy& region);
 
     Device*                GetDevice() const { return m_device; }
     uint64_t               GetFrameId() const { return m_frameId; }

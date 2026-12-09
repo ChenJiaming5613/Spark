@@ -42,6 +42,12 @@ public:
     virtual bool ConsumeResizeRequest() { return false; }
 };
 
+enum class WsiBackend
+{
+    Surface,
+    Offscreen,
+};
+
 class WSI
 {
 public:
@@ -50,6 +56,8 @@ public:
     ~WSI();
 
     void SetWSIPlatform(WSIPlatform* wsiPlatform) { m_wsiPlatform = wsiPlatform; }
+
+    void SetBackend(WsiBackend backend) { m_backend = backend; }
 
     bool Init();
 
@@ -61,7 +69,7 @@ public:
 
     bool BeginFrame();
 
-    bool EndFrame();
+    bool EndFrame(CapturedFrame* capture = nullptr);
 
 private:
     bool InitContext();
@@ -69,11 +77,13 @@ private:
     bool InitDevice();
 
     bool InitSwapchain();
+    bool InitOffscreenOutput();
     void DestroySwapchain();
     bool RebuildSwapchain();
     void WaitSwapchainIdle();
 
     WSIPlatform*                  m_wsiPlatform = nullptr;
+    WsiBackend                    m_backend     = WsiBackend::Surface;
     ContextHandle                 m_context;
     DeviceHandle                  m_device;
     VkSurfaceKHR                  m_surface   = VK_NULL_HANDLE;

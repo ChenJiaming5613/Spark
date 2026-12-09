@@ -4,7 +4,7 @@
 #include <memory>
 #include <span>
 #include <volk.h>
-#include "utils/intrusive.h"
+#include "base/intrusive.h"
 
 struct VmaAllocator_T;
 struct VmaAllocation_T;
@@ -17,6 +17,7 @@ enum class BufferMemoryType : uint8_t
 {
     HostVisible,
     DeviceLocal,
+    Readback,
 };
 
 struct BufferDesc
@@ -38,6 +39,7 @@ public:
     Device*            GetDevice() const { return m_device; }
 
     bool WriteHostData(VkDeviceSize offset, std::span<const std::byte> data) const;
+    bool ReadHostData(VkDeviceSize offset, std::span<std::byte> data) const;
 
 private:
     friend class Device;

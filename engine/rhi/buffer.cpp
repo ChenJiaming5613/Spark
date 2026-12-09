@@ -1,6 +1,6 @@
 #include "buffer.h"
 #include "vma.h"
-#include "utils/log.h"
+#include "base/log.h"
 
 namespace spark::rhi {
 
@@ -35,6 +35,24 @@ bool Buffer::WriteHostData(VkDeviceSize offset, std::span<const std::byte> data)
     if(vmaCopyMemoryToAllocation(m_allocator, data.data(), m_allocation, offset, data.size()) != VK_SUCCESS)
     {
         SPARK_LOG_ERROR("vmaCopyMemoryToAllocation failed.");
+        return false;
+    }
+
+    return true;
+}
+
+bool Buffer::ReadHostData(VkDeviceSize offset, std::span<std::byte> data) const
+{
+    if(m_memoryType != BufferMemoryType::Readback || m_buffer == VK_NULL_HANDLE || m_allocation == nullptr
+       || data.empty() || offset > m_size || data.size() > m_size - offset)
+    {
+        SPARK_LOG_ERROR("Invalid host buffer read.");
+        return false;
+    }
+
+    if(vmaCopyAllocationToMemory(m_allocator, m_allocation, offset, data.data(), data.size()) != VK_SUCCESS)
+    {
+        SPARK_LOG_ERROR("vmaCopyAllocationToMemory failed.");
         return false;
     }
 

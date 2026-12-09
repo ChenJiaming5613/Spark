@@ -5,7 +5,7 @@
 #include <memory>
 #include <vector>
 #include <volk.h>
-#include "utils/hash.h"
+#include "base/hash.h"
 
 namespace spark::rhi {
 
@@ -36,7 +36,7 @@ struct RenderPassInfo
     VkClearDepthStencilValue                               clearDepthStencilValue = {};
 };
 
-class RenderPass : public utils::HashedObject
+class RenderPass : public HashedObject
 {
 public:
     RenderPass(const RenderPass&)            = delete;
@@ -47,12 +47,12 @@ public:
 
     VkRenderPass GetRenderPass() const { return m_renderPass; }
 
-    static utils::Hash CalculateHash(const RenderPassInfo& renderPassInfo);
+    static Hash CalculateHash(const RenderPassInfo& renderPassInfo);
 
 private:
     friend class Device;
 
-    RenderPass(Device& device, utils::Hash hash, const RenderPassInfo& renderPassInfo);
+    RenderPass(Device& device, Hash hash, const RenderPassInfo& renderPassInfo);
     static void DeriveAttachment(const RenderPassInfo&                                         renderPassInfo,
                                  std::array<VkAttachmentDescription, MaxColorAttachmentCount>& colorAttachments,
                                  VkAttachmentDescription&                                      depthStencilAttachment);
@@ -63,7 +63,7 @@ private:
 
 struct FramebufferKey
 {
-    utils::Hash                                   renderPassHash     = 0;
+    Hash                                          renderPassHash     = 0;
     uint32_t                                      width              = 0;
     uint32_t                                      height             = 0;
     uint32_t                                      colorCount         = 0;

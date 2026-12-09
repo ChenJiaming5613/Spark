@@ -112,7 +112,7 @@ private:
         if(!m_geometry && !Init(device))
             return false;
 
-        auto       pass   = device.GetSwapchainRenderPassInfo(rhi::SwapchainRenderPassType::ColorDepth);
+        auto       pass   = device.GetBackbufferRenderPassInfo(rhi::BackbufferRenderPassType::ColorDepth);
         const auto extent = pass.renderArea.extent;
         if(extent.width == 0 || extent.height == 0)
             return false;

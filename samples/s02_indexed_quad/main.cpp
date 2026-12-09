@@ -14,6 +14,7 @@
 
 namespace {
 
+using spark::rhi::BackbufferRenderPassType;
 using spark::rhi::BufferDesc;
 using spark::rhi::BufferHandle;
 using spark::rhi::BufferMemoryType;
@@ -21,7 +22,6 @@ using spark::rhi::CommandBuffer;
 using spark::rhi::Device;
 using spark::rhi::FenceHandle;
 using spark::rhi::GraphicsPipelineDesc;
-using spark::rhi::SwapchainRenderPassType;
 
 struct Vertex
 {
@@ -67,7 +67,7 @@ protected:
         if(!InitResources(device))
             return false;
 
-        auto renderPassInfo               = device.GetSwapchainRenderPassInfo(SwapchainRenderPassType::ColorOnly);
+        auto renderPassInfo               = device.GetBackbufferRenderPassInfo(BackbufferRenderPassType::ColorOnly);
         renderPassInfo.clearColorValue[0] = VkClearColorValue{.float32 = {0.04F, 0.04F, 0.04F, 1.0F}};
 
         const GraphicsPipelineDesc pipelineDesc{

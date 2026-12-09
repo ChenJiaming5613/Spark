@@ -6,8 +6,8 @@
 #include <string_view>
 #include <vector>
 #include <volk.h>
-#include "utils/hash.h"
-#include "utils/intrusive.h"
+#include "base/hash.h"
+#include "base/intrusive.h"
 
 namespace spark::rhi {
 
@@ -48,7 +48,7 @@ public:
     VkFormat              GetDepthAttachmentFormat() const { return m_depthAttachmentFormat; }
     const PipelineLayout* GetPipelineLayout() const { return m_pipelineLayout; }
 
-    static utils::Hash CalculateGraphicsPipelineHash(const RenderPassInfo& renderPassInfo, const GraphicsPipelineDesc& pipelineDesc);
+    static Hash CalculateGraphicsPipelineHash(const RenderPassInfo& renderPassInfo, const GraphicsPipelineDesc& pipelineDesc);
 
 private:
     friend class Device;

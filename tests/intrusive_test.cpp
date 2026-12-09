@@ -7,7 +7,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
-#include "utils/intrusive.h"
+#include "base/intrusive.h"
 
 namespace {
 

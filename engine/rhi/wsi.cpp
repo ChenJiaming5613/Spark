@@ -2,8 +2,8 @@
 #include <algorithm>
 #include <chrono>
 #include <thread>
-#include "utils/intrusive.h"
-#include "utils/log.h"
+#include "base/intrusive.h"
+#include "base/log.h"
 
 namespace {
 
@@ -85,8 +85,15 @@ WSI::~WSI()
 {
     if(m_device)
     {
-        WaitSwapchainIdle();
-        DestroySwapchain();
+        if(m_backend == WsiBackend::Offscreen)
+        {
+            m_device->ShutdownOffscreenBackbuffer();
+        }
+        else
+        {
+            WaitSwapchainIdle();
+            DestroySwapchain();
+        }
     }
 
     m_device.Reset();
@@ -114,6 +121,9 @@ bool WSI::Init()
 
     m_presentWaitEnabled = m_context->GetDeviceFeatures().supportsPresentWait;
 
+    if(m_backend == WsiBackend::Offscreen)
+        return InitOffscreenOutput();
+
     if(!InitSwapchain())
     {
         DestroySwapchain();
@@ -125,6 +135,13 @@ bool WSI::Init()
 
 bool WSI::BeginFrame()
 {
+    if(m_backend == WsiBackend::Offscreen)
+    {
+        if(!m_device || !m_device->NextFrameContext())
+            return false;
+        return m_device->BeginOffscreenFrame();
+    }
+
     if(m_swapchain == VK_NULL_HANDLE || m_swapchainImageIndex != UINT32_MAX)
     {
         return false;
@@ -188,8 +205,11 @@ bool WSI::BeginFrame()
     return true;
 }
 
-bool WSI::EndFrame()
+bool WSI::EndFrame(CapturedFrame* capture)
 {
+    if(m_backend == WsiBackend::Offscreen)
+        return m_device->EndOffscreenFrame(capture);
+
     if(m_swapchain == VK_NULL_HANDLE || m_swapchainImageIndex == UINT32_MAX)
         return false;
 
@@ -269,11 +289,14 @@ bool WSI::InitContext()
         return false;
     }
 
-    m_surface = m_wsiPlatform->CreateSurface(m_context->GetInstance());
-
-    if(m_surface == VK_NULL_HANDLE)
+    if(m_backend == WsiBackend::Surface)
     {
-        return false;
+        m_surface = m_wsiPlatform->CreateSurface(m_context->GetInstance());
+        if(m_surface == VK_NULL_HANDLE)
+        {
+            SPARK_LOG_ERROR("[RHI] Failed to create the window surface.");
+            return false;
+        }
     }
 
     if(!m_context->InitDevice(deviceExtensions.data(), deviceExtensions.size(), m_surface))
@@ -404,6 +427,56 @@ bool WSI::InitSwapchain()
         }
         m_renderFinishedSemaphores.push_back(std::move(semaphore));
     }
+    return true;
+}
+
+bool WSI::InitOffscreenOutput()
+{
+    SPARK_ASSERT(m_context);
+    SPARK_ASSERT(m_device);
+
+    const VkExtent2D extent{
+        .width  = m_wsiPlatform->GetSurfaceWidth(),
+        .height = m_wsiPlatform->GetSurfaceHeight(),
+    };
+    if(extent.width == 0 || extent.height == 0)
+    {
+        SPARK_LOG_ERROR("[RHI] Offscreen output requires a non-zero extent.");
+        return false;
+    }
+
+    VkPhysicalDeviceProperties properties{};
+    vkGetPhysicalDeviceProperties(m_context->GetPhysicalDevice(), &properties);
+    if(extent.width > properties.limits.maxImageDimension2D || extent.height > properties.limits.maxImageDimension2D)
+    {
+        SPARK_LOG_ERROR("[RHI] Offscreen output extent exceeds the device limit.");
+        return false;
+    }
+
+    // BGRA8_SRGB is the SDR output used by the window path; RGBA8_SRGB is the fallback.
+    const VkFormat candidates[] = {VK_FORMAT_B8G8R8A8_SRGB, VK_FORMAT_R8G8B8A8_SRGB};
+    VkFormat       format       = VK_FORMAT_UNDEFINED;
+    for(VkFormat candidate : candidates)
+    {
+        VkFormatProperties formatProperties{};
+        vkGetPhysicalDeviceFormatProperties(m_context->GetPhysicalDevice(), candidate, &formatProperties);
+        const VkFormatFeatureFlags required = VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT | VK_FORMAT_FEATURE_TRANSFER_SRC_BIT;
+        if((formatProperties.optimalTilingFeatures & required) == required)
+        {
+            format = candidate;
+            break;
+        }
+    }
+    if(format == VK_FORMAT_UNDEFINED)
+    {
+        SPARK_LOG_ERROR("[RHI] No supported SDR format for offscreen output.");
+        return false;
+    }
+
+    if(!m_device->InitOffscreenBackbuffer(extent, format, m_device->GetFrameContextCount()))
+        return false;
+
+    m_swapchainExtent = extent;
     return true;
 }
 

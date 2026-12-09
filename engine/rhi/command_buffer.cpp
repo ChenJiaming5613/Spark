@@ -6,7 +6,7 @@
 #include "device.h"
 #include "graphics_pipeline.h"
 #include "image.h"
-#include "utils/log.h"
+#include "base/log.h"
 
 namespace spark::rhi {
 
@@ -129,7 +129,7 @@ bool CommandBuffer::BeginRenderPass(const RenderPassInfo& renderPassInfo, VkSubp
             SPARK_LOG_ERROR("Missing swapchain synchronization.");
             return Fail();
         }
-        const ImageView& acquired        = m_device->GetSwapchainImageView();
+        const ImageView& acquired        = m_device->GetBackbufferImageView();
         bool             targetsAcquired = false;
         for(uint32_t i = 0; i < colorCount; ++i)
             targetsAcquired = targetsAcquired || renderPassInfo.colorAttachments[i] == &acquired;
@@ -586,6 +586,46 @@ bool CommandBuffer::CopyBufferToImage(const Buffer& src, const Image& dst, VkIma
     }
 
     vkCmdCopyBufferToImage(m_cmd, src.GetBuffer(), dst.GetImage(), dstLayout, 1, &region);
+    return true;
+}
+
+bool CommandBuffer::CopyImageToBuffer(const Image& src, VkImageLayout srcLayout, const Buffer& dst, const VkBufferImageCopy& region)
+{
+    const VkFormat format          = src.GetFormat();
+    const bool     supportedFormat = format == VK_FORMAT_R8G8B8A8_UNORM || format == VK_FORMAT_B8G8R8A8_UNORM
+                                     || format == VK_FORMAT_R8G8B8A8_SRGB || format == VK_FORMAT_B8G8R8A8_SRGB;
+    if(!m_recording || m_renderPassOpen || !src.IsValid() || !dst.IsValid() || src.GetDevice() != m_device
+       || dst.GetDevice() != m_device || (src.GetUsage() & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) == 0
+       || (dst.GetUsage() & VK_BUFFER_USAGE_TRANSFER_DST_BIT) == 0 || !supportedFormat
+       || srcLayout != VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL || region.bufferRowLength != 0
+       || region.bufferImageHeight != 0 || region.bufferOffset % 4 != 0 || region.bufferOffset > dst.GetSize()
+       || region.imageSubresource.aspectMask != VK_IMAGE_ASPECT_COLOR_BIT || region.imageSubresource.mipLevel != 0
+       || region.imageSubresource.baseArrayLayer != 0 || region.imageSubresource.layerCount != 1
+       || region.imageOffset.x < 0 || region.imageOffset.y < 0 || region.imageOffset.z != 0
+       || region.imageExtent.width == 0 || region.imageExtent.height == 0 || region.imageExtent.depth != 1)
+    {
+        SPARK_LOG_ERROR("Invalid image to buffer copy request.");
+        return Fail();
+    }
+
+    const VkExtent2D extent = src.GetExtent();
+    if(static_cast<uint64_t>(region.imageOffset.x) + region.imageExtent.width > extent.width
+       || static_cast<uint64_t>(region.imageOffset.y) + region.imageExtent.height > extent.height)
+    {
+        SPARK_LOG_ERROR("Image copy region exceeds the source image extent.");
+        return Fail();
+    }
+
+    const uint64_t rowBytes  = static_cast<uint64_t>(region.imageExtent.width) * 4U;
+    const uint64_t copyBytes = rowBytes * region.imageExtent.height;
+    const uint64_t available = static_cast<uint64_t>(dst.GetSize() - region.bufferOffset);
+    if(copyBytes > available)
+    {
+        SPARK_LOG_ERROR("Image copy region exceeds the readback buffer range.");
+        return Fail();
+    }
+
+    vkCmdCopyImageToBuffer(m_cmd, src.GetImage(), srcLayout, dst.GetBuffer(), 1, &region);
     return true;
 }
 

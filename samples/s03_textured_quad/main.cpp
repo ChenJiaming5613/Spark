@@ -125,7 +125,7 @@ protected:
         if(!InitResources(device))
             return false;
 
-        auto renderPassInfo               = device.GetSwapchainRenderPassInfo(rhi::SwapchainRenderPassType::ColorOnly);
+        auto renderPassInfo = device.GetBackbufferRenderPassInfo(rhi::BackbufferRenderPassType::ColorOnly);
         renderPassInfo.clearColorValue[0] = VkClearColorValue{.float32 = {0.04F, 0.04F, 0.04F, 1.0F}};
 
         const rhi::GraphicsPipelineDesc pipelineDesc{

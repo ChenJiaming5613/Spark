@@ -22,7 +22,7 @@ protected:
             return false;
         }
 
-        auto renderPassInfo = device.GetSwapchainRenderPassInfo(spark::rhi::SwapchainRenderPassType::ColorOnly);
+        auto renderPassInfo = device.GetBackbufferRenderPassInfo(spark::rhi::BackbufferRenderPassType::ColorOnly);
         renderPassInfo.clearColorValue[0] = CalcClearColor(elapsedTime);
         if(!cmd->BeginRenderPass(renderPassInfo))
             return false;
