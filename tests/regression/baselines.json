@@ -1,0 +1,50 @@
+{
+  "s00_clear": {
+    "file": "baselines/s00_clear.png",
+    "frame": 2,
+    "height": 180,
+    "sha256": "43f64458a110489a6c82c329df8edac32e388919c44fd3233fad6014ae7d2b90",
+    "tolerance": 0,
+    "width": 240
+  },
+  "s01_triangle": {
+    "file": "baselines/s01_triangle.png",
+    "frame": 2,
+    "height": 180,
+    "sha256": "41d64ea1b88b806f9dd59646c93980178d96dd25e0d43431c73fb1ae1fc53b80",
+    "tolerance": 0,
+    "width": 240
+  },
+  "s02_indexed_quad": {
+    "file": "baselines/s02_indexed_quad.png",
+    "frame": 2,
+    "height": 180,
+    "sha256": "a2f6c49bde40049e52119a9f333386231da928a59817e75fee347349277b70de",
+    "tolerance": 0,
+    "width": 240
+  },
+  "s03_textured_quad": {
+    "file": "baselines/s03_textured_quad.png",
+    "frame": 2,
+    "height": 180,
+    "sha256": "25edf7c56faa868ee4e869907f793b804eb14c77d3033e119646147a9fe809d0",
+    "tolerance": 0,
+    "width": 240
+  },
+  "s04_render_to_texture": {
+    "file": "baselines/s04_render_to_texture.png",
+    "frame": 2,
+    "height": 180,
+    "sha256": "12d0c0470e1086d163cb85555a0e3acb8ab4bef3dd5af13e5af6c5bfdc55fb6b",
+    "tolerance": 0,
+    "width": 240
+  },
+  "s05_depth_tested_cube": {
+    "file": "baselines/s05_depth_tested_cube.png",
+    "frame": 2,
+    "height": 180,
+    "sha256": "be0f60eb0c38aeafc56695e1ff571efdf0e2be2be0f1d5d60158689ad1ac211c",
+    "tolerance": 0,
+    "width": 240
+  }
+}

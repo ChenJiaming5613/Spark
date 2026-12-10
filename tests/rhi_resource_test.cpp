@@ -29,6 +29,21 @@ constexpr std::array<VkDescriptorSetLayoutBinding, 1> kTextureBindings{{
     },
 }};
 
+constexpr std::array<VkDescriptorSetLayoutBinding, 2> kMixedBindings{{
+    {
+        .binding         = 0,
+        .descriptorType  = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
+        .descriptorCount = 1,
+        .stageFlags      = VK_SHADER_STAGE_VERTEX_BIT,
+    },
+    {
+        .binding         = 1,
+        .descriptorType  = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+        .descriptorCount = 1,
+        .stageFlags      = VK_SHADER_STAGE_FRAGMENT_BIT,
+    },
+}};
+
 struct DeviceFixture
 {
     DeviceFixture()
@@ -154,7 +169,7 @@ TEST_CASE("RHI descriptor set layout caching rejects invalid bindings", "[rhi][r
     CHECK(device.RequestDescriptorSetLayout(duplicate) == nullptr);
 
     auto invalid           = kTextureBindings[0];
-    invalid.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+    invalid.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
     std::array<VkDescriptorSetLayoutBinding, 1> wrongType{invalid};
     CHECK(device.RequestDescriptorSetLayout(wrongType) == nullptr);
 
@@ -278,6 +293,104 @@ TEST_CASE("RHI combined image sampler writes are validated and frozen", "[rhi][r
     CHECK_FALSE(set->WriteCombinedImageSampler(0, image->GetView(), *sampler, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL));
 }
 
+TEST_CASE("RHI mixed descriptor layouts accept uniform buffer and sampler bindings", "[rhi][resource]")
+{
+    DeviceFixture fixture;
+    Device&       device = fixture.device;
+
+    const auto* layout = device.RequestDescriptorSetLayout(kMixedBindings);
+    REQUIRE(layout != nullptr);
+    CHECK(device.RequestDescriptorSetLayout(kMixedBindings) == layout);
+    REQUIRE(layout->FindBinding(0) != nullptr);
+    REQUIRE(layout->FindBinding(1) != nullptr);
+    CHECK(layout->FindBinding(0)->descriptorType == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER);
+    CHECK(layout->FindBinding(1)->descriptorType == VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER);
+
+    auto wrongType              = kMixedBindings;
+    wrongType[0].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+    CHECK(device.RequestDescriptorSetLayout(wrongType) == nullptr);
+
+    auto unsupportedStage          = kMixedBindings;
+    unsupportedStage[0].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
+    CHECK(device.RequestDescriptorSetLayout(unsupportedStage) == nullptr);
+
+    auto noStage          = kMixedBindings;
+    noStage[0].stageFlags = 0;
+    CHECK(device.RequestDescriptorSetLayout(noStage) == nullptr);
+
+    auto bothStages          = kMixedBindings;
+    bothStages[0].stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
+    CHECK(device.RequestDescriptorSetLayout(bothStages) != nullptr);
+
+    auto fragmentUbo          = kMixedBindings;
+    fragmentUbo[0].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+    CHECK(device.RequestDescriptorSetLayout(fragmentUbo) != nullptr);
+}
+
+TEST_CASE("RHI uniform buffer descriptor writes are validated and frozen", "[rhi][resource]")
+{
+    DeviceFixture fixture;
+    Device&       device = fixture.device;
+
+    const BufferDesc uboDesc{
+        .size       = 64,
+        .usage      = VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
+        .memoryType = BufferMemoryType::HostVisible,
+    };
+    auto            ubo          = device.CreateBuffer(uboDesc);
+    auto            missingUsage = device.CreateBuffer({
+        .size       = 64,
+        .usage      = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
+        .memoryType = BufferMemoryType::HostVisible,
+    });
+    const ImageDesc imageInfo{
+        .format = VK_FORMAT_R8G8B8A8_UNORM,
+        .extent = {64, 64},
+        .usage  = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+    };
+    auto image   = device.CreateImage(imageInfo);
+    auto sampler = device.CreateSampler({});
+    REQUIRE(ubo);
+    REQUIRE(missingUsage);
+    REQUIRE(image);
+    REQUIRE(sampler);
+
+    const auto* layout = device.RequestDescriptorSetLayout(kMixedBindings);
+    REQUIRE(layout != nullptr);
+    auto set = device.AllocateDescriptorSet(*layout);
+    REQUIRE(set);
+    CHECK_FALSE(set->HasWrittenBinding(0));
+    CHECK_FALSE(set->HasWrittenBinding(1));
+
+    CHECK(set->WriteCombinedImageSampler(1, image->GetView(), *sampler, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL));
+    CHECK(set->HasWrittenBinding(1));
+    CHECK_FALSE(set->HasWrittenBinding(0));
+
+    DeviceFixture      other;
+    const BufferHandle foreignBuffer = other.device.CreateBuffer(uboDesc);
+    REQUIRE(foreignBuffer);
+    CHECK_FALSE(set->WriteUniformBuffer(1, *ubo, 0, 64));
+    CHECK_FALSE(set->WriteUniformBuffer(2, *ubo, 0, 64));
+    CHECK_FALSE(set->WriteUniformBuffer(0, *foreignBuffer, 0, 64));
+    CHECK_FALSE(set->WriteUniformBuffer(0, *missingUsage, 0, 64));
+    CHECK_FALSE(set->WriteUniformBuffer(0, *ubo, 64, 64));
+    CHECK_FALSE(set->WriteUniformBuffer(0, *ubo, 0, 0));
+    CHECK_FALSE(set->WriteUniformBuffer(0, *ubo, 0, 65));
+    CHECK_FALSE(set->HasWrittenBinding(0));
+
+    const VkDeviceSize alignment = fixture.context->GetPhysicalDeviceProperties().limits.minUniformBufferOffsetAlignment;
+    if(alignment > 1)
+        CHECK_FALSE(set->WriteUniformBuffer(0, *ubo, 1, 64));
+
+    CHECK(set->WriteUniformBuffer(0, *ubo, 0, VK_WHOLE_SIZE));
+    CHECK(set->HasWrittenBinding(0));
+    CHECK(set->HasWrittenBinding(1));
+
+    set->MarkFrozen();
+    CHECK_FALSE(set->WriteUniformBuffer(0, *ubo, 0, 64));
+    CHECK_FALSE(set->WriteCombinedImageSampler(1, image->GetView(), *sampler, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL));
+}
+
 TEST_CASE("RHI buffer to image copy validates regions", "[rhi][resource]")
 {
     DeviceFixture fixture;
@@ -320,6 +433,14 @@ TEST_CASE("RHI buffer to image copy validates regions", "[rhi][resource]")
     region.bufferOffset      = 0;
     region.imageExtent.width = 65;
     CHECK_FALSE(command->CopyBufferToImage(*staging, *image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, region));
+
+    ImageDesc srgbInfo = imageInfo;
+    srgbInfo.format    = VK_FORMAT_R8G8B8A8_SRGB;
+    auto srgbImage     = device.CreateImage(srgbInfo);
+    REQUIRE(srgbImage);
+    region.imageExtent.width = 64;
+    CHECK(command->CopyBufferToImage(*staging, *srgbImage, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, region));
+    command->End();
 }
 
 TEST_CASE("RHI identical buffer descriptions create independent resources", "[rhi][resource]")

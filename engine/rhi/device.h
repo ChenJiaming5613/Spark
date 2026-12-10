@@ -94,6 +94,7 @@ public:
 
 private:
     friend class CommandBuffer;
+    friend class DescriptorSet;
     friend class FramebufferAllocator;
     friend class WSI;
 
@@ -134,6 +135,8 @@ private:
     };
 
     bool InitFrameContexts(uint32_t frameContextCount);
+
+    bool ValidateUniformBufferRange(VkDeviceSize bufferSize, VkDeviceSize offset, VkDeviceSize& inOutRange) const;
 
     void             SelectDefaultDepthImageFormat();
     const ImageView* GetOrCreateDefaultDepthAttachment(VkExtent2D extent);

@@ -2,6 +2,7 @@
 
 #include <utility>
 
+#include "buffer.h"
 #include "device.h"
 #include "image.h"
 #include "sampler.h"
@@ -149,6 +150,43 @@ bool DescriptorSet::WriteCombinedImageSampler(uint32_t binding, const ImageView&
         .descriptorCount = 1,
         .descriptorType  = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
         .pImageInfo      = &imageInfo,
+    };
+    vkUpdateDescriptorSets(m_device->GetDevice(), 1, &write, 0, nullptr);
+
+    if(binding >= m_writtenBindings.size())
+        m_writtenBindings.resize(binding + 1, false);
+    m_writtenBindings[binding] = true;
+    return true;
+}
+
+bool DescriptorSet::WriteUniformBuffer(uint32_t binding, const Buffer& buffer, VkDeviceSize offset, VkDeviceSize range)
+{
+    const VkDescriptorSetLayoutBinding* bindingInfo = m_layout != nullptr ? m_layout->FindBinding(binding) : nullptr;
+    if(m_set == VK_NULL_HANDLE || m_device == nullptr || m_frozen || bindingInfo == nullptr
+       || bindingInfo->descriptorType != VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER || bindingInfo->descriptorCount != 1
+       || !buffer.IsValid() || buffer.GetDevice() != m_device || (buffer.GetUsage() & VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT) == 0)
+    {
+        SPARK_LOG_ERROR("Invalid uniform buffer descriptor write.");
+        return false;
+    }
+
+    VkDeviceSize resolvedRange = range;
+    if(!m_device->ValidateUniformBufferRange(buffer.GetSize(), offset, resolvedRange))
+        return false;
+
+    const VkDescriptorBufferInfo bufferInfo{
+        .buffer = buffer.GetBuffer(),
+        .offset = offset,
+        .range  = resolvedRange,
+    };
+    const VkWriteDescriptorSet write{
+        .sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+        .dstSet          = m_set,
+        .dstBinding      = binding,
+        .dstArrayElement = 0,
+        .descriptorCount = 1,
+        .descriptorType  = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
+        .pBufferInfo     = &bufferInfo,
     };
     vkUpdateDescriptorSets(m_device->GetDevice(), 1, &write, 0, nullptr);
 

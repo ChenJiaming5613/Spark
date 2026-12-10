@@ -554,9 +554,10 @@ bool CommandBuffer::ImageBarrier(const Image& image, const ImageBarrierInfo& inf
 
 bool CommandBuffer::CopyBufferToImage(const Buffer& src, const Image& dst, VkImageLayout dstLayout, const VkBufferImageCopy& region)
 {
+    const VkFormat format = dst.GetFormat();
     if(!m_recording || m_renderPassOpen || !src.IsValid() || !dst.IsValid() || src.GetDevice() != m_device
        || dst.GetDevice() != m_device || (src.GetUsage() & VK_BUFFER_USAGE_TRANSFER_SRC_BIT) == 0
-       || (dst.GetUsage() & VK_IMAGE_USAGE_TRANSFER_DST_BIT) == 0 || dst.GetFormat() != VK_FORMAT_R8G8B8A8_UNORM
+       || (dst.GetUsage() & VK_IMAGE_USAGE_TRANSFER_DST_BIT) == 0 || (format != VK_FORMAT_R8G8B8A8_UNORM && format != VK_FORMAT_R8G8B8A8_SRGB)
        || dstLayout != VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL || region.bufferRowLength != 0
        || region.bufferImageHeight != 0 || region.bufferOffset % 4 != 0 || region.bufferOffset > src.GetSize()
        || region.imageSubresource.aspectMask != VK_IMAGE_ASPECT_COLOR_BIT || region.imageSubresource.mipLevel != 0

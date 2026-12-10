@@ -8,6 +8,7 @@
 
 namespace spark::rhi {
 
+class Buffer;
 class DescriptorSet;
 class Device;
 class ImageView;
@@ -84,6 +85,8 @@ public:
     bool                       IsFrozen() const { return m_frozen; }
 
     [[nodiscard]] bool WriteCombinedImageSampler(uint32_t binding, const ImageView& view, const Sampler& sampler, VkImageLayout imageLayout);
+
+    [[nodiscard]] bool WriteUniformBuffer(uint32_t binding, const Buffer& buffer, VkDeviceSize offset, VkDeviceSize range);
 
 private:
     friend class Device;

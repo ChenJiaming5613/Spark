@@ -117,6 +117,18 @@ android {
 
             buildConfigField("String", "NATIVE_LIB_NAME", "\"spark_s05_depth_tested_cube\"")
         }
+        create("spark_s06_uniform_buffer") {
+            dimension = "sample"
+
+            externalNativeBuild {
+                cmake {
+                    targets += "spark_s06_uniform_buffer"
+                    arguments += "-DSPARK_ANDROID_FLAVOR=spark_s06_uniform_buffer"
+                }
+            }
+
+            buildConfigField("String", "NATIVE_LIB_NAME", "\"spark_s06_uniform_buffer\"")
+        }
     }
 
     buildFeatures {
@@ -138,6 +150,9 @@ android {
         }
         getByName("spark_s05_depth_tested_cube") {
             assets.directories.add("build/generated/spark_s05_depth_tested_cube_assets")
+        }
+        getByName("spark_s06_uniform_buffer") {
+            assets.directories.add("build/generated/spark_s06_uniform_buffer_assets")
         }
     }
 }
@@ -172,6 +187,14 @@ tasks.matching { task ->
 }.configureEach {
     val buildType = if (name.contains("Release")) "Release" else "Debug"
     dependsOn("externalNativeBuildSpark_s05_depth_tested_cube$buildType")
+}
+
+tasks.matching { task ->
+    task.name.startsWith("mergeSpark_s06_uniform_buffer") && task.name.endsWith("Assets")
+        && !task.name.contains("AndroidTest")
+}.configureEach {
+    val buildType = if (name.contains("Release")) "Release" else "Debug"
+    dependsOn("externalNativeBuildSpark_s06_uniform_buffer$buildType")
 }
 
 dependencies {

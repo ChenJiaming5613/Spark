@@ -59,6 +59,7 @@ if (SPARK_BUILD_APPLICATION)
     add_subdirectory(samples/s03_textured_quad)
     add_subdirectory(samples/s04_render_to_texture)
     add_subdirectory(samples/s05_depth_tested_cube)
+    add_subdirectory(samples/s06_uniform_buffer)
     add_subdirectory(samples/sandbox)
 
     if (WIN32 AND BUILD_TESTING)

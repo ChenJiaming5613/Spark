@@ -1,5 +1,6 @@
 #include "device.h"
 #include <algorithm>
+#include <iterator>
 #include <limits>
 #include <string>
 #include <utility>
@@ -323,10 +324,32 @@ const DescriptorSetLayout* Device::RequestDescriptorSetLayout(std::span<const Vk
     for(const VkDescriptorSetLayoutBinding& binding : bindings)
     {
         if(binding.binding >= usedBindings.size() || usedBindings[binding.binding]
-           || binding.pImmutableSamplers != nullptr || binding.descriptorType != VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER
-           || binding.descriptorCount != 1 || (binding.stageFlags & VK_SHADER_STAGE_FRAGMENT_BIT) == 0)
+           || binding.pImmutableSamplers != nullptr || binding.descriptorCount != 1)
         {
             SPARK_LOG_ERROR("Invalid descriptor set layout binding.");
+            return nullptr;
+        }
+
+        constexpr VkShaderStageFlags supportedStages = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
+        if(binding.descriptorType == VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER)
+        {
+            if((binding.stageFlags & VK_SHADER_STAGE_FRAGMENT_BIT) == 0)
+            {
+                SPARK_LOG_ERROR("Invalid descriptor set layout binding stages.");
+                return nullptr;
+            }
+        }
+        else if(binding.descriptorType == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER)
+        {
+            if(binding.stageFlags == 0 || (binding.stageFlags & ~supportedStages) != 0)
+            {
+                SPARK_LOG_ERROR("Invalid descriptor set layout binding stages.");
+                return nullptr;
+            }
+        }
+        else
+        {
+            SPARK_LOG_ERROR("Invalid descriptor set layout binding type.");
             return nullptr;
         }
         usedBindings[binding.binding] = true;
@@ -359,6 +382,45 @@ const DescriptorSetLayout* Device::RequestDescriptorSetLayout(std::span<const Vk
     const auto* created = entry.get();
     m_descriptorSetLayouts.push_back(std::move(entry));
     return created;
+}
+
+bool Device::ValidateUniformBufferRange(VkDeviceSize bufferSize, VkDeviceSize offset, VkDeviceSize& inOutRange) const
+{
+    if(m_context == nullptr)
+    {
+        SPARK_LOG_ERROR("Uniform buffer range validation requires a bound Context.");
+        return false;
+    }
+    if(offset >= bufferSize)
+    {
+        SPARK_LOG_ERROR("Uniform buffer offset {} is outside buffer size {}.", offset, bufferSize);
+        return false;
+    }
+
+    const VkPhysicalDeviceLimits& limits = m_context->GetPhysicalDeviceProperties().limits;
+    if(limits.minUniformBufferOffsetAlignment > 1 && offset % limits.minUniformBufferOffsetAlignment != 0)
+    {
+        SPARK_LOG_ERROR("Uniform buffer offset {} violates alignment {}.", offset, limits.minUniformBufferOffsetAlignment);
+        return false;
+    }
+
+    const VkDeviceSize available = bufferSize - offset;
+    if(inOutRange == VK_WHOLE_SIZE)
+    {
+        inOutRange = available;
+    }
+    else if(inOutRange == 0 || inOutRange > available)
+    {
+        SPARK_LOG_ERROR("Uniform buffer range {} is invalid for buffer size {} at offset {}.", inOutRange, bufferSize, offset);
+        return false;
+    }
+
+    if(inOutRange > limits.maxUniformBufferRange)
+    {
+        SPARK_LOG_ERROR("Uniform buffer range {} exceeds device limit {}.", inOutRange, limits.maxUniformBufferRange);
+        return false;
+    }
+    return true;
 }
 
 const PipelineLayout* Device::RequestPipelineLayout(std::span<const DescriptorSetLayout* const> setLayouts,
@@ -447,16 +509,16 @@ DescriptorSetHandle Device::AllocateDescriptorSet(const DescriptorSetLayout& lay
 
     if(m_descriptorPool == VK_NULL_HANDLE)
     {
-        constexpr VkDescriptorPoolSize poolSize{
-            .type            = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
-            .descriptorCount = 16,
+        constexpr VkDescriptorPoolSize poolSizes[] = {
+            {.type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .descriptorCount = 16},
+            {.type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, .descriptorCount = 16},
         };
         const VkDescriptorPoolCreateInfo poolInfo{
             .sType         = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
             .flags         = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT,
             .maxSets       = 16,
-            .poolSizeCount = 1,
-            .pPoolSizes    = &poolSize,
+            .poolSizeCount = static_cast<uint32_t>(std::size(poolSizes)),
+            .pPoolSizes    = poolSizes,
         };
         const VkResult result = vkCreateDescriptorPool(m_device, &poolInfo, nullptr, &m_descriptorPool);
         if(result != VK_SUCCESS)
