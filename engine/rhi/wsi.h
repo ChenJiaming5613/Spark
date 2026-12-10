@@ -42,12 +42,6 @@ public:
     virtual bool ConsumeResizeRequest() { return false; }
 };
 
-enum class WsiBackend
-{
-    Surface,
-    Offscreen,
-};
-
 class WSI
 {
 public:
@@ -57,7 +51,7 @@ public:
 
     void SetWSIPlatform(WSIPlatform* wsiPlatform) { m_wsiPlatform = wsiPlatform; }
 
-    void SetBackend(WsiBackend backend) { m_backend = backend; }
+    void SetHeadless(bool headless) { m_headless = headless; }
 
     bool Init();
 
@@ -83,7 +77,7 @@ private:
     void WaitSwapchainIdle();
 
     WSIPlatform*                  m_wsiPlatform = nullptr;
-    WsiBackend                    m_backend     = WsiBackend::Surface;
+    bool                          m_headless    = false;
     ContextHandle                 m_context;
     DeviceHandle                  m_device;
     VkSurfaceKHR                  m_surface   = VK_NULL_HANDLE;

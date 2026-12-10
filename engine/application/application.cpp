@@ -1,22 +1,12 @@
 #include "application.h"
-#include <cstdlib>
 #include "base/log.h"
-#include "file_system_sdl3.h"
 #include "utils/frame_clock.h"
 #include "utils/png_writer.h"
+#include "file_system_sdl3.h"
 #include "wsi_platform_headless.h"
 #include "wsi_platform_sdl3.h"
 
 namespace spark::application {
-namespace {
-
-bool HasExplicitConfigPath()
-{
-    const char* path = std::getenv("SPARK_RUN_CONFIG");
-    return path != nullptr && *path != '\0';
-}
-
-}  // namespace
 
 std::unique_ptr<rhi::WSIPlatform> Application::CreateWSIPlatform(const RunConfig& config)
 {
@@ -32,17 +22,16 @@ std::unique_ptr<utils::IFileSystem> Application::CreateFileSystem()
 
 bool Application::Run()
 {
-    static bool s_runStarted = false;
-    if(s_runStarted)
+    if(m_runStarted)
     {
         SPARK_LOG_ERROR("Application::Run() was called more than once.");
         return false;
     }
-    s_runStarted = true;
+    m_runStarted = true;
 
     const auto  configPath = ResolveRunConfigPath();
     std::string error;
-    if(!LoadRunConfig(configPath, HasExplicitConfigPath(), GetDefaultWidth(), GetDefaultHeight(), m_config, error))
+    if(!LoadRunConfig(configPath, GetDefaultWidth(), GetDefaultHeight(), m_config, error))
     {
         SPARK_LOG_ERROR("Failed to load configuration from {}: {}", configPath.string(), error);
         return false;
@@ -68,7 +57,7 @@ bool Application::Run()
     } fileSystemRegistration(m_fileSystem.get());
 
     m_wsi.SetWSIPlatform(m_wsiPlatform.get());
-    m_wsi.SetBackend(m_config.wsiPlatformType == WSIPlatformType::Headless ? rhi::WsiBackend::Offscreen : rhi::WsiBackend::Surface);
+    m_wsi.SetHeadless(m_config.wsiPlatformType == WSIPlatformType::Headless);
     if(!m_wsi.Init())
     {
         SPARK_LOG_ERROR("Failed to initialize WSI.");

@@ -1,9 +1,8 @@
 #include "run_config.h"
-#include "utils/json_helpers.h"
-#include <cstdlib>
 #include <fstream>
 #include <sstream>
 #include <utility>
+#include "utils/json_helpers.h"
 
 #ifdef __ANDROID__
 #include <SDL3/SDL_filesystem.h>
@@ -19,14 +18,8 @@ void Fail(std::string& outError, std::string message)
 
 }  // namespace
 
-std::filesystem::path ResolveRunConfigPath()
+std::filesystem::path ResolveRunConfigPath()  // TODO: use IFileSystem to read file
 {
-    if(const char* explicitPath = std::getenv("SPARK_RUN_CONFIG"))
-    {
-        if(*explicitPath != '\0')
-            return std::filesystem::path(explicitPath);
-    }
-
 #ifdef __ANDROID__
     char* prefPath = SDL_GetPrefPath("Spark", "Spark");
     if(prefPath == nullptr)
@@ -51,7 +44,7 @@ bool ParseRunConfig(std::string_view             jsonText,
     outConfig.height = defaultHeight;
 
     utils::Json document;
-    if(!utils::Parse(jsonText, document, outError))
+    if(!utils::JsonReader::Parse(jsonText, document, outError))
         return false;
 
     if(!document.is_object())
@@ -68,7 +61,7 @@ bool ParseRunConfig(std::string_view             jsonText,
         if(key == "wsiPlatformType")
         {
             std::string type;
-            if(!utils::ReadNonEmptyString(value, type))
+            if(!utils::JsonReader::ReadNonEmptyString(value, type))
             {
                 Fail(outError, "wsiPlatformType must be the string \"SDL3\" or \"Headless\"");
                 return false;
@@ -86,7 +79,7 @@ bool ParseRunConfig(std::string_view             jsonText,
         else if(key == "width" || key == "height")
         {
             uint32_t number = 0;
-            if(!utils::ReadUint32(value, number) || number == 0)
+            if(!utils::JsonReader::ReadUint32(value, number) || number == 0)
             {
                 Fail(outError, key + " must be a positive integer representable as uint32");
                 return false;
@@ -98,7 +91,7 @@ bool ParseRunConfig(std::string_view             jsonText,
         }
         else if(key == "captureFrameId")
         {
-            if(!utils::ReadUint64(value, outConfig.captureFrameId) || outConfig.captureFrameId == 0)
+            if(!utils::JsonReader::ReadUint64(value, outConfig.captureFrameId) || outConfig.captureFrameId == 0)
             {
                 Fail(outError, "captureFrameId must be a positive integer of 1 or greater");
                 return false;
@@ -107,7 +100,7 @@ bool ParseRunConfig(std::string_view             jsonText,
         else if(key == "path")
         {
             std::string path;
-            if(!utils::ReadNonEmptyString(value, path))
+            if(!utils::JsonReader::ReadNonEmptyString(value, path))
             {
                 Fail(outError, "path must be a non-empty string");
                 return false;
@@ -141,22 +134,15 @@ bool ParseRunConfig(std::string_view             jsonText,
     return true;
 }
 
-bool LoadRunConfig(const std::filesystem::path& file,
-                   bool                         explicitPath,
-                   uint32_t                     defaultWidth,
-                   uint32_t                     defaultHeight,
-                   RunConfig&                   outConfig,
-                   std::string&                 outError)
+bool LoadRunConfig(const std::filesystem::path& file, uint32_t defaultWidth, uint32_t defaultHeight, RunConfig& outConfig, std::string& outError)
 {
     outConfig        = RunConfig{};
     outConfig.width  = defaultWidth;
     outConfig.height = defaultHeight;
 
-    std::error_code ec;
-    if(!std::filesystem::exists(file, ec))
+    std::error_code errorCode;
+    if(!std::filesystem::exists(file, errorCode))
     {
-        if(!explicitPath)
-            return true;
         Fail(outError, "config file not found: " + file.string());
         return false;
     }

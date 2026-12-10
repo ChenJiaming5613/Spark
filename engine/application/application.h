@@ -32,6 +32,7 @@ private:
     std::unique_ptr<rhi::WSIPlatform>   m_wsiPlatform;
     std::unique_ptr<utils::IFileSystem> m_fileSystem;
     rhi::WSI                            m_wsi;
+    bool                                m_runStarted = false;
 };
 
 }  // namespace spark::application

@@ -85,7 +85,7 @@ WSI::~WSI()
 {
     if(m_device)
     {
-        if(m_backend == WsiBackend::Offscreen)
+        if(m_headless)
         {
             m_device->ShutdownOffscreenBackbuffer();
         }
@@ -121,7 +121,7 @@ bool WSI::Init()
 
     m_presentWaitEnabled = m_context->GetDeviceFeatures().supportsPresentWait;
 
-    if(m_backend == WsiBackend::Offscreen)
+    if(m_headless)
         return InitOffscreenOutput();
 
     if(!InitSwapchain())
@@ -135,7 +135,7 @@ bool WSI::Init()
 
 bool WSI::BeginFrame()
 {
-    if(m_backend == WsiBackend::Offscreen)
+    if(m_headless)
     {
         if(!m_device || !m_device->NextFrameContext())
             return false;
@@ -207,7 +207,7 @@ bool WSI::BeginFrame()
 
 bool WSI::EndFrame(CapturedFrame* capture)
 {
-    if(m_backend == WsiBackend::Offscreen)
+    if(m_headless)
         return m_device->EndOffscreenFrame(capture);
 
     if(m_swapchain == VK_NULL_HANDLE || m_swapchainImageIndex == UINT32_MAX)
@@ -289,7 +289,7 @@ bool WSI::InitContext()
         return false;
     }
 
-    if(m_backend == WsiBackend::Surface)
+    if(!m_headless)
     {
         m_surface = m_wsiPlatform->CreateSurface(m_context->GetInstance());
         if(m_surface == VK_NULL_HANDLE)

@@ -4,7 +4,7 @@
 
 namespace spark::utils {
 
-bool Parse(std::string_view text, Json& outDocument, std::string& outError)
+bool JsonReader::Parse(std::string_view text, Json& outDocument, std::string& outError)
 {
     try
     {
@@ -19,12 +19,12 @@ bool Parse(std::string_view text, Json& outDocument, std::string& outError)
     return true;
 }
 
-bool ReadUint32(const Json& value, uint32_t& out)
+bool JsonReader::ReadUint32(const Json& value, uint32_t& out)
 {
     if(value.is_number_unsigned())
     {
         const auto number = value.get<uint64_t>();
-        if(number > (std::numeric_limits<uint32_t>::max)())
+        if(number > std::numeric_limits<uint32_t>::max())
             return false;
         out = static_cast<uint32_t>(number);
         return true;
@@ -40,7 +40,7 @@ bool ReadUint32(const Json& value, uint32_t& out)
     return false;
 }
 
-bool ReadUint64(const Json& value, uint64_t& out)
+bool JsonReader::ReadUint64(const Json& value, uint64_t& out)
 {
     if(value.is_number_unsigned())
     {
@@ -58,7 +58,7 @@ bool ReadUint64(const Json& value, uint64_t& out)
     return false;
 }
 
-bool ReadNonEmptyString(const Json& value, std::string& out)
+bool JsonReader::ReadNonEmptyString(const Json& value, std::string& out)
 {
     if(!value.is_string())
         return false;
