@@ -20,6 +20,7 @@
 
 namespace spark::rhi {
 
+class DescriptorSetAllocator;
 class GraphicsPipeline;
 struct GraphicsPipelineDesc;
 using GraphicsPipelineHandle = IntrusivePtr<GraphicsPipeline>;
@@ -76,6 +77,8 @@ public:
                                                      std::span<const VkPushConstantRange>        pushConstantRanges = {});
 
     CommandBufferHandle AllocateCommandBuffer(CommandBufferType commandBufferType = CommandBufferType::Generic) const;
+    // Serialize allocation and final handle release on this Device. Keep the set
+    // and its resources alive through the last recorded or submitted GPU use.
     DescriptorSetHandle AllocateDescriptorSet(const DescriptorSetLayout& layout);
 
     BufferHandle    CreateBuffer(const BufferDesc& bufferInfo);
@@ -184,9 +187,9 @@ private:
     uint64_t                                              m_frameId         = 0;
     uint64_t                                              m_nextImageViewId = 1;
 
-    VkDescriptorPool                                  m_descriptorPool = VK_NULL_HANDLE;
-    std::vector<std::unique_ptr<DescriptorSetLayout>> m_descriptorSetLayouts;
-    std::vector<std::unique_ptr<PipelineLayout>>      m_pipelineLayouts;
+    std::vector<std::unique_ptr<DescriptorSetLayout>>                                       m_descriptorSetLayouts;
+    std::unordered_map<const DescriptorSetLayout*, std::unique_ptr<DescriptorSetAllocator>> m_descriptorSetAllocators;
+    std::vector<std::unique_ptr<PipelineLayout>>                                            m_pipelineLayouts;
     // Hash buckets narrow candidates; every entry is then checked against its full
     // creation description so equal hashes can hold distinct pipelines.
     std::unordered_map<Hash, std::vector<GraphicsPipelineHandle>> m_graphicsPipelines;

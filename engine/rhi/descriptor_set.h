@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <span>
 #include <vector>
@@ -10,6 +11,7 @@ namespace spark::rhi {
 
 class Buffer;
 class DescriptorSet;
+class DescriptorSetAllocator;
 class Device;
 class ImageView;
 class Sampler;
@@ -89,16 +91,17 @@ public:
     [[nodiscard]] bool WriteUniformBuffer(uint32_t binding, const Buffer& buffer, VkDeviceSize offset, VkDeviceSize range);
 
 private:
-    friend class Device;
+    friend class DescriptorSetAllocator;
     friend struct DescriptorSetDeleter;
 
-    DescriptorSet(Device& device, VkDescriptorSet set, VkDescriptorPool pool, const DescriptorSetLayout* layout);
-    void Release();
+    DescriptorSet(Device& device, const DescriptorSetLayout& layout, DescriptorSetAllocator& allocator);
+    void Release() noexcept;
 
-    Device*                    m_device = nullptr;
-    VkDescriptorSet            m_set    = VK_NULL_HANDLE;
-    VkDescriptorPool           m_pool   = VK_NULL_HANDLE;
-    const DescriptorSetLayout* m_layout = nullptr;
+    Device*                    m_device     = nullptr;
+    VkDescriptorSet            m_set        = VK_NULL_HANDLE;
+    const DescriptorSetLayout* m_layout     = nullptr;
+    DescriptorSetAllocator*    m_allocator  = nullptr;
+    size_t                     m_blockIndex = 0;
     std::vector<bool>          m_writtenBindings;
     mutable bool               m_frozen = false;
 };

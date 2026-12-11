@@ -3,6 +3,7 @@
 #include <utility>
 
 #include "buffer.h"
+#include "descriptor_set_allocator.h"
 #include "device.h"
 #include "image.h"
 #include "sampler.h"
@@ -91,24 +92,19 @@ bool PipelineLayout::Matches(std::span<const DescriptorSetLayout* const> setLayo
     return true;
 }
 
-DescriptorSet::DescriptorSet(Device& device, VkDescriptorSet set, VkDescriptorPool pool, const DescriptorSetLayout* layout)
+DescriptorSet::DescriptorSet(Device& device, const DescriptorSetLayout& layout, DescriptorSetAllocator& allocator)
     : m_device(&device)
-    , m_set(set)
-    , m_pool(pool)
-    , m_layout(layout)
+    , m_layout(&layout)
+    , m_allocator(&allocator)
+    , m_writtenBindings(layout.GetBindings().size(), false)
 {
-    if(layout != nullptr)
-        m_writtenBindings.resize(layout->GetBindings().size(), false);
 }
 
-void DescriptorSet::Release()
+void DescriptorSet::Release() noexcept
 {
-    if(m_device != nullptr && m_pool != VK_NULL_HANDLE && m_set != VK_NULL_HANDLE)
-    {
-        vkFreeDescriptorSets(m_device->GetDevice(), m_pool, 1, &m_set);
-    }
-    m_set  = VK_NULL_HANDLE;
-    m_pool = VK_NULL_HANDLE;
+    if(m_set != VK_NULL_HANDLE)
+        m_allocator->Free(m_blockIndex, m_set);
+    m_set = VK_NULL_HANDLE;
 }
 
 void DescriptorSetDeleter::operator()(DescriptorSet* set) const

@@ -2,8 +2,10 @@
 #include <algorithm>
 #include <iterator>
 #include <limits>
+#include <new>
 #include <string>
 #include <utility>
+#include "descriptor_set_allocator.h"
 #include "graphics_pipeline.h"
 #include "base/log.h"
 #include "vma.h"
@@ -31,11 +33,7 @@ Device::~Device()
     UnregisterSwapchainImages();
     m_graphicsPipelines.clear();
     m_pipelineLayouts.clear();
-    if(m_descriptorPool != VK_NULL_HANDLE)
-    {
-        vkDestroyDescriptorPool(m_device, m_descriptorPool, nullptr);
-        m_descriptorPool = VK_NULL_HANDLE;
-    }
+    m_descriptorSetAllocators.clear();
     m_descriptorSetLayouts.clear();
     if(m_allocator != nullptr)
     {
@@ -507,42 +505,28 @@ DescriptorSetHandle Device::AllocateDescriptorSet(const DescriptorSetLayout& lay
         return {};
     }
 
-    if(m_descriptorPool == VK_NULL_HANDLE)
+    try
     {
-        constexpr VkDescriptorPoolSize poolSizes[] = {
-            {.type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .descriptorCount = 16},
-            {.type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, .descriptorCount = 16},
-        };
-        const VkDescriptorPoolCreateInfo poolInfo{
-            .sType         = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
-            .flags         = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT,
-            .maxSets       = 16,
-            .poolSizeCount = static_cast<uint32_t>(std::size(poolSizes)),
-            .pPoolSizes    = poolSizes,
-        };
-        const VkResult result = vkCreateDescriptorPool(m_device, &poolInfo, nullptr, &m_descriptorPool);
-        if(result != VK_SUCCESS)
+        auto allocator = m_descriptorSetAllocators.find(&layout);
+        if(allocator == m_descriptorSetAllocators.end())
         {
-            SPARK_LOG_ERROR("vkCreateDescriptorPool failed ({})", static_cast<int>(result));
-            return {};
-        }
-    }
+            if(std::none_of(m_descriptorSetLayouts.begin(), m_descriptorSetLayouts.end(),
+                            [&layout](const auto& entry) { return entry.get() == &layout; }))
+            {
+                SPARK_LOG_ERROR("Descriptor set allocation requires a cached layout from this Device.");
+                return {};
+            }
 
-    const VkDescriptorSetLayout       nativeLayout = layout.GetLayout();
-    const VkDescriptorSetAllocateInfo allocInfo{
-        .sType              = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
-        .descriptorPool     = m_descriptorPool,
-        .descriptorSetCount = 1,
-        .pSetLayouts        = &nativeLayout,
-    };
-    VkDescriptorSet set    = VK_NULL_HANDLE;
-    const VkResult  result = vkAllocateDescriptorSets(m_device, &allocInfo, &set);
-    if(result != VK_SUCCESS)
+            allocator =
+                m_descriptorSetAllocators.emplace(&layout, std::make_unique<DescriptorSetAllocator>(*this, layout)).first;
+        }
+        return allocator->second->Allocate();
+    }
+    catch(const std::bad_alloc&)
     {
-        SPARK_LOG_ERROR("vkAllocateDescriptorSets failed ({})", static_cast<int>(result));
+        SPARK_LOG_ERROR("Host allocation failed for descriptor set layout {}.", static_cast<const void*>(&layout));
         return {};
     }
-    return DescriptorSetHandle(new DescriptorSet(*this, set, m_descriptorPool, &layout));
 }
 
 bool Device::InitFrameContexts(uint32_t frameContextCount)

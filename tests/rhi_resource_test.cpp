@@ -1,7 +1,9 @@
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <fstream>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
@@ -11,6 +13,7 @@
 #include "context.h"
 #include "descriptor_set.h"
 #include "device.h"
+#include "fence.h"
 #include "graphics_pipeline.h"
 #include "image.h"
 #include "render_pass.h"
@@ -44,6 +47,8 @@ constexpr std::array<VkDescriptorSetLayoutBinding, 2> kMixedBindings{{
     },
 }};
 
+constexpr std::array kUniformBindings{kMixedBindings[0]};
+
 struct DeviceFixture
 {
     DeviceFixture()
@@ -55,6 +60,121 @@ struct DeviceFixture
 
     spark::rhi::ContextHandle context = spark::MakeHandle<Context>();
     Device                    device;
+};
+
+// Scoped to a single fixture because volk loads these entry points globally.
+class DescriptorPoolTrace
+{
+public:
+    struct PoolCreation
+    {
+        VkDescriptorPool            pool;
+        VkDescriptorPoolCreateFlags flags;
+        uint32_t                    maxSets;
+        uint32_t                    poolSizeCount;
+        uint32_t                    uniformBuffers = 0;
+        uint32_t                    imageSamplers  = 0;
+    };
+
+    void Install()
+    {
+        created.reserve(8);
+        allocatedFrom.reserve(64);
+        freedFrom.reserve(64);
+        destroyed.reserve(8);
+        m_create   = std::exchange(vkCreateDescriptorPool, Create);
+        m_allocate = std::exchange(vkAllocateDescriptorSets, Allocate);
+        m_free     = std::exchange(vkFreeDescriptorSets, Free);
+        m_destroy  = std::exchange(vkDestroyDescriptorPool, Destroy);
+        s_trace    = this;
+    }
+
+    ~DescriptorPoolTrace()
+    {
+        if(s_trace == this)
+        {
+            vkCreateDescriptorPool   = m_create;
+            vkAllocateDescriptorSets = m_allocate;
+            vkFreeDescriptorSets     = m_free;
+            vkDestroyDescriptorPool  = m_destroy;
+            s_trace                  = nullptr;
+        }
+    }
+
+    VkResult                      nextCreateResult   = VK_SUCCESS;
+    VkResult                      nextAllocateResult = VK_SUCCESS;
+    VkResult                      nextFreeResult     = VK_SUCCESS;
+    size_t                        createCalls        = 0;
+    std::vector<PoolCreation>     created;
+    std::vector<VkDescriptorPool> allocatedFrom;
+    std::vector<VkDescriptorPool> freedFrom;
+    std::vector<VkDescriptorPool> destroyed;
+
+private:
+    static VKAPI_ATTR VkResult VKAPI_CALL Create(VkDevice                          device,
+                                                 const VkDescriptorPoolCreateInfo* info,
+                                                 const VkAllocationCallbacks*      callbacks,
+                                                 VkDescriptorPool*                 pool)
+    {
+        auto& trace = *s_trace;
+        ++trace.createCalls;
+        const VkResult injected = std::exchange(trace.nextCreateResult, VK_SUCCESS);
+        if(injected != VK_SUCCESS)
+            return injected;
+
+        const VkResult result = trace.m_create(device, info, callbacks, pool);
+        if(result == VK_SUCCESS)
+        {
+            PoolCreation creation{*pool, info->flags, info->maxSets, info->poolSizeCount};
+            for(uint32_t i = 0; i < info->poolSizeCount; ++i)
+            {
+                const auto& size = info->pPoolSizes[i];
+                if(size.type == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER)
+                    creation.uniformBuffers += size.descriptorCount;
+                if(size.type == VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER)
+                    creation.imageSamplers += size.descriptorCount;
+            }
+            trace.created.push_back(creation);
+        }
+        return result;
+    }
+
+    static VKAPI_ATTR VkResult VKAPI_CALL Allocate(VkDevice device, const VkDescriptorSetAllocateInfo* info, VkDescriptorSet* sets)
+    {
+        auto& trace = *s_trace;
+        trace.allocatedFrom.push_back(info->descriptorPool);
+        const VkResult injected = std::exchange(trace.nextAllocateResult, VK_SUCCESS);
+        if(injected != VK_SUCCESS)
+        {
+            for(uint32_t i = 0; i < info->descriptorSetCount; ++i)
+                sets[i] = VK_NULL_HANDLE;
+            return injected;
+        }
+        return trace.m_allocate(device, info, sets);
+    }
+
+    static VKAPI_ATTR VkResult VKAPI_CALL Free(VkDevice device, VkDescriptorPool pool, uint32_t count, const VkDescriptorSet* sets)
+    {
+        auto& trace = *s_trace;
+        trace.freedFrom.push_back(pool);
+        const VkResult injected = std::exchange(trace.nextFreeResult, VK_SUCCESS);
+        if(injected != VK_SUCCESS)
+            return injected;
+        return trace.m_free(device, pool, count, sets);
+    }
+
+    static VKAPI_ATTR void VKAPI_CALL Destroy(VkDevice device, VkDescriptorPool pool, const VkAllocationCallbacks* callbacks)
+    {
+        auto& trace = *s_trace;
+        trace.destroyed.push_back(pool);
+        trace.m_destroy(device, pool, callbacks);
+    }
+
+    static inline DescriptorPoolTrace* s_trace    = nullptr;
+    PFN_vkCreateDescriptorPool         m_create   = nullptr;
+    PFN_vkAllocateDescriptorSets       m_allocate = nullptr;
+    PFN_vkFreeDescriptorSets           m_free     = nullptr;
+    PFN_vkDestroyDescriptorPool        m_destroy  = nullptr;
 };
 
 TEST_CASE("RHI image and sampler requests reject invalid descriptions", "[rhi][resource]")
@@ -511,6 +631,212 @@ VkFormat SelectTestDepthFormat(const Context& context)
 // };
 
 }  // namespace
+
+TEST_CASE("RHI descriptor pools grow per layout and reuse the first free pool", "[rhi][resource][descriptor_pool]")
+{
+    DescriptorPoolTrace trace;
+    {
+        DeviceFixture fixture;
+        trace.Install();
+        Device&     device = fixture.device;
+        const auto* layout = device.RequestDescriptorSetLayout(kUniformBindings);
+        REQUIRE(layout);
+        REQUIRE(device.RequestDescriptorSetLayout(kUniformBindings) == layout);
+
+        const auto ubo = device.CreateBuffer({
+            .size       = 64,
+            .usage      = VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
+            .memoryType = BufferMemoryType::HostVisible,
+        });
+        REQUIRE(ubo);
+        std::array<DescriptorSetHandle, 17> sets;
+        for(auto& set : sets)
+        {
+            set = device.AllocateDescriptorSet(*layout);
+            REQUIRE(set);
+        }
+        REQUIRE(trace.created.size() == 2);
+        const VkDescriptorPool firstPool  = trace.created[0].pool;
+        const VkDescriptorPool secondPool = trace.created[1].pool;
+        REQUIRE(firstPool != secondPool);
+        REQUIRE(trace.allocatedFrom.size() == sets.size());
+        for(size_t i = 0; i < 16; ++i)
+            CHECK(trace.allocatedFrom[i] == firstPool);
+        CHECK(trace.allocatedFrom.back() == secondPool);
+        for(const auto& creation : trace.created)
+        {
+            CHECK(creation.maxSets == 16);
+            CHECK(creation.flags == VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT);
+            CHECK(creation.poolSizeCount == 1);
+            CHECK(creation.uniformBuffers == 16);
+        }
+
+        const std::array materialBindings{
+            kTextureBindings[0],
+            VkDescriptorSetLayoutBinding{1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
+            VkDescriptorSetLayoutBinding{2, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
+        };
+        const auto* materialLayout = device.RequestDescriptorSetLayout(materialBindings);
+        REQUIRE(materialLayout);
+        std::array<DescriptorSetHandle, 16> materials;
+        for(auto& material : materials)
+        {
+            material = device.AllocateDescriptorSet(*materialLayout);
+            REQUIRE(material);
+        }
+        REQUIRE(trace.created.size() == 3);
+        const auto materialPool = trace.created.back();
+        REQUIRE(materialPool.pool != firstPool);
+        REQUIRE(materialPool.pool != secondPool);
+        CHECK(materialPool.maxSets == 16);
+        CHECK(materialPool.poolSizeCount == 1);
+        CHECK(materialPool.imageSamplers == 48);
+        for(size_t i = sets.size(); i < trace.allocatedFrom.size(); ++i)
+            CHECK(trace.allocatedFrom[i] == materialPool.pool);
+
+        std::vector<uint32_t> vertexSpirv;
+        std::vector<uint32_t> fragmentSpirv;
+        REQUIRE(ReadShader("triangle_VSMain.vert.spv", vertexSpirv));
+        REQUIRE(ReadShader("triangle_PSMain.frag.spv", fragmentSpirv));
+        const std::array setLayouts{layout};
+        const auto*      pipelineLayout = device.RequestPipelineLayout(setLayouts);
+        REQUIRE(pipelineLayout);
+        REQUIRE(device.InitOffscreenBackbuffer({64, 64}, VK_FORMAT_R8G8B8A8_UNORM, 2));
+        REQUIRE(device.NextFrameContext());
+        REQUIRE(device.BeginOffscreenFrame());
+        const auto pass     = device.GetBackbufferRenderPassInfo(BackbufferRenderPassType::ColorOnly);
+        const auto pipeline = device.RequestGraphicsPipeline(pass, {
+                                                                       .vertexSpirv    = vertexSpirv,
+                                                                       .fragmentSpirv  = fragmentSpirv,
+                                                                       .vertexEntry    = "VSMain",
+                                                                       .fragmentEntry  = "PSMain",
+                                                                       .pipelineLayout = pipelineLayout,
+                                                                   });
+        REQUIRE(pipeline);
+        auto cmd = device.AllocateCommandBuffer();
+        REQUIRE(cmd);
+        REQUIRE(cmd->BeginRenderPass(pass));
+        REQUIRE(cmd->BindGraphicsPipeline(*pipeline));
+        REQUIRE(sets.front()->WriteUniformBuffer(0, *ubo, 0, 64));
+        REQUIRE(sets.back()->WriteUniformBuffer(0, *ubo, 0, 64));
+        REQUIRE(cmd->BindDescriptorSet(0, *sets.front()));
+        REQUIRE(cmd->Draw(3));
+        REQUIRE(cmd->BindDescriptorSet(0, *sets.back()));
+        REQUIRE(cmd->Draw(3));
+        cmd->EndRenderPass();
+        FenceHandle fence;
+        if(!device.Submit(cmd, &fence) || !fence || !fence->WaitFence())
+        {
+            device.WaitIdle();
+            FAIL("Could not complete the descriptor pool draw submission.");
+        }
+        CHECK(sets.front()->IsFrozen());
+        CHECK(sets.back()->IsFrozen());
+        device.ShutdownOffscreenBackbuffer();
+
+        auto shared = sets.front();
+        sets.front().Reset();
+        CHECK(trace.freedFrom.empty());
+        shared.Reset();
+        REQUIRE(trace.freedFrom.size() == 1);
+        CHECK(trace.freedFrom.back() == firstPool);
+        sets.front() = device.AllocateDescriptorSet(*layout);
+        REQUIRE(sets.front());
+        CHECK_FALSE(sets.front()->IsFrozen());
+        CHECK_FALSE(sets.front()->HasWrittenBinding(0));
+        CHECK(trace.allocatedFrom.back() == firstPool);
+        CHECK(trace.created.size() == 3);
+
+        sets.back().Reset();
+        CHECK(trace.freedFrom.back() == secondPool);
+        sets.back() = device.AllocateDescriptorSet(*layout);
+        REQUIRE(sets.back());
+        CHECK(trace.allocatedFrom.back() == secondPool);
+        CHECK(trace.created.size() == 3);
+    }
+    REQUIRE(trace.destroyed.size() == 3);
+    REQUIRE(trace.created.size() == 3);
+    for(const auto& creation : trace.created)
+        CHECK(std::count(trace.destroyed.begin(), trace.destroyed.end(), creation.pool) == 1);
+}
+
+TEST_CASE("RHI descriptor pool failures preserve allocations and capacity accounting", "[rhi][resource][descriptor_pool]")
+{
+    DescriptorPoolTrace trace;
+    {
+        DeviceFixture fixture;
+        trace.Install();
+        Device&     device = fixture.device;
+        const auto* layout = device.RequestDescriptorSetLayout(kUniformBindings);
+        REQUIRE(layout);
+        std::array<DescriptorSetHandle, 16> sets;
+        for(auto& set : sets)
+        {
+            set = device.AllocateDescriptorSet(*layout);
+            REQUIRE(set);
+        }
+        REQUIRE(trace.created.size() == 1);
+        const VkDescriptorPool firstPool = trace.created[0].pool;
+
+        trace.nextCreateResult = VK_ERROR_OUT_OF_DEVICE_MEMORY;
+        CHECK_FALSE(device.AllocateDescriptorSet(*layout));
+        CHECK(trace.createCalls == 2);
+        CHECK(trace.allocatedFrom.size() == sets.size());
+        CHECK(trace.destroyed.empty());
+
+        trace.nextAllocateResult = VK_ERROR_OUT_OF_POOL_MEMORY;
+        CHECK_FALSE(device.AllocateDescriptorSet(*layout));
+        CHECK(trace.createCalls == 3);
+        REQUIRE(trace.created.size() == 2);
+        REQUIRE(trace.destroyed.size() == 1);
+        CHECK(trace.destroyed.back() == trace.created[1].pool);
+        CHECK(trace.allocatedFrom.back() == trace.created[1].pool);
+
+        auto extra = device.AllocateDescriptorSet(*layout);
+        REQUIRE(extra);
+        REQUIRE(trace.created.size() == 3);
+        const VkDescriptorPool secondPool = trace.created.back().pool;
+        CHECK(trace.allocatedFrom.back() == secondPool);
+
+        sets.front().Reset();
+        CHECK(trace.freedFrom.back() == firstPool);
+        for(VkResult result : {VK_ERROR_FRAGMENTED_POOL, VK_ERROR_OUT_OF_POOL_MEMORY})
+        {
+            const size_t before      = trace.allocatedFrom.size();
+            trace.nextAllocateResult = result;
+            auto skipped             = device.AllocateDescriptorSet(*layout);
+            REQUIRE(skipped);
+            REQUIRE(trace.allocatedFrom.size() == before + 2);
+            CHECK(trace.allocatedFrom[before] == firstPool);
+            CHECK(trace.allocatedFrom.back() == secondPool);
+        }
+        CHECK(trace.createCalls == 4);
+
+        const size_t before      = trace.allocatedFrom.size();
+        trace.nextAllocateResult = VK_ERROR_OUT_OF_HOST_MEMORY;
+        CHECK_FALSE(device.AllocateDescriptorSet(*layout));
+        CHECK(trace.allocatedFrom.size() == before + 1);
+        CHECK(trace.allocatedFrom.back() == firstPool);
+        CHECK(trace.createCalls == 4);
+
+        sets.front() = device.AllocateDescriptorSet(*layout);
+        REQUIRE(sets.front());
+        CHECK(trace.allocatedFrom.back() == firstPool);
+        trace.nextFreeResult = VK_ERROR_UNKNOWN;
+        sets.front().Reset();
+        CHECK(trace.freedFrom.back() == firstPool);
+        const size_t afterFailedFree = trace.allocatedFrom.size();
+        auto         afterFailure    = device.AllocateDescriptorSet(*layout);
+        REQUIRE(afterFailure);
+        CHECK(trace.allocatedFrom.size() == afterFailedFree + 1);
+        CHECK(trace.allocatedFrom.back() == secondPool);
+        CHECK(trace.createCalls == 4);
+    }
+    REQUIRE(trace.destroyed.size() == 3);
+    REQUIRE(trace.created.size() == 3);
+    CHECK(trace.destroyed[1] == trace.created[0].pool);
+    CHECK(trace.destroyed[2] == trace.created[2].pool);
+}
 
 TEST_CASE("RHI equivalent graphics pipelines share one wrapper", "[rhi][resource][pipeline]")
 {

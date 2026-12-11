@@ -51,6 +51,8 @@ add_library(spark_rhi STATIC
         sampler.cpp
         descriptor_set.h
         descriptor_set.cpp
+        descriptor_set_allocator.h
+        descriptor_set_allocator.cpp
         render_pass.cpp
         render_pass.h
         fence.cpp
