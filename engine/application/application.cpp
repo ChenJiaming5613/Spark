@@ -1,4 +1,5 @@
 #include "application.h"
+#include <system_error>
 #include "base/log.h"
 #include "utils/frame_clock.h"
 #include "utils/png_writer.h"
@@ -29,12 +30,21 @@ bool Application::Run()
     }
     m_runStarted = true;
 
-    const auto  configPath = ResolveRunConfigPath();
-    std::string error;
-    if(!LoadRunConfig(configPath, GetDefaultWidth(), GetDefaultHeight(), m_config, error))
+    const auto      configPath = ResolveRunConfigPath();
+    std::error_code configError;
+    std::string     errorMsg;
+    if(!std::filesystem::exists(configPath, configError))
     {
-        SPARK_LOG_ERROR("Failed to load configuration from {}: {}", configPath.string(), error);
-        return false;
+        SPARK_LOG_INFO("Run config not found at {}; using default settings.", configPath.string());
+        LoadDefaultRunConfig(GetDefaultWidth(), GetDefaultHeight(), m_config);
+    }
+    else
+    {
+        if(!LoadRunConfig(configPath, GetDefaultWidth(), GetDefaultHeight(), m_config, errorMsg))
+        {
+            SPARK_LOG_ERROR("Failed to load configuration from {}: {}; using default settings.", configPath.string(), errorMsg);
+            LoadDefaultRunConfig(GetDefaultWidth(), GetDefaultHeight(), m_config);
+        }
     }
 
     m_wsiPlatform = CreateWSIPlatform(m_config);

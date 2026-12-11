@@ -2,6 +2,7 @@
 
 #include <memory>
 #include <string>
+#include "base/log.h"
 #include "rhi/wsi.h"
 #include "run_config.h"
 #include "utils/file.h"
@@ -42,12 +43,18 @@ private:
 #define SPARK_APPLICATION_MAIN(UserMain)                                                                               \
     extern "C" int SDL_main(int argc, char* argv[])                                                                    \
     {                                                                                                                  \
-        return (UserMain)(argc, argv);                                                                                 \
+        spark::InitializeLog();                                                                                        \
+        const int result = (UserMain)(argc, argv);                                                                     \
+        spark::ShutdownLog();                                                                                          \
+        return result;                                                                                                 \
     }
 #else
 #define SPARK_APPLICATION_MAIN(UserMain)                                                                               \
     int main(int argc, char* argv[])                                                                                   \
     {                                                                                                                  \
-        return (UserMain)(argc, argv);                                                                                 \
+        spark::InitializeLog();                                                                                        \
+        const int result = (UserMain)(argc, argv);                                                                     \
+        spark::ShutdownLog();                                                                                          \
+        return result;                                                                                                 \
     }
 #endif

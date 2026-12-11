@@ -22,6 +22,8 @@ struct RunConfig
     std::filesystem::path path;
 };
 
+void LoadDefaultRunConfig(uint32_t defaultWidth, uint32_t defaultHeight, RunConfig& outConfig);
+
 std::filesystem::path ResolveRunConfigPath();
 
 bool ParseRunConfig(std::string_view             json,

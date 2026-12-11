@@ -32,6 +32,15 @@ std::filesystem::path ResolveRunConfigPath()  // TODO: use IFileSystem to read f
 #endif
 }
 
+void LoadDefaultRunConfig(uint32_t defaultWidth, uint32_t defaultHeight, RunConfig& outConfig)
+{
+    outConfig.wsiPlatformType = WSIPlatformType::SDL3;
+    outConfig.width           = defaultWidth;
+    outConfig.height          = defaultHeight;
+    outConfig.captureFrameId  = 0;
+    outConfig.path            = "";
+}
+
 bool ParseRunConfig(std::string_view             jsonText,
                     const std::filesystem::path& baseDir,
                     uint32_t                     defaultWidth,
