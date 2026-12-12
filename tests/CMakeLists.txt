@@ -26,9 +26,14 @@ target_link_libraries(spark_tests PRIVATE
 )
 
 target_compile_definitions(spark_tests PRIVATE
-        SPARK_TEST_SHADER_DIR="${CMAKE_BINARY_DIR}/samples/s01_triangle/shaders/")
+        SPARK_TEST_SHADER_DIR="${CMAKE_BINARY_DIR}/samples/s01_triangle/shaders/"
+        SPARK_TEST_ARRAY_SHADER_DIR="${CMAKE_CURRENT_BINARY_DIR}/shaders/")
 
 # The PSO cache tests read the compiled triangle shaders from the s01 build output.
 add_dependencies(spark_tests spark_s01_triangle_shaders)
+add_spark_shaders(spark_tests
+    CONFIG shaders/descriptor_arrays.cfg
+    SOURCES shaders/descriptor_arrays.slang
+    OUTPUTS descriptor_arrays_VSMain.vert.spv descriptor_arrays_PSMain.frag.spv)
 
 add_test(NAME spark_tests COMMAND spark_tests)

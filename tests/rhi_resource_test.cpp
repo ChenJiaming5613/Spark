@@ -2,6 +2,7 @@
 #include <array>
 #include <cstddef>
 #include <fstream>
+#include <limits>
 #include <string>
 #include <utility>
 #include <vector>
@@ -47,7 +48,11 @@ constexpr std::array<VkDescriptorSetLayoutBinding, 2> kMixedBindings{{
     },
 }};
 
-constexpr std::array kUniformBindings{kMixedBindings[0]};
+constexpr std::array                                  kUniformBindings{kMixedBindings[0]};
+constexpr std::array<VkDescriptorSetLayoutBinding, 2> kArrayBindings{{
+    {2, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 3, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
+    {3, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 3, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
+}};
 
 struct DeviceFixture
 {
@@ -175,6 +180,93 @@ private:
     PFN_vkAllocateDescriptorSets       m_allocate = nullptr;
     PFN_vkFreeDescriptorSets           m_free     = nullptr;
     PFN_vkDestroyDescriptorPool        m_destroy  = nullptr;
+};
+
+class DescriptorWriteTrace
+{
+public:
+    struct Write
+    {
+        VkDescriptorSet        set     = VK_NULL_HANDLE;
+        uint32_t               binding = 0;
+        uint32_t               element = 0;
+        uint32_t               count   = 0;
+        VkDescriptorType       type    = VK_DESCRIPTOR_TYPE_MAX_ENUM;
+        VkDescriptorBufferInfo buffer{};
+        VkDescriptorImageInfo  image{};
+    };
+
+    DescriptorWriteTrace()
+        : m_update(std::exchange(vkUpdateDescriptorSets, Update))
+        , m_query(std::exchange(vkGetDescriptorSetLayoutSupport, Query))
+        , m_bind(std::exchange(vkCmdBindDescriptorSets, Bind))
+    {
+        s_trace = this;
+    }
+
+    ~DescriptorWriteTrace()
+    {
+        vkUpdateDescriptorSets          = m_update;
+        vkGetDescriptorSetLayoutSupport = m_query;
+        vkCmdBindDescriptorSets         = m_bind;
+        s_trace                         = nullptr;
+    }
+
+    Write    last;
+    uint32_t updateCalls    = 0;
+    uint32_t supportQueries = 0;
+    uint32_t bindCalls      = 0;
+    bool     rejectLayout   = false;
+
+private:
+    static VKAPI_ATTR void VKAPI_CALL Update(VkDevice                    device,
+                                             uint32_t                    writeCount,
+                                             const VkWriteDescriptorSet* writes,
+                                             uint32_t                    copyCount,
+                                             const VkCopyDescriptorSet*  copies)
+    {
+        auto& trace = *s_trace;
+        ++trace.updateCalls;
+        if(writeCount == 1)
+        {
+            const auto& write = writes[0];
+            trace.last = {write.dstSet, write.dstBinding, write.dstArrayElement, write.descriptorCount, write.descriptorType};
+            if(write.pBufferInfo)
+                trace.last.buffer = *write.pBufferInfo;
+            if(write.pImageInfo)
+                trace.last.image = *write.pImageInfo;
+        }
+        trace.m_update(device, writeCount, writes, copyCount, copies);
+    }
+
+    static VKAPI_ATTR void VKAPI_CALL Query(VkDevice device, const VkDescriptorSetLayoutCreateInfo* info, VkDescriptorSetLayoutSupport* support)
+    {
+        auto& trace = *s_trace;
+        ++trace.supportQueries;
+        if(trace.rejectLayout)
+            support->supported = VK_FALSE;
+        else
+            trace.m_query(device, info, support);
+    }
+
+    static VKAPI_ATTR void VKAPI_CALL Bind(VkCommandBuffer        cmd,
+                                           VkPipelineBindPoint    bindPoint,
+                                           VkPipelineLayout       layout,
+                                           uint32_t               firstSet,
+                                           uint32_t               setCount,
+                                           const VkDescriptorSet* sets,
+                                           uint32_t               offsetCount,
+                                           const uint32_t*        offsets)
+    {
+        auto& trace = *s_trace;
+        ++trace.bindCalls;
+        trace.m_bind(cmd, bindPoint, layout, firstSet, setCount, sets, offsetCount, offsets);
+    }
+
+    static inline DescriptorWriteTrace* s_trace = nullptr;
+    PFN_vkUpdateDescriptorSets          m_update;
+    PFN_vkGetDescriptorSetLayoutSupport m_query;
+    PFN_vkCmdBindDescriptorSets         m_bind;
 };
 
 TEST_CASE("RHI image and sampler requests reject invalid descriptions", "[rhi][resource]")
@@ -407,6 +499,8 @@ TEST_CASE("RHI combined image sampler writes are validated and frozen", "[rhi][r
     CHECK_FALSE(set->WriteCombinedImageSampler(1, image->GetView(), *sampler, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL));
     CHECK_FALSE(set->WriteCombinedImageSampler(0, image->GetView(), *sampler, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL));
     CHECK(set->WriteCombinedImageSampler(0, image->GetView(), *sampler, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL));
+    CHECK(set->WriteCombinedImageSampler(0, image->GetView(), *sampler, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, 0));
+    CHECK_FALSE(set->WriteCombinedImageSampler(0, image->GetView(), *sampler, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, 1));
     CHECK(set->HasWrittenBinding(0));
 
     set->MarkFrozen();
@@ -503,6 +597,8 @@ TEST_CASE("RHI uniform buffer descriptor writes are validated and frozen", "[rhi
         CHECK_FALSE(set->WriteUniformBuffer(0, *ubo, 1, 64));
 
     CHECK(set->WriteUniformBuffer(0, *ubo, 0, VK_WHOLE_SIZE));
+    CHECK(set->WriteUniformBuffer(0, *ubo, 0, VK_WHOLE_SIZE, 0));
+    CHECK_FALSE(set->WriteUniformBuffer(0, *ubo, 0, VK_WHOLE_SIZE, 1));
     CHECK(set->HasWrittenBinding(0));
     CHECK(set->HasWrittenBinding(1));
 
@@ -584,9 +680,9 @@ TEST_CASE("RHI identical buffer descriptions create independent resources", "[rh
 
 namespace {
 
-bool ReadShader(const char* name, std::vector<uint32_t>& out)
+bool ReadShader(const char* name, std::vector<uint32_t>& out, const char* directory = SPARK_TEST_SHADER_DIR)
 {
-    const std::string path = std::string(SPARK_TEST_SHADER_DIR) + name;
+    const std::string path = std::string(directory) + name;
     std::ifstream     stream(path, std::ios::binary);
     if(!stream)
         return false;
@@ -631,6 +727,307 @@ VkFormat SelectTestDepthFormat(const Context& context)
 // };
 
 }  // namespace
+
+TEST_CASE("RHI descriptor arrays validate layout and pool capacity", "[rhi][resource][descriptor_array]")
+{
+    DeviceFixture       fixture;
+    DescriptorPoolTrace pools;
+    pools.Install();
+    DescriptorWriteTrace writes;
+    Device&              device = fixture.device;
+
+    for(auto binding : kArrayBindings)
+    {
+        binding.descriptorCount = 0;
+        CHECK(device.RequestDescriptorSetLayout(std::span{&binding, 1}) == nullptr);
+        binding.descriptorCount = std::numeric_limits<uint32_t>::max();
+        CHECK(device.RequestDescriptorSetLayout(std::span{&binding, 1}) == nullptr);
+        binding.descriptorCount /= 16;
+        std::array combined{binding, binding};
+        ++combined[1].binding;
+        CHECK(device.RequestDescriptorSetLayout(combined) == nullptr);
+    }
+    CHECK(writes.supportQueries == 0);
+    CHECK(pools.createCalls == 0);
+
+    writes.rejectLayout = true;
+    CHECK(device.RequestDescriptorSetLayout(kArrayBindings) == nullptr);
+    CHECK(writes.supportQueries == 1);
+    writes.rejectLayout     = false;
+    const auto* arrayLayout = device.RequestDescriptorSetLayout(kArrayBindings);
+    REQUIRE(arrayLayout);
+    CHECK(device.RequestDescriptorSetLayout(kArrayBindings) == arrayLayout);
+    CHECK(writes.supportQueries == 2);
+    auto scalarBindings               = kArrayBindings;
+    scalarBindings[0].descriptorCount = 1;
+    scalarBindings[1].descriptorCount = 1;
+    const auto* scalarLayout          = device.RequestDescriptorSetLayout(scalarBindings);
+    REQUIRE(scalarLayout);
+    CHECK(scalarLayout != arrayLayout);
+
+    const std::array setLayouts{arrayLayout};
+    auto& limits = const_cast<VkPhysicalDeviceLimits&>(fixture.context->GetPhysicalDeviceProperties().limits);
+    // Lower Spark's cached limits only. The actual Vulkan device remains unchanged.
+    for(auto limit :
+        {&VkPhysicalDeviceLimits::maxDescriptorSetUniformBuffers, &VkPhysicalDeviceLimits::maxDescriptorSetSamplers,
+         &VkPhysicalDeviceLimits::maxDescriptorSetSampledImages, &VkPhysicalDeviceLimits::maxPerStageDescriptorUniformBuffers,
+         &VkPhysicalDeviceLimits::maxPerStageDescriptorSamplers, &VkPhysicalDeviceLimits::maxPerStageDescriptorSampledImages})
+    {
+        const uint32_t original = std::exchange(limits.*limit, 2U);
+        const auto*    rejected = device.RequestPipelineLayout(setLayouts);
+        limits.*limit           = original;
+        CHECK(rejected == nullptr);
+    }
+    REQUIRE(device.RequestPipelineLayout(setLayouts));
+
+    const std::array bindings{
+        kArrayBindings[0],
+        kArrayBindings[1],
+        VkDescriptorSetLayoutBinding{63, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT, nullptr},
+    };
+    const auto* poolLayout = device.RequestDescriptorSetLayout(bindings);
+    REQUIRE(poolLayout);
+    std::array<DescriptorSetHandle, 17> sets;
+    for(auto& set : sets)
+    {
+        set = device.AllocateDescriptorSet(*poolLayout);
+        REQUIRE(set);
+    }
+    REQUIRE(pools.created.size() == 2);
+    for(const auto& pool : pools.created)
+    {
+        CHECK(pool.maxSets == 16);
+        CHECK(pool.poolSizeCount == 2);
+        CHECK(pool.uniformBuffers == 64);
+        CHECK(pool.imageSamplers == 48);
+    }
+    CHECK(pools.allocatedFrom.front() == pools.created[0].pool);
+    CHECK(pools.allocatedFrom.back() == pools.created[1].pool);
+
+    const auto buffer = device.CreateBuffer({.size = 16, .usage = VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT});
+    REQUIRE(buffer);
+    auto& first = sets.front();
+    REQUIRE(first->WriteUniformBuffer(63, *buffer, 0, 16));
+    CHECK(first->HasWrittenBinding(63));
+    for(uint32_t element = 0; element < 3; ++element)
+        REQUIRE(first->WriteUniformBuffer(2, *buffer, 0, 16, element));
+    CHECK(first->HasWrittenBinding(2));
+    CHECK_FALSE(sets.back()->HasWrittenBinding(2));
+    CHECK_FALSE(first->HasWrittenBinding(62));
+    CHECK_FALSE(first->HasWrittenBinding(64));
+    first.Reset();
+    first = device.AllocateDescriptorSet(*poolLayout);
+    REQUIRE(first);
+    CHECK(pools.allocatedFrom.back() == pools.created[0].pool);
+    CHECK(pools.created.size() == 2);
+    CHECK_FALSE(first->HasWrittenBinding(2));
+    CHECK_FALSE(first->HasWrittenBinding(63));
+
+    auto sparseArray         = kArrayBindings[0];
+    sparseArray.binding      = 63;
+    const auto* sparseLayout = device.RequestDescriptorSetLayout(std::span{&sparseArray, 1});
+    REQUIRE(sparseLayout);
+    auto sparse = device.AllocateDescriptorSet(*sparseLayout);
+    REQUIRE(sparse);
+    for(uint32_t element = 0; element < 3; ++element)
+        REQUIRE(sparse->WriteUniformBuffer(63, *buffer, 0, 16, element));
+    CHECK(sparse->HasWrittenBinding(63));
+    CHECK_FALSE(sparse->HasWrittenBinding(62));
+
+    // Drop descriptor wrappers before the referenced buffer.
+    sparse.Reset();
+    sets = {};
+}
+
+TEST_CASE("RHI descriptor array writes select the correct shader elements", "[rhi][resource][descriptor_array]")
+{
+    DeviceFixture                    fixture;
+    DescriptorWriteTrace             trace;
+    Device&                          device = fixture.device;
+    constexpr std::array<uint8_t, 3> uniformR{32, 96, 160};
+    constexpr std::array<uint8_t, 3> textureG{48, 112, 208};
+    const VkDeviceSize alignment = fixture.context->GetPhysicalDeviceProperties().limits.minUniformBufferOffsetAlignment;
+    const std::array<VkDeviceSize, 3>     offsets{0, alignment, 0};
+    std::array<BufferHandle, 3>           buffers;
+    std::array<ImageHandle, 3>            textures;
+    std::array<std::array<uint8_t, 4>, 3> texels;
+    for(size_t i = 0; i < buffers.size(); ++i)
+    {
+        buffers[i] = device.CreateBuffer({.size = offsets[i] + 16, .usage = VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT});
+        REQUIRE(buffers[i]);
+        const std::array color{uniformR[i] / 255.0f, 0.0f, 0.0f, 1.0f};
+        REQUIRE(buffers[i]->WriteHostData(offsets[i], std::as_bytes(std::span{color})));
+        textures[i] = device.CreateImage({
+            .format = VK_FORMAT_R8G8B8A8_UNORM,
+            .extent = {1, 1},
+            .usage  = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+        });
+        REQUIRE(textures[i]);
+        texels[i] = {0, textureG[i], 0, 255};
+    }
+
+    const auto staging = device.CreateBuffer({.size = sizeof(texels), .usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT});
+    const auto sampler = device.CreateSampler({.minFilter = VK_FILTER_NEAREST, .magFilter = VK_FILTER_NEAREST});
+    REQUIRE(staging);
+    REQUIRE(sampler);
+    REQUIRE(staging->WriteHostData(0, std::as_bytes(std::span{texels})));
+    REQUIRE(device.NextFrameContext());
+    auto upload = device.AllocateCommandBuffer();
+    REQUIRE(upload);
+    constexpr VkImageSubresourceRange colorRange{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    constexpr VkImageLayout           sampledLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    for(size_t i = 0; i < textures.size(); ++i)
+    {
+        REQUIRE(upload->ImageBarrier(*textures[i], {
+                                                       .srcStageMask     = VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+                                                       .dstStageMask     = VK_PIPELINE_STAGE_TRANSFER_BIT,
+                                                       .dstAccessMask    = VK_ACCESS_TRANSFER_WRITE_BIT,
+                                                       .oldLayout        = VK_IMAGE_LAYOUT_UNDEFINED,
+                                                       .newLayout        = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                                                       .subresourceRange = colorRange,
+                                                   }));
+        const VkBufferImageCopy copy{
+            .bufferOffset     = i * sizeof(texels[0]),
+            .imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
+            .imageExtent      = {1, 1, 1},
+        };
+        REQUIRE(upload->CopyBufferToImage(*staging, *textures[i], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, copy));
+        REQUIRE(upload->ImageBarrier(*textures[i], {
+                                                       .srcStageMask     = VK_PIPELINE_STAGE_TRANSFER_BIT,
+                                                       .srcAccessMask    = VK_ACCESS_TRANSFER_WRITE_BIT,
+                                                       .dstStageMask     = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                                                       .dstAccessMask    = VK_ACCESS_SHADER_READ_BIT,
+                                                       .oldLayout        = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                                                       .newLayout        = sampledLayout,
+                                                       .subresourceRange = colorRange,
+                                                   }));
+    }
+    FenceHandle uploadDone;
+    if(!device.Submit(upload, &uploadDone) || !uploadDone || !uploadDone->WaitFence())
+    {
+        device.WaitIdle();
+        FAIL("Could not upload array test textures.");
+    }
+
+    const auto* layout = device.RequestDescriptorSetLayout(kArrayBindings);
+    REQUIRE(layout);
+    const std::array layouts{layout};
+    const auto*      pipelineLayout = device.RequestPipelineLayout(layouts);
+    REQUIRE(pipelineLayout);
+    auto set = device.AllocateDescriptorSet(*layout);
+    REQUIRE(set);
+    CHECK_FALSE(set->HasWrittenBinding(2));
+    CHECK_FALSE(set->HasWrittenBinding(3));
+
+    REQUIRE(set->WriteUniformBuffer(2, *buffers[0], offsets[0], 16, 2));
+    REQUIRE(set->WriteUniformBuffer(2, *buffers[2], offsets[2], 16, 2));
+    CHECK_FALSE(set->HasWrittenBinding(2));
+    REQUIRE(set->WriteUniformBuffer(2, *buffers[1], offsets[1], VK_WHOLE_SIZE, 1));
+    CHECK(trace.last.set == set->GetSet());
+    CHECK(trace.last.binding == 2);
+    CHECK(trace.last.element == 1);
+    CHECK(trace.last.count == 1);
+    CHECK(trace.last.type == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER);
+    CHECK(trace.last.buffer.buffer == buffers[1]->GetBuffer());
+    CHECK(trace.last.buffer.offset == offsets[1]);
+    CHECK(trace.last.buffer.range == 16);
+    CHECK_FALSE(set->HasWrittenBinding(2));
+    CHECK_FALSE(set->HasWrittenBinding(3));
+    REQUIRE(set->WriteUniformBuffer(2, *buffers[0], 0, 16));
+    CHECK(set->HasWrittenBinding(2));
+
+    REQUIRE(set->WriteCombinedImageSampler(3, textures[1]->GetView(), *sampler, sampledLayout, 1));
+    CHECK(trace.last.set == set->GetSet());
+    CHECK(trace.last.binding == 3);
+    CHECK(trace.last.element == 1);
+    CHECK(trace.last.count == 1);
+    CHECK(trace.last.type == VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER);
+    CHECK(trace.last.image.imageView == textures[1]->GetView().GetView());
+    CHECK(trace.last.image.sampler == sampler->GetSampler());
+    CHECK(trace.last.image.imageLayout == sampledLayout);
+    REQUIRE(set->WriteCombinedImageSampler(3, textures[0]->GetView(), *sampler, sampledLayout));
+    const uint32_t partialWrites = trace.updateCalls;
+    CHECK_FALSE(set->WriteUniformBuffer(2, *buffers[0], 0, 16, 3));
+    CHECK_FALSE(set->WriteUniformBuffer(2, *buffers[0], 0, 0, 1));
+    CHECK_FALSE(set->WriteUniformBuffer(2, *staging, 0, 4, 1));
+    CHECK_FALSE(set->WriteUniformBuffer(3, *buffers[0], 0, 16));
+    CHECK_FALSE(set->WriteCombinedImageSampler(2, textures[0]->GetView(), *sampler, sampledLayout));
+    CHECK_FALSE(set->WriteCombinedImageSampler(3, textures[0]->GetView(), *sampler, sampledLayout, 3));
+    CHECK_FALSE(set->WriteCombinedImageSampler(3, textures[2]->GetView(), *sampler, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 2));
+    CHECK(trace.updateCalls == partialWrites);
+    CHECK(set->HasWrittenBinding(2));
+    CHECK_FALSE(set->HasWrittenBinding(3));
+
+    std::vector<uint32_t> vs;
+    std::vector<uint32_t> ps;
+    REQUIRE(ReadShader("descriptor_arrays_VSMain.vert.spv", vs, SPARK_TEST_ARRAY_SHADER_DIR));
+    REQUIRE(ReadShader("descriptor_arrays_PSMain.frag.spv", ps, SPARK_TEST_ARRAY_SHADER_DIR));
+    REQUIRE(device.InitOffscreenBackbuffer({96, 24}, VK_FORMAT_R8G8B8A8_UNORM, 2));
+    REQUIRE(device.NextFrameContext());
+    REQUIRE(device.BeginOffscreenFrame());
+    const auto                 pass = device.GetBackbufferRenderPassInfo(BackbufferRenderPassType::ColorOnly);
+    const GraphicsPipelineDesc pipelineDesc{
+        .vertexSpirv    = vs,
+        .fragmentSpirv  = ps,
+        .vertexEntry    = "VSMain",
+        .fragmentEntry  = "PSMain",
+        .pipelineLayout = pipelineLayout,
+    };
+    auto&          limits = const_cast<VkPhysicalDeviceLimits&>(fixture.context->GetPhysicalDeviceProperties().limits);
+    const uint32_t stageLimit       = std::exchange(limits.maxPerStageResources, 6U);
+    const auto     rejectedPipeline = device.RequestGraphicsPipeline(pass, pipelineDesc);
+    limits.maxPerStageResources     = stageLimit;
+    CHECK_FALSE(rejectedPipeline);
+    const auto pipeline = device.RequestGraphicsPipeline(pass, pipelineDesc);
+    REQUIRE(pipeline);
+
+    auto incomplete = device.AllocateCommandBuffer();
+    REQUIRE(incomplete);
+    REQUIRE(incomplete->BeginRenderPass(pass));
+    REQUIRE(incomplete->BindGraphicsPipeline(*pipeline));
+    CHECK_FALSE(incomplete->BindDescriptorSet(0, *set));
+    CHECK(trace.bindCalls == 0);
+    CHECK_FALSE(set->IsFrozen());
+    incomplete->EndRenderPass();
+    incomplete.Reset();
+
+    REQUIRE(set->WriteCombinedImageSampler(3, textures[2]->GetView(), *sampler, sampledLayout, 2));
+    CHECK(set->HasWrittenBinding(3));
+    const uint32_t completedWrites = trace.updateCalls;
+    CHECK_FALSE(set->WriteCombinedImageSampler(3, textures[0]->GetView(), *sampler, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1));
+    CHECK(set->HasWrittenBinding(3));
+    auto cmd = device.AllocateCommandBuffer();
+    REQUIRE(cmd);
+    REQUIRE(cmd->BeginRenderPass(pass));
+    REQUIRE(cmd->BindGraphicsPipeline(*pipeline));
+    REQUIRE(cmd->BindDescriptorSet(0, *set));
+    CHECK(trace.bindCalls == 1);
+    CHECK(set->IsFrozen());
+    CHECK_FALSE(set->WriteUniformBuffer(2, *buffers[0], 0, 16, 1));
+    CHECK_FALSE(set->WriteCombinedImageSampler(3, textures[0]->GetView(), *sampler, sampledLayout, 1));
+    CHECK(trace.updateCalls == completedWrites);
+    REQUIRE(cmd->Draw(3));
+    cmd->EndRenderPass();
+    REQUIRE(device.Submit(cmd));
+    CapturedFrame capture;
+    if(!device.EndOffscreenFrame(&capture))
+    {
+        device.WaitIdle();
+        FAIL("Could not read back the descriptor array draw.");
+    }
+    device.ShutdownOffscreenBackbuffer();
+    REQUIRE(capture.format == VK_FORMAT_R8G8B8A8_UNORM);
+    REQUIRE(capture.width == 96);
+    REQUIRE(capture.height == 24);
+    REQUIRE(capture.rowPitch >= capture.width * 4);
+    REQUIRE(capture.bytes.size() >= capture.rowPitch * capture.height);
+    for(size_t i = 0; i < uniformR.size(); ++i)
+    {
+        const size_t pixel = 12 * capture.rowPitch + (16 + 32 * i) * 4;
+        CHECK(std::to_integer<uint8_t>(capture.bytes[pixel]) == uniformR[i]);
+        CHECK(std::to_integer<uint8_t>(capture.bytes[pixel + 1]) == textureG[i]);
+    }
+}
 
 TEST_CASE("RHI descriptor pools grow per layout and reuse the first free pool", "[rhi][resource][descriptor_pool]")
 {

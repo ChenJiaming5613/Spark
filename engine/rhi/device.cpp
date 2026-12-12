@@ -18,6 +18,68 @@
 
 namespace spark::rhi {
 
+namespace {
+
+struct DescriptorCounts
+{
+    uint64_t uniformBuffers = 0;
+    uint64_t imageSamplers  = 0;
+
+    void Add(const VkDescriptorSetLayoutBinding& binding)
+    {
+        if(binding.descriptorType == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER)
+            uniformBuffers += binding.descriptorCount;
+        else if(binding.descriptorType == VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER)
+            imageSamplers += binding.descriptorCount;
+    }
+
+    uint64_t Total() const { return uniformBuffers + imageSamplers; }
+};
+
+struct PipelineDescriptorCounts
+{
+    DescriptorCounts all;
+    DescriptorCounts vertex;
+    DescriptorCounts fragment;
+};
+
+PipelineDescriptorCounts CountPipelineDescriptors(std::span<const DescriptorSetLayout* const> layouts)
+{
+    PipelineDescriptorCounts counts;
+    for(const auto* layout : layouts)
+    {
+        for(const auto& binding : layout->GetBindings())
+        {
+            counts.all.Add(binding);
+            if(binding.stageFlags & VK_SHADER_STAGE_VERTEX_BIT)
+                counts.vertex.Add(binding);
+            if(binding.stageFlags & VK_SHADER_STAGE_FRAGMENT_BIT)
+                counts.fragment.Add(binding);
+        }
+    }
+    return counts;
+}
+
+bool CheckDescriptorLimit(uint64_t count, uint32_t limit, const char* name, const char* scope)
+{
+    if(count <= limit)
+        return true;
+
+    SPARK_LOG_ERROR("{} descriptor resources ({}) exceed {} ({}).", scope, count, name, limit);
+    return false;
+}
+
+bool CheckStageDescriptorLimits(const DescriptorCounts& counts, const VkPhysicalDeviceLimits& limits, const char* stage)
+{
+    return CheckDescriptorLimit(counts.uniformBuffers, limits.maxPerStageDescriptorUniformBuffers,
+                                "maxPerStageDescriptorUniformBuffers", stage)
+           && CheckDescriptorLimit(counts.imageSamplers, limits.maxPerStageDescriptorSamplers, "maxPerStageDescriptorSamplers", stage)
+           && CheckDescriptorLimit(counts.imageSamplers, limits.maxPerStageDescriptorSampledImages,
+                                   "maxPerStageDescriptorSampledImages", stage);
+}
+
+}  // namespace
+
 Device::Device()
     : m_framebufferAllocator(*this)
 {
@@ -322,7 +384,7 @@ const DescriptorSetLayout* Device::RequestDescriptorSetLayout(std::span<const Vk
     for(const VkDescriptorSetLayoutBinding& binding : bindings)
     {
         if(binding.binding >= usedBindings.size() || usedBindings[binding.binding]
-           || binding.pImmutableSamplers != nullptr || binding.descriptorCount != 1)
+           || binding.pImmutableSamplers != nullptr || binding.descriptorCount == 0)
         {
             SPARK_LOG_ERROR("Invalid descriptor set layout binding.");
             return nullptr;
@@ -359,6 +421,12 @@ const DescriptorSetLayout* Device::RequestDescriptorSetLayout(std::span<const Vk
             return existing.get();
     }
 
+    if(!DescriptorSetAllocator::ComputePoolBudget(bindings))
+    {
+        SPARK_LOG_ERROR("Descriptor set layout exceeds the descriptor pool budget.");
+        return nullptr;
+    }
+
     std::vector<VkDescriptorSetLayoutBinding> normalized(bindings.begin(), bindings.end());
     for(VkDescriptorSetLayoutBinding& binding : normalized)
         binding.pImmutableSamplers = nullptr;
@@ -368,6 +436,14 @@ const DescriptorSetLayout* Device::RequestDescriptorSetLayout(std::span<const Vk
         .bindingCount = static_cast<uint32_t>(normalized.size()),
         .pBindings    = normalized.data(),
     };
+    VkDescriptorSetLayoutSupport support{.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_SUPPORT};
+    vkGetDescriptorSetLayoutSupport(m_device, &createInfo, &support);
+    if(!support.supported)
+    {
+        SPARK_LOG_ERROR("Descriptor set layout is unsupported by the Vulkan device.");
+        return nullptr;
+    }
+
     VkDescriptorSetLayout layout = VK_NULL_HANDLE;
     const VkResult        result = vkCreateDescriptorSetLayout(m_device, &createInfo, nullptr, &layout);
     if(result != VK_SUCCESS)
@@ -438,9 +514,19 @@ const PipelineLayout* Device::RequestPipelineLayout(std::span<const DescriptorSe
         }
     }
 
-    constexpr VkShaderStageFlags supportedStages = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
-    const uint32_t     maxPushConstantsSize      = m_context->GetPhysicalDeviceProperties().limits.maxPushConstantsSize;
-    VkShaderStageFlags usedStages                = 0;
+    const auto& limits = m_context->GetPhysicalDeviceProperties().limits;
+    const auto  counts = CountPipelineDescriptors(setLayouts);
+    // All supported sampler bindings include the fragment stage, which also bounds any other non-vertex stage.
+    if(!CheckDescriptorLimit(counts.all.uniformBuffers, limits.maxDescriptorSetUniformBuffers, "maxDescriptorSetUniformBuffers", "Pipeline layout")
+       || !CheckDescriptorLimit(counts.all.imageSamplers, limits.maxDescriptorSetSamplers, "maxDescriptorSetSamplers", "Pipeline layout")
+       || !CheckDescriptorLimit(counts.all.imageSamplers, limits.maxDescriptorSetSampledImages, "maxDescriptorSetSampledImages", "Pipeline layout")
+       || !CheckStageDescriptorLimits(counts.vertex, limits, "Vertex stage")
+       || !CheckStageDescriptorLimits(counts.fragment, limits, "Fragment stage"))
+        return nullptr;
+
+    constexpr VkShaderStageFlags supportedStages      = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
+    const uint32_t               maxPushConstantsSize = limits.maxPushConstantsSize;
+    VkShaderStageFlags           usedStages           = 0;
     for(const VkPushConstantRange& range : pushConstantRanges)
     {
         if(range.stageFlags == 0 || (range.stageFlags & ~supportedStages) != 0 || range.size == 0
@@ -517,8 +603,15 @@ DescriptorSetHandle Device::AllocateDescriptorSet(const DescriptorSetLayout& lay
                 return {};
             }
 
-            allocator =
-                m_descriptorSetAllocators.emplace(&layout, std::make_unique<DescriptorSetAllocator>(*this, layout)).first;
+            const auto budget = DescriptorSetAllocator::ComputePoolBudget(layout.GetBindings());
+            if(!budget)
+            {
+                SPARK_LOG_ERROR("Descriptor set layout exceeds the descriptor pool budget.");
+                return {};
+            }
+            allocator = m_descriptorSetAllocators
+                            .emplace(&layout, std::make_unique<DescriptorSetAllocator>(*this, layout, *budget))
+                            .first;
         }
         return allocator->second->Allocate();
     }
@@ -1013,6 +1106,13 @@ GraphicsPipelineHandle Device::RequestGraphicsPipeline(const RenderPassInfo& ren
         return nullptr;
     }
     if(resolvedLayout == nullptr || !resolvedLayout->IsValid())
+        return nullptr;
+
+    const auto     counts            = CountPipelineDescriptors(resolvedLayout->GetSetLayouts());
+    const uint32_t maxStageResources = m_context->GetPhysicalDeviceProperties().limits.maxPerStageResources;
+    if(!CheckDescriptorLimit(counts.vertex.Total(), maxStageResources, "maxPerStageResources", "Vertex stage")
+       || !CheckDescriptorLimit(counts.fragment.Total() + renderPassInfo.colorAttachmentCount, maxStageResources,
+                                "maxPerStageResources", "Fragment stage"))
         return nullptr;
 
     Hasher combinedHasher;

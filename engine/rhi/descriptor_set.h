@@ -86,24 +86,35 @@ public:
     void                       MarkFrozen() const { m_frozen = true; }
     bool                       IsFrozen() const { return m_frozen; }
 
-    [[nodiscard]] bool WriteCombinedImageSampler(uint32_t binding, const ImageView& view, const Sampler& sampler, VkImageLayout imageLayout);
+    [[nodiscard]] bool WriteCombinedImageSampler(uint32_t         binding,
+                                                 const ImageView& view,
+                                                 const Sampler&   sampler,
+                                                 VkImageLayout    imageLayout,
+                                                 uint32_t         arrayElement = 0);
 
-    [[nodiscard]] bool WriteUniformBuffer(uint32_t binding, const Buffer& buffer, VkDeviceSize offset, VkDeviceSize range);
+    [[nodiscard]] bool WriteUniformBuffer(uint32_t binding, const Buffer& buffer, VkDeviceSize offset, VkDeviceSize range, uint32_t arrayElement = 0);
 
 private:
     friend class DescriptorSetAllocator;
     friend struct DescriptorSetDeleter;
 
+    struct BindingWriteState
+    {
+        std::vector<bool> writtenElements;
+        uint32_t          remaining = 0;
+    };
+
     DescriptorSet(Device& device, const DescriptorSetLayout& layout, DescriptorSetAllocator& allocator);
+    void MarkWrittenElement(uint32_t binding, uint32_t arrayElement);
     void Release() noexcept;
 
-    Device*                    m_device     = nullptr;
-    VkDescriptorSet            m_set        = VK_NULL_HANDLE;
-    const DescriptorSetLayout* m_layout     = nullptr;
-    DescriptorSetAllocator*    m_allocator  = nullptr;
-    size_t                     m_blockIndex = 0;
-    std::vector<bool>          m_writtenBindings;
-    mutable bool               m_frozen = false;
+    Device*                        m_device     = nullptr;
+    VkDescriptorSet                m_set        = VK_NULL_HANDLE;
+    const DescriptorSetLayout*     m_layout     = nullptr;
+    DescriptorSetAllocator*        m_allocator  = nullptr;
+    size_t                         m_blockIndex = 0;
+    std::vector<BindingWriteState> m_bindingWrites;
+    mutable bool                   m_frozen = false;
 };
 
 using DescriptorSetHandle = IntrusivePtr<DescriptorSet>;

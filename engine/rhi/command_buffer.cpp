@@ -286,7 +286,7 @@ bool CommandBuffer::BindDescriptorSet(uint32_t set, const DescriptorSet& descrip
     {
         if(!descriptorSet.HasWrittenBinding(binding.binding))
         {
-            SPARK_LOG_ERROR("Descriptor set is missing a required binding write.");
+            SPARK_LOG_ERROR("Descriptor set binding {} has unwritten elements.", binding.binding);
             return Fail();
         }
     }

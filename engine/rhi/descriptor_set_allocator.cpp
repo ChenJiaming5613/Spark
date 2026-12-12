@@ -1,6 +1,6 @@
 #include "descriptor_set_allocator.h"
 
-#include <algorithm>
+#include <limits>
 #include <memory>
 #include <utility>
 
@@ -9,22 +9,36 @@
 
 namespace spark::rhi {
 
-DescriptorSetAllocator::DescriptorSetAllocator(Device& device, const DescriptorSetLayout& layout)
+DescriptorSetAllocator::DescriptorSetAllocator(Device& device, const DescriptorSetLayout& layout, const PoolBudget& budget)
     : m_device(device)
     , m_layout(layout)
+    , m_budget(budget)
 {
-    for(const auto& binding : m_layout.GetBindings())
-    {
-        const uint32_t count = binding.descriptorCount * SetsPerPool;
-        if(count == 0)
-            continue;
+}
 
-        auto size = std::ranges::find(m_poolSizes, binding.descriptorType, &VkDescriptorPoolSize::type);
-        if(size == m_poolSizes.end())
-            m_poolSizes.push_back({binding.descriptorType, count});
+std::optional<DescriptorSetAllocator::PoolBudget> DescriptorSetAllocator::ComputePoolBudget(std::span<const VkDescriptorSetLayoutBinding> bindings)
+{
+    uint64_t uniformBuffers = 0;
+    uint64_t imageSamplers  = 0;
+    for(const auto& binding : bindings)
+    {
+        if(binding.descriptorType == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER)
+            uniformBuffers += binding.descriptorCount;
         else
-            size->descriptorCount += count;
+            imageSamplers += binding.descriptorCount;
     }
+
+    uniformBuffers *= SetsPerPool;
+    imageSamplers *= SetsPerPool;
+    if(uniformBuffers > std::numeric_limits<uint32_t>::max() || imageSamplers > std::numeric_limits<uint32_t>::max())
+        return std::nullopt;
+
+    PoolBudget budget;
+    if(uniformBuffers != 0)
+        budget.sizes[budget.sizeCount++] = {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, static_cast<uint32_t>(uniformBuffers)};
+    if(imageSamplers != 0)
+        budget.sizes[budget.sizeCount++] = {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, static_cast<uint32_t>(imageSamplers)};
+    return budget;
 }
 
 DescriptorSetAllocator::~DescriptorSetAllocator()
@@ -44,8 +58,8 @@ VkResult DescriptorSetAllocator::CreatePool(VkDescriptorPool& outPool) const
         .sType         = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
         .flags         = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT,
         .maxSets       = SetsPerPool,
-        .poolSizeCount = static_cast<uint32_t>(m_poolSizes.size()),
-        .pPoolSizes    = m_poolSizes.data(),
+        .poolSizeCount = m_budget.sizeCount,
+        .pPoolSizes    = m_budget.sizes.data(),
     };
     VkDescriptorPool pool   = VK_NULL_HANDLE;
     const VkResult   result = vkCreateDescriptorPool(m_device.GetDevice(), &info, nullptr, &pool);
