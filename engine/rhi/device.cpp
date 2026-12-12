@@ -22,18 +22,29 @@ namespace {
 
 struct DescriptorCounts
 {
-    uint64_t uniformBuffers = 0;
-    uint64_t imageSamplers  = 0;
+    uint64_t uniformBuffers        = 0;
+    uint64_t storageBuffers        = 0;
+    uint64_t combinedImageSamplers = 0;
+    uint64_t sampledImages         = 0;
+    uint64_t samplers              = 0;
 
     void Add(const VkDescriptorSetLayoutBinding& binding)
     {
         if(binding.descriptorType == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER)
             uniformBuffers += binding.descriptorCount;
+        else if(binding.descriptorType == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER)
+            storageBuffers += binding.descriptorCount;
         else if(binding.descriptorType == VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER)
-            imageSamplers += binding.descriptorCount;
+            combinedImageSamplers += binding.descriptorCount;
+        else if(binding.descriptorType == VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE)
+            sampledImages += binding.descriptorCount;
+        else if(binding.descriptorType == VK_DESCRIPTOR_TYPE_SAMPLER)
+            samplers += binding.descriptorCount;
     }
 
-    uint64_t Total() const { return uniformBuffers + imageSamplers; }
+    uint64_t SampledImageCount() const { return sampledImages + combinedImageSamplers; }
+    uint64_t SamplerCount() const { return samplers + combinedImageSamplers; }
+    uint64_t Total() const { return uniformBuffers + storageBuffers + SampledImageCount(); }
 };
 
 struct PipelineDescriptorCounts
@@ -73,8 +84,10 @@ bool CheckStageDescriptorLimits(const DescriptorCounts& counts, const VkPhysical
 {
     return CheckDescriptorLimit(counts.uniformBuffers, limits.maxPerStageDescriptorUniformBuffers,
                                 "maxPerStageDescriptorUniformBuffers", stage)
-           && CheckDescriptorLimit(counts.imageSamplers, limits.maxPerStageDescriptorSamplers, "maxPerStageDescriptorSamplers", stage)
-           && CheckDescriptorLimit(counts.imageSamplers, limits.maxPerStageDescriptorSampledImages,
+           && CheckDescriptorLimit(counts.storageBuffers, limits.maxPerStageDescriptorStorageBuffers,
+                                   "maxPerStageDescriptorStorageBuffers", stage)
+           && CheckDescriptorLimit(counts.SamplerCount(), limits.maxPerStageDescriptorSamplers, "maxPerStageDescriptorSamplers", stage)
+           && CheckDescriptorLimit(counts.SampledImageCount(), limits.maxPerStageDescriptorSampledImages,
                                    "maxPerStageDescriptorSampledImages", stage);
 }
 
@@ -399,7 +412,8 @@ const DescriptorSetLayout* Device::RequestDescriptorSetLayout(std::span<const Vk
                 return nullptr;
             }
         }
-        else if(binding.descriptorType == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER)
+        else if(binding.descriptorType == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER || binding.descriptorType == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER
+                || binding.descriptorType == VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE || binding.descriptorType == VK_DESCRIPTOR_TYPE_SAMPLER)
         {
             if(binding.stageFlags == 0 || (binding.stageFlags & ~supportedStages) != 0)
             {
@@ -458,23 +472,26 @@ const DescriptorSetLayout* Device::RequestDescriptorSetLayout(std::span<const Vk
     return created;
 }
 
-bool Device::ValidateUniformBufferRange(VkDeviceSize bufferSize, VkDeviceSize offset, VkDeviceSize& inOutRange) const
+bool Device::ValidateBufferDescriptorRange(VkDescriptorType type, VkDeviceSize bufferSize, VkDeviceSize offset, VkDeviceSize& inOutRange) const
 {
     if(m_context == nullptr)
     {
-        SPARK_LOG_ERROR("Uniform buffer range validation requires a bound Context.");
+        SPARK_LOG_ERROR("Buffer descriptor range validation requires a bound Context.");
         return false;
     }
     if(offset >= bufferSize)
     {
-        SPARK_LOG_ERROR("Uniform buffer offset {} is outside buffer size {}.", offset, bufferSize);
+        SPARK_LOG_ERROR("Buffer offset {} is outside buffer size {}.", offset, bufferSize);
         return false;
     }
 
-    const VkPhysicalDeviceLimits& limits = m_context->GetPhysicalDeviceProperties().limits;
-    if(limits.minUniformBufferOffsetAlignment > 1 && offset % limits.minUniformBufferOffsetAlignment != 0)
+    const VkPhysicalDeviceLimits& limits  = m_context->GetPhysicalDeviceProperties().limits;
+    const bool                    uniform = type == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+    const VkDeviceSize alignment = uniform ? limits.minUniformBufferOffsetAlignment : limits.minStorageBufferOffsetAlignment;
+    const VkDeviceSize maxRange = uniform ? limits.maxUniformBufferRange : limits.maxStorageBufferRange;
+    if(alignment > 1 && offset % alignment != 0)
     {
-        SPARK_LOG_ERROR("Uniform buffer offset {} violates alignment {}.", offset, limits.minUniformBufferOffsetAlignment);
+        SPARK_LOG_ERROR("Buffer offset {} violates alignment {}.", offset, alignment);
         return false;
     }
 
@@ -485,13 +502,13 @@ bool Device::ValidateUniformBufferRange(VkDeviceSize bufferSize, VkDeviceSize of
     }
     else if(inOutRange == 0 || inOutRange > available)
     {
-        SPARK_LOG_ERROR("Uniform buffer range {} is invalid for buffer size {} at offset {}.", inOutRange, bufferSize, offset);
+        SPARK_LOG_ERROR("Buffer range {} is invalid for buffer size {} at offset {}.", inOutRange, bufferSize, offset);
         return false;
     }
 
-    if(inOutRange > limits.maxUniformBufferRange)
+    if(inOutRange > maxRange)
     {
-        SPARK_LOG_ERROR("Uniform buffer range {} exceeds device limit {}.", inOutRange, limits.maxUniformBufferRange);
+        SPARK_LOG_ERROR("Buffer range {} exceeds device limit {}.", inOutRange, maxRange);
         return false;
     }
     return true;
@@ -516,10 +533,13 @@ const PipelineLayout* Device::RequestPipelineLayout(std::span<const DescriptorSe
 
     const auto& limits = m_context->GetPhysicalDeviceProperties().limits;
     const auto  counts = CountPipelineDescriptors(setLayouts);
-    // All supported sampler bindings include the fragment stage, which also bounds any other non-vertex stage.
+    // Only combined bindings may include other stages, and all of them also include fragment.
     if(!CheckDescriptorLimit(counts.all.uniformBuffers, limits.maxDescriptorSetUniformBuffers, "maxDescriptorSetUniformBuffers", "Pipeline layout")
-       || !CheckDescriptorLimit(counts.all.imageSamplers, limits.maxDescriptorSetSamplers, "maxDescriptorSetSamplers", "Pipeline layout")
-       || !CheckDescriptorLimit(counts.all.imageSamplers, limits.maxDescriptorSetSampledImages, "maxDescriptorSetSampledImages", "Pipeline layout")
+       || !CheckDescriptorLimit(counts.all.storageBuffers, limits.maxDescriptorSetStorageBuffers,
+                                "maxDescriptorSetStorageBuffers", "Pipeline layout")
+       || !CheckDescriptorLimit(counts.all.SamplerCount(), limits.maxDescriptorSetSamplers, "maxDescriptorSetSamplers", "Pipeline layout")
+       || !CheckDescriptorLimit(counts.all.SampledImageCount(), limits.maxDescriptorSetSampledImages,
+                                "maxDescriptorSetSampledImages", "Pipeline layout")
        || !CheckStageDescriptorLimits(counts.vertex, limits, "Vertex stage")
        || !CheckStageDescriptorLimits(counts.fragment, limits, "Fragment stage"))
         return nullptr;

@@ -8,10 +8,15 @@ namespace spark::rhi {
 
 class DescriptorSetAllocator final
 {
+    static constexpr std::array PoolTypes{
+        VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+        VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,  VK_DESCRIPTOR_TYPE_SAMPLER,
+    };
+
     struct PoolBudget
     {
-        std::array<VkDescriptorPoolSize, 2> sizes{};
-        uint32_t                            sizeCount = 0;
+        std::array<VkDescriptorPoolSize, PoolTypes.size()> sizes{};
+        uint32_t                                           sizeCount = 0;
     };
 
 public:

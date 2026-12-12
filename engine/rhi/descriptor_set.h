@@ -93,6 +93,9 @@ public:
                                                  uint32_t         arrayElement = 0);
 
     [[nodiscard]] bool WriteUniformBuffer(uint32_t binding, const Buffer& buffer, VkDeviceSize offset, VkDeviceSize range, uint32_t arrayElement = 0);
+    [[nodiscard]] bool WriteStorageBuffer(uint32_t binding, const Buffer& buffer, VkDeviceSize offset, VkDeviceSize range, uint32_t arrayElement = 0);
+    [[nodiscard]] bool WriteSampledImage(uint32_t binding, const ImageView& view, VkImageLayout imageLayout, uint32_t arrayElement = 0);
+    [[nodiscard]] bool WriteSampler(uint32_t binding, const Sampler& sampler, uint32_t arrayElement = 0);
 
 private:
     friend class DescriptorSetAllocator;
@@ -105,6 +108,9 @@ private:
     };
 
     DescriptorSet(Device& device, const DescriptorSetLayout& layout, DescriptorSetAllocator& allocator);
+    bool CanWrite(VkDescriptorType type, uint32_t binding, uint32_t arrayElement) const;
+    bool WriteBuffer(VkDescriptorType type, uint32_t binding, const Buffer& buffer, VkDeviceSize offset, VkDeviceSize range, uint32_t arrayElement);
+    bool WriteImage(VkDescriptorType type, uint32_t binding, uint32_t arrayElement, const ImageView* view, const Sampler* sampler, VkImageLayout imageLayout);
     void MarkWrittenElement(uint32_t binding, uint32_t arrayElement);
     void Release() noexcept;
 

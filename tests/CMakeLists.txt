@@ -33,7 +33,8 @@ target_compile_definitions(spark_tests PRIVATE
 add_dependencies(spark_tests spark_s01_triangle_shaders)
 add_spark_shaders(spark_tests
     CONFIG shaders/descriptor_arrays.cfg
-    SOURCES shaders/descriptor_arrays.slang
-    OUTPUTS descriptor_arrays_VSMain.vert.spv descriptor_arrays_PSMain.frag.spv)
+    SOURCES shaders/descriptor_arrays.slang shaders/five_descriptors.slang
+    OUTPUTS descriptor_arrays_VSMain.vert.spv descriptor_arrays_PSMain.frag.spv
+            five_descriptors_VSMain.vert.spv five_descriptors_PSMain.frag.spv)
 
 add_test(NAME spark_tests COMMAND spark_tests)

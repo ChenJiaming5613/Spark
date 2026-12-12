@@ -1,5 +1,6 @@
 #include "descriptor_set_allocator.h"
 
+#include <algorithm>
 #include <limits>
 #include <memory>
 #include <utility>
@@ -18,26 +19,23 @@ DescriptorSetAllocator::DescriptorSetAllocator(Device& device, const DescriptorS
 
 std::optional<DescriptorSetAllocator::PoolBudget> DescriptorSetAllocator::ComputePoolBudget(std::span<const VkDescriptorSetLayoutBinding> bindings)
 {
-    uint64_t uniformBuffers = 0;
-    uint64_t imageSamplers  = 0;
+    std::array<uint64_t, PoolTypes.size()> totals{};
     for(const auto& binding : bindings)
     {
-        if(binding.descriptorType == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER)
-            uniformBuffers += binding.descriptorCount;
-        else
-            imageSamplers += binding.descriptorCount;
+        const auto type = std::ranges::find(PoolTypes, binding.descriptorType);
+        if(type == PoolTypes.end() || binding.descriptorCount == 0)
+            return std::nullopt;
+        totals[static_cast<size_t>(type - PoolTypes.begin())] += binding.descriptorCount;
     }
 
-    uniformBuffers *= SetsPerPool;
-    imageSamplers *= SetsPerPool;
-    if(uniformBuffers > std::numeric_limits<uint32_t>::max() || imageSamplers > std::numeric_limits<uint32_t>::max())
-        return std::nullopt;
-
     PoolBudget budget;
-    if(uniformBuffers != 0)
-        budget.sizes[budget.sizeCount++] = {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, static_cast<uint32_t>(uniformBuffers)};
-    if(imageSamplers != 0)
-        budget.sizes[budget.sizeCount++] = {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, static_cast<uint32_t>(imageSamplers)};
+    for(size_t i = 0; i < totals.size(); ++i)
+    {
+        if(totals[i] > std::numeric_limits<uint32_t>::max() / SetsPerPool)
+            return std::nullopt;
+        if(totals[i] != 0)
+            budget.sizes[budget.sizeCount++] = {PoolTypes[i], static_cast<uint32_t>(totals[i] * SetsPerPool)};
+    }
     return budget;
 }
 

@@ -139,7 +139,7 @@ private:
 
     bool InitFrameContexts(uint32_t frameContextCount);
 
-    bool ValidateUniformBufferRange(VkDeviceSize bufferSize, VkDeviceSize offset, VkDeviceSize& inOutRange) const;
+    bool ValidateBufferDescriptorRange(VkDescriptorType type, VkDeviceSize bufferSize, VkDeviceSize offset, VkDeviceSize& inOutRange) const;
 
     void             SelectDefaultDepthImageFormat();
     const ImageView* GetOrCreateDefaultDepthAttachment(VkExtent2D extent);

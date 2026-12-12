@@ -144,57 +144,111 @@ void DescriptorSet::MarkWrittenElement(uint32_t binding, uint32_t arrayElement)
     }
 }
 
-bool DescriptorSet::WriteCombinedImageSampler(uint32_t binding, const ImageView& view, const Sampler& sampler, VkImageLayout imageLayout, uint32_t arrayElement)
+bool DescriptorSet::CanWrite(VkDescriptorType type, uint32_t binding, uint32_t arrayElement) const
 {
-    const VkDescriptorSetLayoutBinding* bindingInfo = m_layout != nullptr ? m_layout->FindBinding(binding) : nullptr;
+    const auto* bindingInfo = m_layout ? m_layout->FindBinding(binding) : nullptr;
     if(m_set == VK_NULL_HANDLE || m_device == nullptr || m_frozen || bindingInfo == nullptr
-       || bindingInfo->descriptorType != VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER || arrayElement >= bindingInfo->descriptorCount
-       || imageLayout != VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL || !view.IsValid() || view.GetDevice() != m_device
-       || !sampler.IsValid() || sampler.GetDevice() != m_device || (view.GetImage().GetUsage() & VK_IMAGE_USAGE_SAMPLED_BIT) == 0)
+       || bindingInfo->descriptorType != type || arrayElement >= bindingInfo->descriptorCount)
     {
-        SPARK_LOG_ERROR("Invalid combined image sampler descriptor write at binding {}, element {}.", binding, arrayElement);
+        SPARK_LOG_ERROR("Descriptor type {} at binding {}, element {} is frozen, invalid, or incompatible with the layout.",
+                        static_cast<int>(type), binding, arrayElement);
         return false;
     }
+    return true;
+}
 
-    const VkDescriptorImageInfo imageInfo{
-        .sampler     = sampler.GetSampler(),
-        .imageView   = view.GetView(),
-        .imageLayout = imageLayout,
-    };
+bool DescriptorSet::WriteCombinedImageSampler(uint32_t binding, const ImageView& view, const Sampler& sampler, VkImageLayout imageLayout, uint32_t arrayElement)
+{
+    return WriteImage(VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, binding, arrayElement, &view, &sampler, imageLayout);
+}
+
+bool DescriptorSet::WriteSampledImage(uint32_t binding, const ImageView& view, VkImageLayout imageLayout, uint32_t arrayElement)
+{
+    return WriteImage(VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, binding, arrayElement, &view, nullptr, imageLayout);
+}
+
+bool DescriptorSet::WriteSampler(uint32_t binding, const Sampler& sampler, uint32_t arrayElement)
+{
+    return WriteImage(VK_DESCRIPTOR_TYPE_SAMPLER, binding, arrayElement, nullptr, &sampler, VK_IMAGE_LAYOUT_UNDEFINED);
+}
+
+bool DescriptorSet::WriteImage(VkDescriptorType type, uint32_t binding, uint32_t arrayElement, const ImageView* view, const Sampler* sampler, VkImageLayout imageLayout)
+{
+    if(!CanWrite(type, binding, arrayElement))
+        return false;
+
+    VkDescriptorImageInfo imageInfo{};
+    if(view != nullptr)
+    {
+        if(imageLayout != VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL || !view->IsValid() || view->GetDevice() != m_device
+           || (view->GetImage().GetUsage() & VK_IMAGE_USAGE_SAMPLED_BIT) == 0)
+        {
+            SPARK_LOG_ERROR("Descriptor type {} at binding {}, element {} requires a local sampled image in SHADER_READ_ONLY_OPTIMAL.",
+                            static_cast<int>(type), binding, arrayElement);
+            return false;
+        }
+        imageInfo.imageView   = view->GetView();
+        imageInfo.imageLayout = imageLayout;
+    }
+    if(sampler != nullptr)
+    {
+        if(!sampler->IsValid() || sampler->GetDevice() != m_device)
+        {
+            SPARK_LOG_ERROR("Descriptor type {} at binding {}, element {} requires a valid sampler from this Device.",
+                            static_cast<int>(type), binding, arrayElement);
+            return false;
+        }
+        imageInfo.sampler = sampler->GetSampler();
+    }
     const VkWriteDescriptorSet write{
         .sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
         .dstSet          = m_set,
         .dstBinding      = binding,
         .dstArrayElement = arrayElement,
         .descriptorCount = 1,
-        .descriptorType  = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+        .descriptorType  = type,
         .pImageInfo      = &imageInfo,
     };
     vkUpdateDescriptorSets(m_device->GetDevice(), 1, &write, 0, nullptr);
-
     MarkWrittenElement(binding, arrayElement);
     return true;
 }
 
 bool DescriptorSet::WriteUniformBuffer(uint32_t binding, const Buffer& buffer, VkDeviceSize offset, VkDeviceSize range, uint32_t arrayElement)
 {
-    const VkDescriptorSetLayoutBinding* bindingInfo = m_layout != nullptr ? m_layout->FindBinding(binding) : nullptr;
-    if(m_set == VK_NULL_HANDLE || m_device == nullptr || m_frozen || bindingInfo == nullptr
-       || bindingInfo->descriptorType != VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER || arrayElement >= bindingInfo->descriptorCount
-       || !buffer.IsValid() || buffer.GetDevice() != m_device || (buffer.GetUsage() & VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT) == 0)
+    return WriteBuffer(VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, binding, buffer, offset, range, arrayElement);
+}
+
+bool DescriptorSet::WriteStorageBuffer(uint32_t binding, const Buffer& buffer, VkDeviceSize offset, VkDeviceSize range, uint32_t arrayElement)
+{
+    return WriteBuffer(VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, binding, buffer, offset, range, arrayElement);
+}
+
+bool DescriptorSet::WriteBuffer(VkDescriptorType type, uint32_t binding, const Buffer& buffer, VkDeviceSize offset, VkDeviceSize range, uint32_t arrayElement)
+{
+    if(!CanWrite(type, binding, arrayElement))
+        return false;
+
+    const VkBufferUsageFlags usage = type == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER ? VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT :
+                                                                                 VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+    if(!buffer.IsValid() || buffer.GetDevice() != m_device || (buffer.GetUsage() & usage) == 0)
     {
-        SPARK_LOG_ERROR("Invalid uniform buffer descriptor write at binding {}, element {}.", binding, arrayElement);
+        SPARK_LOG_ERROR("Descriptor type {} at binding {}, element {} requires a valid local buffer with usage {}.",
+                        static_cast<int>(type), binding, arrayElement, usage);
         return false;
     }
 
-    VkDeviceSize resolvedRange = range;
-    if(!m_device->ValidateUniformBufferRange(buffer.GetSize(), offset, resolvedRange))
+    if(!m_device->ValidateBufferDescriptorRange(type, buffer.GetSize(), offset, range))
+    {
+        SPARK_LOG_ERROR("Descriptor type {} at binding {}, element {} has an invalid buffer range.",
+                        static_cast<int>(type), binding, arrayElement);
         return false;
+    }
 
     const VkDescriptorBufferInfo bufferInfo{
         .buffer = buffer.GetBuffer(),
         .offset = offset,
-        .range  = resolvedRange,
+        .range  = range,
     };
     const VkWriteDescriptorSet write{
         .sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
@@ -202,11 +256,10 @@ bool DescriptorSet::WriteUniformBuffer(uint32_t binding, const Buffer& buffer, V
         .dstBinding      = binding,
         .dstArrayElement = arrayElement,
         .descriptorCount = 1,
-        .descriptorType  = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
+        .descriptorType  = type,
         .pBufferInfo     = &bufferInfo,
     };
     vkUpdateDescriptorSets(m_device->GetDevice(), 1, &write, 0, nullptr);
-
     MarkWrittenElement(binding, arrayElement);
     return true;
 }
