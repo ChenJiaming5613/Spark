@@ -9,6 +9,8 @@
 
 namespace spark::rhi {
 
+inline constexpr uint32_t MaxDescriptorSetCount = 4;
+
 class Buffer;
 class DescriptorSet;
 class DescriptorSetAllocator;
@@ -52,6 +54,8 @@ public:
     }
     const std::vector<const DescriptorSetLayout*>& GetSetLayouts() const { return m_setLayouts; }
     const std::vector<VkPushConstantRange>&        GetPushConstantRanges() const { return m_pushConstantRanges; }
+    uint32_t                                       GetDescriptorSetCount() const;
+    uint32_t                                       GetCompatibleSetCount(const PipelineLayout& other) const;
     bool Matches(std::span<const DescriptorSetLayout* const> setLayouts, std::span<const VkPushConstantRange> pushConstantRanges) const;
 
 private:

@@ -2,7 +2,6 @@
 #include <algorithm>
 #include <limits>
 #include "buffer.h"
-#include "descriptor_set.h"
 #include "device.h"
 #include "graphics_pipeline.h"
 #include "image.h"
@@ -33,7 +32,7 @@ void CommandBuffer::ResetPassState()
     m_depthAttachmentFormat     = VK_FORMAT_UNDEFINED;
     m_renderArea                = {};
     m_viewportScissorConfigured = false;
-    m_boundSet0                 = nullptr;
+    m_boundSets.fill(nullptr);
 }
 
 bool CommandBuffer::Fail()
@@ -252,13 +251,10 @@ bool CommandBuffer::BindGraphicsPipeline(const GraphicsPipeline& pipeline)
         return Fail();
     }
 
-    const PipelineLayout*      layout     = pipeline.GetPipelineLayout();
-    const DescriptorSetLayout* set0Layout = layout != nullptr ? layout->GetDescriptorSetLayout(0) : nullptr;
-    if(m_boundSet0 != nullptr && m_boundSet0->GetLayout() != set0Layout)
-    {
-        // The previously bound set is no longer compatible with this pipeline.
-        m_boundSet0 = nullptr;
-    }
+    const auto* oldLayout = m_boundGraphicsPipeline != nullptr ? m_boundGraphicsPipeline->GetPipelineLayout() : nullptr;
+    const auto* newLayout = pipeline.GetPipelineLayout();
+    const uint32_t keep = oldLayout != nullptr && newLayout != nullptr ? oldLayout->GetCompatibleSetCount(*newLayout) : 0;
+    std::fill(m_boundSets.begin() + keep, m_boundSets.end(), nullptr);
 
     vkCmdBindPipeline(m_cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline.GetPipeline());
     m_boundGraphicsPipeline = &pipeline;
@@ -267,18 +263,18 @@ bool CommandBuffer::BindGraphicsPipeline(const GraphicsPipeline& pipeline)
 
 bool CommandBuffer::BindDescriptorSet(uint32_t set, const DescriptorSet& descriptorSet)
 {
-    if(!m_recording || !m_renderPassOpen || set != 0 || m_boundGraphicsPipeline == nullptr)
+    if(!m_recording || !m_renderPassOpen || m_boundGraphicsPipeline == nullptr || set >= m_boundSets.size())
     {
-        SPARK_LOG_ERROR("Cannot bind descriptor set in the current command buffer state.");
+        SPARK_LOG_ERROR("Cannot bind descriptor set {} in the current command buffer state.", set);
         return Fail();
     }
 
     const PipelineLayout*      layout         = m_boundGraphicsPipeline->GetPipelineLayout();
-    const DescriptorSetLayout* requiredLayout = layout != nullptr ? layout->GetDescriptorSetLayout(0) : nullptr;
+    const DescriptorSetLayout* requiredLayout = layout != nullptr ? layout->GetDescriptorSetLayout(set) : nullptr;
     if(requiredLayout == nullptr || !descriptorSet.IsValid() || descriptorSet.GetDevice() != m_device
        || descriptorSet.GetLayout() != requiredLayout)
     {
-        SPARK_LOG_ERROR("Descriptor set 0 is not compatible with the bound pipeline.");
+        SPARK_LOG_ERROR("Descriptor set {} is absent or incompatible with the bound pipeline.", set);
         return Fail();
     }
 
@@ -286,15 +282,15 @@ bool CommandBuffer::BindDescriptorSet(uint32_t set, const DescriptorSet& descrip
     {
         if(!descriptorSet.HasWrittenBinding(binding.binding))
         {
-            SPARK_LOG_ERROR("Descriptor set binding {} has unwritten elements.", binding.binding);
+            SPARK_LOG_ERROR("Descriptor set {}, binding {} has unwritten elements.", set, binding.binding);
             return Fail();
         }
     }
 
     const VkDescriptorSet nativeSet = descriptorSet.GetSet();
-    vkCmdBindDescriptorSets(m_cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout->GetLayout(), 0, 1, &nativeSet, 0, nullptr);
+    vkCmdBindDescriptorSets(m_cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout->GetLayout(), set, 1, &nativeSet, 0, nullptr);
     descriptorSet.MarkFrozen();
-    m_boundSet0 = &descriptorSet;
+    m_boundSets[set] = &descriptorSet;
     return true;
 }
 
@@ -498,10 +494,16 @@ bool CommandBuffer::BufferBarrier(VkPipelineStageFlags srcStageMask,
 bool CommandBuffer::ValidateResourceBindings()
 {
     const PipelineLayout* layout = m_boundGraphicsPipeline != nullptr ? m_boundGraphicsPipeline->GetPipelineLayout() : nullptr;
-    if(layout != nullptr && layout->GetDescriptorSetLayout(0) != nullptr && m_boundSet0 == nullptr)
+    if(layout == nullptr)
+        return true;
+
+    for(uint32_t set = 0; set < layout->GetDescriptorSetCount(); ++set)
     {
-        SPARK_LOG_ERROR("Descriptor set 0 is required by the bound pipeline.");
-        return false;
+        if(m_boundSets[set] == nullptr)
+        {
+            SPARK_LOG_ERROR("Descriptor set {} is required by the bound pipeline.", set);
+            return false;
+        }
     }
     return true;
 }

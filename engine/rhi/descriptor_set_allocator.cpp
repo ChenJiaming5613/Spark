@@ -41,12 +41,14 @@ std::optional<DescriptorSetAllocator::PoolBudget> DescriptorSetAllocator::Comput
 
 DescriptorSetAllocator::~DescriptorSetAllocator()
 {
-    for(const PoolBlock& block : m_blocks)
+    for(size_t i = 0; i < m_descriptorPools.size(); ++i)
     {
-        if(block.liveSets != 0)
+        if(m_usedSetCounts[i] != 0)
+        {
             SPARK_LOG_WARN("Destroying a descriptor pool for layout {} with {} outstanding allocations.",
-                           static_cast<const void*>(&m_layout), block.liveSets);
-        vkDestroyDescriptorPool(m_device.GetDevice(), block.pool, nullptr);
+                           static_cast<const void*>(&m_layout), m_usedSetCounts[i]);
+        }
+        vkDestroyDescriptorPool(m_device.GetDevice(), m_descriptorPools[i], nullptr);
     }
 }
 
@@ -83,29 +85,29 @@ DescriptorSetHandle DescriptorSetAllocator::Allocate()
     const auto publishSet = [&](size_t index) {
         wrapper->m_set        = set;
         wrapper->m_blockIndex = index;
-        ++m_blocks[index].liveSets;
+        ++m_usedSetCounts[index];
         return DescriptorSetHandle(wrapper.release());
     };
 
-    for(size_t index = 0; index < m_blocks.size(); ++index)
+    for(size_t poolIdx = 0; poolIdx < m_descriptorPools.size(); ++poolIdx)
     {
-        const PoolBlock& block = m_blocks[index];
-        if(block.liveSets == SetsPerPool)
+        if(m_usedSetCounts[poolIdx] == SetsPerPool)
             continue;
 
-        const VkResult result = allocateSet(block.pool);
+        const VkResult result = allocateSet(m_descriptorPools[poolIdx]);
         if(result == VK_SUCCESS)
-            return publishSet(index);
+            return publishSet(poolIdx);
 
         if(result == VK_ERROR_OUT_OF_POOL_MEMORY || result == VK_ERROR_FRAGMENTED_POOL)
         {
             SPARK_LOG_WARN("vkAllocateDescriptorSets returned ({}) for layout {}, pool {} with {}/{} occupied sets.",
-                           static_cast<int>(result), static_cast<const void*>(&m_layout), index, block.liveSets, SetsPerPool);
+                           static_cast<int>(result), static_cast<const void*>(&m_layout), poolIdx,
+                           m_usedSetCounts[poolIdx], SetsPerPool);
             continue;
         }
 
         SPARK_LOG_ERROR("vkAllocateDescriptorSets failed ({}) for layout {}, pool {}.", static_cast<int>(result),
-                        static_cast<const void*>(&m_layout), index);
+                        static_cast<const void*>(&m_layout), poolIdx);
         return {};
     }
 
@@ -121,13 +123,10 @@ DescriptorSetHandle DescriptorSetAllocator::Allocate()
         }
     } pending{device};
 
-    // Prepare the vector slot before acquiring any Vulkan handles.
-    const size_t index = m_blocks.size();
-    m_blocks.emplace_back();
-    VkResult result = CreatePool(pending.pool);
+    const size_t index  = m_descriptorPools.size();
+    VkResult     result = CreatePool(pending.pool);
     if(result != VK_SUCCESS)
     {
-        m_blocks.pop_back();
         SPARK_LOG_ERROR("vkCreateDescriptorPool failed ({}) for layout {}, pool {}.", static_cast<int>(result),
                         static_cast<const void*>(&m_layout), index);
         return {};
@@ -136,31 +135,45 @@ DescriptorSetHandle DescriptorSetAllocator::Allocate()
     result = allocateSet(pending.pool);
     if(result != VK_SUCCESS)
     {
-        m_blocks.pop_back();
         SPARK_LOG_ERROR("vkAllocateDescriptorSets failed ({}) for layout {}, new pool {}.", static_cast<int>(result),
                         static_cast<const void*>(&m_layout), index);
         return {};
     }
 
-    m_blocks[index].pool = std::exchange(pending.pool, VK_NULL_HANDLE);
+    m_descriptorPools.push_back(pending.pool);
+    try
+    {
+        m_usedSetCounts.push_back(0);
+    }
+    catch(...)
+    {
+        m_descriptorPools.pop_back();
+        throw;
+    }
+
+    // The allocator takes ownership once both pool records have been stored.
+    pending.pool = VK_NULL_HANDLE;
     return publishSet(index);
 }
 
-void DescriptorSetAllocator::Free(size_t blockIndex, VkDescriptorSet set) noexcept
+void DescriptorSetAllocator::Free(size_t poolIndex, VkDescriptorSet descriptorSet) noexcept
 {
-    if(blockIndex >= m_blocks.size() || m_blocks[blockIndex].liveSets == 0)
+    if(poolIndex >= m_descriptorPools.size() || m_usedSetCounts[poolIndex] == 0)
     {
-        SPARK_LOG_ERROR("Invalid descriptor set release for layout {}, pool {}.", static_cast<const void*>(&m_layout), blockIndex);
+        SPARK_LOG_ERROR("Invalid descriptor set release for layout {}, pool {}.", static_cast<const void*>(&m_layout), poolIndex);
         return;
     }
 
-    PoolBlock&     block  = m_blocks[blockIndex];
-    const VkResult result = vkFreeDescriptorSets(m_device.GetDevice(), block.pool, 1, &set);
+    const VkResult result = vkFreeDescriptorSets(m_device.GetDevice(), m_descriptorPools[poolIndex], 1, &descriptorSet);
     if(result == VK_SUCCESS)
-        --block.liveSets;
+    {
+        --m_usedSetCounts[poolIndex];
+    }
     else
+    {
         SPARK_LOG_ERROR("vkFreeDescriptorSets failed ({}) for layout {}, pool {}.", static_cast<int>(result),
-                        static_cast<const void*>(&m_layout), blockIndex);
+                        static_cast<const void*>(&m_layout), poolIndex);
+    }
 }
 
 }  // namespace spark::rhi

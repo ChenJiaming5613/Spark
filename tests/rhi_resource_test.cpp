@@ -202,6 +202,16 @@ private:
 class DescriptorWriteTrace
 {
 public:
+    struct DescriptorBind
+    {
+        VkPipelineBindPoint bindPoint;
+        VkPipelineLayout    layout;
+        uint32_t            firstSet;
+        uint32_t            setCount;
+        VkDescriptorSet     firstDescriptorSet;
+        uint32_t            offsetCount;
+    };
+
     struct Write
     {
         VkDescriptorSet        set     = VK_NULL_HANDLE;
@@ -217,6 +227,8 @@ public:
         : m_update(std::exchange(vkUpdateDescriptorSets, Update))
         , m_query(std::exchange(vkGetDescriptorSetLayoutSupport, Query))
         , m_bind(std::exchange(vkCmdBindDescriptorSets, Bind))
+        , m_draw(std::exchange(vkCmdDraw, Draw))
+        , m_drawIndexed(std::exchange(vkCmdDrawIndexed, DrawIndexed))
     {
         s_trace = this;
     }
@@ -226,14 +238,19 @@ public:
         vkUpdateDescriptorSets          = m_update;
         vkGetDescriptorSetLayoutSupport = m_query;
         vkCmdBindDescriptorSets         = m_bind;
+        vkCmdDraw                       = m_draw;
+        vkCmdDrawIndexed                = m_drawIndexed;
         s_trace                         = nullptr;
     }
 
-    Write    last;
-    uint32_t updateCalls    = 0;
-    uint32_t supportQueries = 0;
-    uint32_t bindCalls      = 0;
-    bool     rejectLayout   = false;
+    Write                       last;
+    uint32_t                    updateCalls    = 0;
+    uint32_t                    supportQueries = 0;
+    uint32_t                    bindCalls      = 0;
+    bool                        rejectLayout   = false;
+    std::vector<DescriptorBind> binds;
+    uint32_t                    drawCalls        = 0;
+    uint32_t                    indexedDrawCalls = 0;
 
 private:
     static VKAPI_ATTR void VKAPI_CALL Update(VkDevice                    device,
@@ -277,13 +294,31 @@ private:
     {
         auto& trace = *s_trace;
         ++trace.bindCalls;
+        trace.binds.push_back({bindPoint, layout, firstSet, setCount, setCount != 0 ? sets[0] : VK_NULL_HANDLE, offsetCount});
         trace.m_bind(cmd, bindPoint, layout, firstSet, setCount, sets, offsetCount, offsets);
+    }
+
+    static VKAPI_ATTR void VKAPI_CALL Draw(VkCommandBuffer cmd, uint32_t vertices, uint32_t instances, uint32_t firstVertex, uint32_t firstInstance)
+    {
+        auto& trace = *s_trace;
+        ++trace.drawCalls;
+        trace.m_draw(cmd, vertices, instances, firstVertex, firstInstance);
+    }
+
+    static VKAPI_ATTR void VKAPI_CALL
+    DrawIndexed(VkCommandBuffer cmd, uint32_t indices, uint32_t instances, uint32_t firstIndex, int32_t vertexOffset, uint32_t firstInstance)
+    {
+        auto& trace = *s_trace;
+        ++trace.indexedDrawCalls;
+        trace.m_drawIndexed(cmd, indices, instances, firstIndex, vertexOffset, firstInstance);
     }
 
     static inline DescriptorWriteTrace* s_trace = nullptr;
     PFN_vkUpdateDescriptorSets          m_update;
     PFN_vkGetDescriptorSetLayoutSupport m_query;
     PFN_vkCmdBindDescriptorSets         m_bind;
+    PFN_vkCmdDraw                       m_draw;
+    PFN_vkCmdDrawIndexed                m_drawIndexed;
 };
 
 TEST_CASE("RHI image and sampler requests reject invalid descriptions", "[rhi][resource]")
@@ -1381,6 +1416,554 @@ TEST_CASE("RHI draws with arrays of all five descriptor types", "[rhi][resource]
             rgba[channel] = std::to_integer<uint8_t>(capture.bytes[pixel + channel]);
         CHECK(rgba == expected[i]);
     }
+}
+
+namespace {
+
+constexpr VkDescriptorSetLayoutBinding kFragmentUniform{0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
+constexpr VkDescriptorSetLayoutBinding kFragmentStorage{0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
+
+struct ScopedDescriptorLimit
+{
+    ScopedDescriptorLimit(uint32_t& limit, uint32_t value)
+        : limit(limit)
+        , previous(limit)
+    {
+        REQUIRE(value <= previous);
+        limit = value;
+    }
+
+    ~ScopedDescriptorLimit() { limit = previous; }
+
+    uint32_t& limit;
+    uint32_t  previous;
+};
+
+// Owns resources until all submitted uses have finished, including on early test exit.
+struct MultipleSetFrame : DeviceFixture
+{
+    ~MultipleSetFrame()
+    {
+        if(!initialized)
+            return;
+        if(frameStarted && !finished)
+            CHECK(device.EndOffscreenFrame());
+        device.ShutdownOffscreenBackbuffer();
+    }
+
+    void Begin()
+    {
+        REQUIRE(ReadShader("multiple_sets_VSMain.vert.spv", vertex, SPARK_TEST_ARRAY_SHADER_DIR));
+        REQUIRE(ReadShader("multiple_sets_PSMain.frag.spv", fragment, SPARK_TEST_ARRAY_SHADER_DIR));
+        initialized = device.InitOffscreenBackbuffer({96, 24}, VK_FORMAT_R8G8B8A8_UNORM, 2);
+        REQUIRE(initialized);
+        REQUIRE(device.NextFrameContext());
+        frameStarted = device.BeginOffscreenFrame();
+        REQUIRE(frameStarted);
+        pass = device.GetBackbufferRenderPassInfo(BackbufferRenderPassType::ColorOnly);
+    }
+
+    GraphicsPipelineHandle RequestPipeline(const PipelineLayout* layout, VkFrontFace frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE)
+    {
+        return device.RequestGraphicsPipeline(pass, {
+                                                        .vertexSpirv    = vertex,
+                                                        .fragmentSpirv  = fragment,
+                                                        .vertexEntry    = "VSMain",
+                                                        .fragmentEntry  = "PSMain",
+                                                        .frontFace      = frontFace,
+                                                        .pipelineLayout = layout,
+                                                    });
+    }
+
+    const Buffer& MakeBuffer(VkBufferUsageFlags usage, std::span<const std::byte> bytes)
+    {
+        auto buffer = device.CreateBuffer({.size = bytes.size(), .usage = usage, .memoryType = BufferMemoryType::HostVisible});
+        REQUIRE(buffer);
+        REQUIRE(buffer->WriteHostData(0, bytes));
+        return *buffers.emplace_back(std::move(buffer));
+    }
+
+    DescriptorSet& MakeSet(const DescriptorSetLayout& layout)
+    {
+        auto set = device.AllocateDescriptorSet(layout);
+        REQUIRE(set);
+        return *sets.emplace_back(std::move(set));
+    }
+
+    CommandBufferHandle BeginDraw(const GraphicsPipeline& pipeline)
+    {
+        auto cmd = device.AllocateCommandBuffer();
+        REQUIRE(cmd);
+        REQUIRE(cmd->BeginRenderPass(pass));
+        REQUIRE(cmd->BindGraphicsPipeline(pipeline));
+        return cmd;
+    }
+
+    void Finish(CapturedFrame* capture = nullptr)
+    {
+        finished = device.EndOffscreenFrame(capture);
+        REQUIRE(finished);
+    }
+
+    RenderPassInfo                   pass;
+    std::vector<uint32_t>            vertex;
+    std::vector<uint32_t>            fragment;
+    std::vector<BufferHandle>        buffers;
+    std::vector<DescriptorSetHandle> sets;
+    bool                             initialized  = false;
+    bool                             frameStarted = false;
+    bool                             finished     = false;
+};
+
+}  // namespace
+
+TEST_CASE("RHI pipeline layouts count and compare multiple descriptor sets", "[rhi][resource][multiple_sets]")
+{
+    DeviceFixture fixture;
+    DeviceFixture foreign;
+    auto&         device         = fixture.device;
+    const auto*   uniform        = device.RequestDescriptorSetLayout(std::span{&kFragmentUniform, 1});
+    const auto*   storage        = device.RequestDescriptorSetLayout(std::span{&kFragmentStorage, 1});
+    const auto*   texture        = device.RequestDescriptorSetLayout(kTextureBindings);
+    const auto*   foreignUniform = foreign.device.RequestDescriptorSetLayout(std::span{&kFragmentUniform, 1});
+    REQUIRE(uniform);
+    REQUIRE(storage);
+    REQUIRE(texture);
+    REQUIRE(foreignUniform);
+
+    const std::array repeated{uniform, uniform, uniform, uniform, uniform};
+    for(uint32_t count = 0; count <= MaxDescriptorSetCount; ++count)
+    {
+        CAPTURE(count);
+        const auto* layout = device.RequestPipelineLayout(std::span{repeated}.first(count));
+        REQUIRE(layout);
+        CHECK(layout->GetDescriptorSetCount() == count);
+        CHECK(layout->GetDescriptorSetLayout(count) == nullptr);
+        CHECK(layout->GetDescriptorSetLayout((std::numeric_limits<uint32_t>::max)()) == nullptr);
+    }
+    CHECK_FALSE(device.RequestPipelineLayout(repeated));
+    const std::array<const DescriptorSetLayout*, 3> withNull{uniform, nullptr, storage};
+    CHECK_FALSE(device.RequestPipelineLayout(withNull));
+    CHECK_FALSE(device.RequestPipelineLayout(std::array{uniform, foreignUniform}));
+
+    const auto* prefix   = device.RequestPipelineLayout(std::array{uniform, storage});
+    const auto* original = device.RequestPipelineLayout(std::array{uniform, storage, texture});
+    const auto* reversed = device.RequestPipelineLayout(std::array{storage, uniform});
+    REQUIRE(prefix);
+    REQUIRE(original);
+    REQUIRE(reversed);
+    CHECK(prefix == device.RequestPipelineLayout(std::array{uniform, storage}));
+    CHECK(prefix != reversed);
+    CHECK(prefix != original);
+
+    auto& limits = const_cast<VkPhysicalDeviceLimits&>(fixture.context->GetPhysicalDeviceProperties().limits);
+    {
+        const ScopedDescriptorLimit reduced(limits.maxBoundDescriptorSets, 2);
+        CHECK(device.RequestPipelineLayout(std::array{uniform, storage}) == prefix);
+        CHECK_FALSE(device.RequestPipelineLayout(std::array{uniform, storage, texture}));
+    }
+    for(auto limit : {&VkPhysicalDeviceLimits::maxDescriptorSetUniformBuffers, &VkPhysicalDeviceLimits::maxPerStageDescriptorUniformBuffers})
+    {
+        const ScopedDescriptorLimit reduced(limits.*limit, 1);
+        CHECK(device.RequestPipelineLayout(std::span{repeated}.first(1)));
+        CHECK_FALSE(device.RequestPipelineLayout(std::span{repeated}.first(2)));
+    }
+
+    const auto checkPrefix = [](const PipelineLayout* lhs, const PipelineLayout* rhs, uint32_t expected) {
+        REQUIRE(lhs);
+        REQUIRE(rhs);
+        CHECK(lhs->GetCompatibleSetCount(*rhs) == expected);
+        CHECK(rhs->GetCompatibleSetCount(*lhs) == expected);
+    };
+    const auto* empty = device.RequestPipelineLayout({});
+    checkPrefix(empty, empty, 0);
+    checkPrefix(empty, original, 0);
+    checkPrefix(original, original, 3);
+    checkPrefix(original, prefix, 2);
+    checkPrefix(original, device.RequestPipelineLayout(std::array{uniform, storage, uniform}), 2);
+    checkPrefix(original, device.RequestPipelineLayout(std::array{uniform, uniform, texture}), 1);
+    checkPrefix(original, device.RequestPipelineLayout(std::array{storage, storage, texture}), 0);
+    checkPrefix(device.RequestPipelineLayout(std::array{uniform}),
+                foreign.device.RequestPipelineLayout(std::array{foreignUniform}), 0);
+
+    const std::array ranges{VkPushConstantRange{VK_SHADER_STAGE_VERTEX_BIT, 0, 4},
+                            VkPushConstantRange{VK_SHADER_STAGE_FRAGMENT_BIT, 4, 4}};
+    const std::array ordered{uniform, storage, texture};
+    const auto*      withRanges = device.RequestPipelineLayout(ordered, ranges);
+    checkPrefix(original, withRanges, 0);
+    checkPrefix(withRanges, device.RequestPipelineLayout(std::array{uniform, storage}, std::array{ranges[1], ranges[0]}), 2);
+    const std::array baseRange{ranges[0]};
+    const auto*      singleRange = device.RequestPipelineLayout(ordered, baseRange);
+    for(const auto changed :
+        {VkPushConstantRange{VK_SHADER_STAGE_FRAGMENT_BIT, 0, 4}, VkPushConstantRange{VK_SHADER_STAGE_VERTEX_BIT, 4, 4},
+         VkPushConstantRange{VK_SHADER_STAGE_VERTEX_BIT, 0, 8}})
+        checkPrefix(singleRange, device.RequestPipelineLayout(ordered, std::array{changed}), 0);
+}
+
+TEST_CASE("RHI draws with three sets and replaces only the material", "[rhi][resource][multiple_sets]")
+{
+    MultipleSetFrame     frame;
+    DescriptorWriteTrace trace;
+    frame.Begin();
+    auto&       device  = frame.device;
+    const auto* uniform = device.RequestDescriptorSetLayout(std::span{&kFragmentUniform, 1});
+    const auto* storage = device.RequestDescriptorSetLayout(std::span{&kFragmentStorage, 1});
+    REQUIRE(uniform);
+    REQUIRE(storage);
+    const auto* layout = device.RequestPipelineLayout(std::array{uniform, uniform, storage});
+    REQUIRE(layout);
+    auto& limits = const_cast<VkPhysicalDeviceLimits&>(frame.context->GetPhysicalDeviceProperties().limits);
+    GraphicsPipelineHandle pipeline;
+    {
+        const ScopedDescriptorLimit reduced(limits.maxPerStageResources, 4);
+        pipeline = frame.RequestPipeline(layout);
+        REQUIRE(pipeline);
+    }
+    {
+        const ScopedDescriptorLimit reduced(limits.maxPerStageResources, 3);
+        CHECK_FALSE(frame.RequestPipeline(layout));
+    }
+
+    constexpr std::array values{
+        std::array{31 / 255.0F, 0.0F, 0.0F, 0.0F},
+        std::array{0.0F, 63 / 255.0F, 0.0F, 0.0F},
+        std::array{0.0F, 159 / 255.0F, 0.0F, 0.0F},
+        std::array{0.0F, 0.0F, 95 / 255.0F, 0.0F},
+    };
+    std::array<DescriptorSet*, values.size()> sets;
+    for(size_t i = 0; i < values.size(); ++i)
+    {
+        const bool isStorage = i == 3;
+        const auto& buffer = frame.MakeBuffer(isStorage ? VK_BUFFER_USAGE_STORAGE_BUFFER_BIT : VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
+                                              std::as_bytes(std::span{values[i]}));
+        auto& set = frame.MakeSet(isStorage ? *storage : *uniform);
+        if(isStorage)
+            REQUIRE(set.WriteStorageBuffer(0, buffer, 0, sizeof(values[i])));
+        else
+            REQUIRE(set.WriteUniformBuffer(0, buffer, 0, sizeof(values[i])));
+        sets[i] = &set;
+    }
+
+    auto cmd = frame.BeginDraw(*pipeline);
+    REQUIRE(cmd->BindDescriptorSet(0, *sets[0]));
+    REQUIRE(cmd->BindDescriptorSet(2, *sets[3]));
+    REQUIRE(cmd->BindDescriptorSet(1, *sets[1]));
+    CHECK(sets[1]->IsFrozen());
+    CHECK_FALSE(sets[2]->IsFrozen());
+    REQUIRE(cmd->SetViewportAndScissor({{0, 0}, {48, 24}}));
+    REQUIRE(cmd->Draw(3));
+    REQUIRE(cmd->BindDescriptorSet(1, *sets[2]));
+    CHECK(sets[1]->IsFrozen());
+    CHECK(sets[2]->IsFrozen());
+    const auto writes = trace.updateCalls;
+    CHECK_FALSE(sets[1]->WriteUniformBuffer(0, *frame.buffers[1], 0, sizeof(values[1])));
+    CHECK_FALSE(sets[2]->WriteUniformBuffer(0, *frame.buffers[2], 0, sizeof(values[2])));
+    CHECK(trace.updateCalls == writes);
+    REQUIRE(cmd->SetViewportAndScissor({{48, 0}, {48, 24}}));
+    REQUIRE(cmd->Draw(3));
+    cmd->EndRenderPass();
+    REQUIRE(device.Submit(cmd));
+    CapturedFrame capture;
+    frame.Finish(&capture);
+
+    REQUIRE(trace.binds.size() == 4);
+    constexpr std::array expectedSlots{0U, 2U, 1U, 1U};
+    const std::array     expectedSets{sets[0], sets[3], sets[1], sets[2]};
+    for(size_t i = 0; i < expectedSlots.size(); ++i)
+    {
+        CAPTURE(i);
+        const auto& bind = trace.binds[i];
+        CHECK(bind.bindPoint == VK_PIPELINE_BIND_POINT_GRAPHICS);
+        CHECK(bind.layout == layout->GetLayout());
+        CHECK(bind.firstSet == expectedSlots[i]);
+        CHECK(bind.setCount == 1);
+        CHECK(bind.firstDescriptorSet == expectedSets[i]->GetSet());
+        CHECK(bind.offsetCount == 0);
+    }
+
+    REQUIRE(capture.format == VK_FORMAT_R8G8B8A8_UNORM);
+    REQUIRE(capture.width == 96);
+    REQUIRE(capture.height == 24);
+    REQUIRE(capture.rowPitch >= 384);
+    REQUIRE(capture.bytes.size() >= size_t(capture.rowPitch) * 24);
+    const auto pixel = [&](size_t x) {
+        const size_t offset = 12 * size_t(capture.rowPitch) + 4 * x;
+        return std::array{std::to_integer<uint8_t>(capture.bytes[offset]), std::to_integer<uint8_t>(capture.bytes[offset + 1]),
+                          std::to_integer<uint8_t>(capture.bytes[offset + 2]),
+                          std::to_integer<uint8_t>(capture.bytes[offset + 3])};
+    };
+    CHECK(pixel(24) == (std::array<uint8_t, 4>{31, 63, 95, 255}));
+    CHECK(pixel(72) == (std::array<uint8_t, 4>{31, 159, 95, 255}));
+}
+
+TEST_CASE("RHI rejects invalid multi-set bindings and incomplete draws", "[rhi][resource][multiple_sets]")
+{
+    DeviceFixture foreign;
+    const auto*   foreignLayout = foreign.device.RequestDescriptorSetLayout(std::span{&kFragmentUniform, 1});
+    REQUIRE(foreignLayout);
+    auto foreignSet = foreign.device.AllocateDescriptorSet(*foreignLayout);
+    REQUIRE(foreignSet);
+
+    MultipleSetFrame     frame;
+    DescriptorWriteTrace trace;
+    frame.Begin();
+    auto&       device           = frame.device;
+    const auto* uniform          = device.RequestDescriptorSetLayout(std::span{&kFragmentUniform, 1});
+    auto        storageArray     = kFragmentStorage;
+    storageArray.descriptorCount = 2;
+    const auto* storage          = device.RequestDescriptorSetLayout(std::span{&storageArray, 1});
+    REQUIRE(uniform);
+    REQUIRE(storage);
+    const auto* layout = device.RequestPipelineLayout(std::array{uniform, uniform, storage, uniform});
+    REQUIRE(layout);
+    const auto pipeline = frame.RequestPipeline(layout);
+    REQUIRE(pipeline);
+
+    const std::array<float, 4> value{};
+    const auto& data       = frame.MakeBuffer(VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+                                              std::as_bytes(std::span{value}));
+    auto&       uniformSet = frame.MakeSet(*uniform);
+    auto&       storageSet = frame.MakeSet(*storage);
+    REQUIRE(uniformSet.WriteUniformBuffer(0, data, 0, sizeof(value)));
+    REQUIRE(storageSet.WriteStorageBuffer(0, data, 0, sizeof(value), 1));
+
+    const auto rejectBind = [&](CommandBufferHandle cmd, uint32_t slot, const DescriptorSet& set) {
+        const auto calls  = trace.bindCalls;
+        const bool frozen = set.IsFrozen();
+        CHECK_FALSE(cmd->BindDescriptorSet(slot, set));
+        CHECK(trace.bindCalls == calls);
+        CHECK(set.IsFrozen() == frozen);
+        if(cmd->IsRenderPassOpen())
+            cmd->EndRenderPass();
+        CHECK_FALSE(device.Submit(cmd));
+    };
+    auto outsidePass = device.AllocateCommandBuffer();
+    REQUIRE(outsidePass);
+    rejectBind(std::move(outsidePass), 0, uniformSet);
+    auto noPipeline = device.AllocateCommandBuffer();
+    REQUIRE(noPipeline);
+    REQUIRE(noPipeline->BeginRenderPass(frame.pass));
+    rejectBind(std::move(noPipeline), 0, uniformSet);
+    rejectBind(frame.BeginDraw(*pipeline), 4, uniformSet);
+    rejectBind(frame.BeginDraw(*pipeline), (std::numeric_limits<uint32_t>::max)(), uniformSet);
+    rejectBind(frame.BeginDraw(*pipeline), 1, storageSet);
+    rejectBind(frame.BeginDraw(*pipeline), 1, *foreignSet);
+    rejectBind(frame.BeginDraw(*pipeline), 2, storageSet);
+    REQUIRE(storageSet.WriteStorageBuffer(0, data, 0, sizeof(value)));
+    auto complete = frame.BeginDraw(*pipeline);
+    REQUIRE(complete->BindDescriptorSet(2, storageSet));
+    REQUIRE(complete->BindDescriptorSet(2, storageSet));
+    CHECK(storageSet.IsFrozen());
+    CHECK_FALSE(storageSet.WriteStorageBuffer(0, data, 0, sizeof(value)));
+    complete->EndRenderPass();
+
+    const auto* threeLayout = device.RequestPipelineLayout(std::array{uniform, uniform, storage});
+    REQUIRE(threeLayout);
+    const auto three = frame.RequestPipeline(threeLayout);
+    REQUIRE(three);
+    const std::array<uint16_t, 3> indices{0, 1, 2};
+    const auto& indexBuffer = frame.MakeBuffer(VK_BUFFER_USAGE_INDEX_BUFFER_BIT, std::as_bytes(std::span{indices}));
+    const std::array slotSets{&uniformSet, &uniformSet, &storageSet};
+    for(uint32_t missing = 0; missing < slotSets.size(); ++missing)
+    {
+        for(const bool indexed : {false, true})
+        {
+            CAPTURE(missing, indexed);
+            auto cmd = frame.BeginDraw(*three);
+            for(uint32_t slot = 0; slot < slotSets.size(); ++slot)
+                if(slot != missing)
+                    REQUIRE(cmd->BindDescriptorSet(slot, *slotSets[slot]));
+            if(indexed)
+            {
+                REQUIRE(cmd->BindIndexBuffer(indexBuffer, 0, VK_INDEX_TYPE_UINT16));
+                CHECK_FALSE(cmd->DrawIndexed(3));
+            }
+            else
+                CHECK_FALSE(cmd->Draw(3));
+            REQUIRE(cmd->BindDescriptorSet(missing, *slotSets[missing]));
+            cmd->EndRenderPass();
+            CHECK_FALSE(device.Submit(cmd));
+        }
+    }
+
+    auto reopened = frame.BeginDraw(*three);
+    for(uint32_t slot = 0; slot < slotSets.size(); ++slot)
+        REQUIRE(reopened->BindDescriptorSet(slot, *slotSets[slot]));
+    reopened->EndRenderPass();
+    REQUIRE(reopened->BeginRenderPass(frame.pass));
+    REQUIRE(reopened->BindGraphicsPipeline(*three));
+    CHECK_FALSE(reopened->Draw(3));
+    reopened->EndRenderPass();
+    CHECK_FALSE(device.Submit(reopened));
+    CHECK(trace.drawCalls == 0);
+    CHECK(trace.indexedDrawCalls == 0);
+
+    REQUIRE(ReadShader("triangle_VSMain.vert.spv", frame.vertex));
+    REQUIRE(ReadShader("triangle_PSMain.frag.spv", frame.fragment));
+    const auto* oneLayout = device.RequestPipelineLayout(std::array{uniform});
+    REQUIRE(oneLayout);
+    const auto one = frame.RequestPipeline(oneLayout);
+    REQUIRE(one);
+    rejectBind(frame.BeginDraw(*one), 1, uniformSet);
+    const auto empty = frame.RequestPipeline(nullptr);
+    REQUIRE(empty);
+    auto noSets = frame.BeginDraw(*empty);
+    REQUIRE(noSets->Draw(3));
+    noSets->EndRenderPass();
+    REQUIRE(device.Submit(noSets));
+    frame.Finish();
+}
+
+TEST_CASE("RHI preserves only compatible descriptor slots when switching pipelines", "[rhi][resource][multiple_sets]")
+{
+    MultipleSetFrame     frame;
+    DescriptorWriteTrace trace;
+    frame.Begin();
+    auto& device         = frame.device;
+    auto  extraUniform   = kFragmentUniform;
+    extraUniform.binding = 1;
+    const auto* u        = device.RequestDescriptorSetLayout(std::span{&kFragmentUniform, 1});
+    const auto* v        = device.RequestDescriptorSetLayout(std::array{kFragmentUniform, extraUniform});
+    const auto* s        = device.RequestDescriptorSetLayout(std::span{&kFragmentStorage, 1});
+    REQUIRE(u);
+    REQUIRE(v);
+    REQUIRE(s);
+    const std::array     layouts{u, u, s};
+    constexpr std::array pushRange{VkPushConstantRange{VK_SHADER_STAGE_VERTEX_BIT, 0, 4}};
+    const auto*          baseLayout     = device.RequestPipelineLayout(layouts);
+    const auto*          changedLayout  = device.RequestPipelineLayout(std::array{u, v, s});
+    const auto*          pushLayout     = device.RequestPipelineLayout(layouts, pushRange);
+    const auto*          extendedLayout = device.RequestPipelineLayout(std::array{u, u, s, u});
+    REQUIRE(baseLayout);
+    REQUIRE(changedLayout);
+    REQUIRE(pushLayout);
+    REQUIRE(extendedLayout);
+    const auto base       = frame.RequestPipeline(baseLayout);
+    const auto changed    = frame.RequestPipeline(changedLayout);
+    const auto push       = frame.RequestPipeline(pushLayout);
+    const auto extended   = frame.RequestPipeline(extendedLayout);
+    const auto sameLayout = frame.RequestPipeline(baseLayout, VK_FRONT_FACE_CLOCKWISE);
+    REQUIRE(base);
+    REQUIRE(changed);
+    REQUIRE(push);
+    REQUIRE(extended);
+    REQUIRE(sameLayout);
+    REQUIRE(base.Get() != sameLayout.Get());
+    REQUIRE(base->GetPipelineLayout() == sameLayout->GetPipelineLayout());
+
+    const std::array<float, 4> value{};
+    const auto& buffer    = frame.MakeBuffer(VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+                                             std::as_bytes(std::span{value}));
+    auto&       frameSet  = frame.MakeSet(*u);
+    auto&       material  = frame.MakeSet(*u);
+    auto&       aux       = frame.MakeSet(*u);
+    auto&       alternate = frame.MakeSet(*v);
+    auto&       object    = frame.MakeSet(*s);
+    for(auto* set : {&frameSet, &material, &aux, &alternate})
+        REQUIRE(set->WriteUniformBuffer(0, buffer, 0, sizeof(value)));
+    REQUIRE(alternate.WriteUniformBuffer(1, buffer, 0, sizeof(value)));
+    REQUIRE(object.WriteStorageBuffer(0, buffer, 0, sizeof(value)));
+
+    const auto bindThree = [&](CommandBuffer& cmd) {
+        REQUIRE(cmd.BindDescriptorSet(0, frameSet));
+        REQUIRE(cmd.BindDescriptorSet(1, material));
+        REQUIRE(cmd.BindDescriptorSet(2, object));
+    };
+    const auto rejectDraw = [&](CommandBufferHandle& cmd) {
+        const auto calls = trace.drawCalls;
+        CHECK_FALSE(cmd->Draw(3));
+        CHECK(trace.drawCalls == calls);
+        cmd->EndRenderPass();
+        CHECK_FALSE(device.Submit(cmd));
+    };
+
+    SECTION("Changing a middle layout discards the following compatible-by-identity slot")
+    {
+        auto cmd = frame.BeginDraw(*base);
+        bindThree(*cmd);
+        REQUIRE(cmd->Draw(3));
+        REQUIRE(cmd->BindGraphicsPipeline(*changed));
+        REQUIRE(cmd->BindDescriptorSet(1, alternate));
+        rejectDraw(cmd);
+    }
+    SECTION("The compatible prefix survives while either suffix binding order works")
+    {
+        auto cmd = frame.BeginDraw(*base);
+        bindThree(*cmd);
+        REQUIRE(cmd->Draw(3));
+        REQUIRE(cmd->BindGraphicsPipeline(*changed));
+        REQUIRE(cmd->BindDescriptorSet(1, alternate));
+        REQUIRE(cmd->BindDescriptorSet(2, object));
+        REQUIRE(cmd->Draw(3));
+        REQUIRE(cmd->BindGraphicsPipeline(*base));
+        REQUIRE(cmd->BindDescriptorSet(2, object));
+        REQUIRE(cmd->BindDescriptorSet(1, material));
+        REQUIRE(cmd->Draw(3));
+        REQUIRE(trace.binds.size() == 7);
+        CHECK(trace.binds[3].firstSet == 1);
+        CHECK(trace.binds[4].firstSet == 2);
+        CHECK(trace.binds[5].firstSet == 2);
+        CHECK(trace.binds[6].firstSet == 1);
+        cmd->EndRenderPass();
+        REQUIRE(device.Submit(cmd));
+    }
+    SECTION("Matching pipeline layouts retain exactly the slots already bound")
+    {
+        auto partial = frame.BeginDraw(*base);
+        REQUIRE(partial->BindDescriptorSet(2, object));
+        REQUIRE(partial->BindGraphicsPipeline(*sameLayout));
+        REQUIRE(partial->BindDescriptorSet(0, frameSet));
+        rejectDraw(partial);
+
+        auto complete = frame.BeginDraw(*base);
+        bindThree(*complete);
+        const auto calls = trace.bindCalls;
+        REQUIRE(complete->BindGraphicsPipeline(*sameLayout));
+        REQUIRE(complete->Draw(3));
+        CHECK(trace.bindCalls == calls);
+        complete->EndRenderPass();
+        REQUIRE(device.Submit(complete));
+    }
+    SECTION("Changing push constant ranges requires all slots to be rebound")
+    {
+        auto partial = frame.BeginDraw(*base);
+        bindThree(*partial);
+        REQUIRE(partial->BindGraphicsPipeline(*push));
+        rejectDraw(partial);
+
+        auto complete = frame.BeginDraw(*base);
+        bindThree(*complete);
+        REQUIRE(complete->Draw(3));
+        REQUIRE(complete->BindGraphicsPipeline(*push));
+        bindThree(*complete);
+        REQUIRE(complete->Draw(3));
+        complete->EndRenderPass();
+        REQUIRE(device.Submit(complete));
+    }
+    SECTION("Shortening and restoring the layout discards slot three")
+    {
+        const auto shortenAndRestore = [&](CommandBuffer& cmd) {
+            bindThree(cmd);
+            REQUIRE(cmd.BindDescriptorSet(3, aux));
+            REQUIRE(trace.binds.back().firstSet == 3);
+            REQUIRE(trace.binds.back().firstDescriptorSet == aux.GetSet());
+            REQUIRE(cmd.Draw(3));
+            REQUIRE(cmd.BindGraphicsPipeline(*base));
+            REQUIRE(cmd.Draw(3));
+            REQUIRE(cmd.BindGraphicsPipeline(*extended));
+        };
+        auto partial = frame.BeginDraw(*extended);
+        shortenAndRestore(*partial);
+        rejectDraw(partial);
+
+        auto complete = frame.BeginDraw(*extended);
+        shortenAndRestore(*complete);
+        REQUIRE(complete->BindDescriptorSet(3, aux));
+        REQUIRE(complete->Draw(3));
+        complete->EndRenderPass();
+        REQUIRE(device.Submit(complete));
+    }
+    frame.Finish();
 }
 
 TEST_CASE("RHI descriptor pools grow per layout and reuse the first free pool", "[rhi][resource][descriptor_pool]")

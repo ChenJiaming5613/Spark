@@ -11,6 +11,16 @@
 #include "base/log.h"
 
 namespace spark::rhi {
+namespace {
+
+bool EqualPushConstantRanges(std::span<const VkPushConstantRange> lhs, std::span<const VkPushConstantRange> rhs)
+{
+    return std::ranges::equal(lhs, rhs, [](const VkPushConstantRange& a, const VkPushConstantRange& b) {
+        return a.stageFlags == b.stageFlags && a.offset == b.offset && a.size == b.size;
+    });
+}
+
+}  // namespace
 
 DescriptorSetLayout::DescriptorSetLayout(Device& device, VkDescriptorSetLayout layout, std::vector<VkDescriptorSetLayoutBinding> bindings)
     : m_device(&device)
@@ -72,25 +82,29 @@ PipelineLayout::~PipelineLayout()
     }
 }
 
+uint32_t PipelineLayout::GetDescriptorSetCount() const
+{
+    return static_cast<uint32_t>(m_setLayouts.size());
+}
+
+uint32_t PipelineLayout::GetCompatibleSetCount(const PipelineLayout& other) const
+{
+    if(this == &other)
+        return GetDescriptorSetCount();
+    if(m_device != other.m_device || !EqualPushConstantRanges(m_pushConstantRanges, other.m_pushConstantRanges))
+        return 0;
+
+    const uint32_t limit = std::min(GetDescriptorSetCount(), other.GetDescriptorSetCount());
+    uint32_t       count = 0;
+    while(count < limit && m_setLayouts[count] == other.m_setLayouts[count])
+        ++count;
+    return count;
+}
+
 bool PipelineLayout::Matches(std::span<const DescriptorSetLayout* const> setLayouts,
                              std::span<const VkPushConstantRange>        pushConstantRanges) const
 {
-    if(m_setLayouts.size() != setLayouts.size() || m_pushConstantRanges.size() != pushConstantRanges.size())
-        return false;
-
-    for(size_t i = 0; i < m_setLayouts.size(); ++i)
-    {
-        if(m_setLayouts[i] != setLayouts[i])
-            return false;
-    }
-    for(size_t i = 0; i < m_pushConstantRanges.size(); ++i)
-    {
-        const VkPushConstantRange& owned = m_pushConstantRanges[i];
-        const VkPushConstantRange& input = pushConstantRanges[i];
-        if(owned.stageFlags != input.stageFlags || owned.offset != input.offset || owned.size != input.size)
-            return false;
-    }
-    return true;
+    return std::ranges::equal(m_setLayouts, setLayouts) && EqualPushConstantRanges(m_pushConstantRanges, pushConstantRanges);
 }
 
 DescriptorSet::DescriptorSet(Device& device, const DescriptorSetLayout& layout, DescriptorSetAllocator& allocator)

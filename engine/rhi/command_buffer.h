@@ -5,16 +5,15 @@
 #include <span>
 #include <volk.h>
 #include "base/intrusive.h"
+#include "descriptor_set.h"
 #include "render_pass.h"
 
 namespace spark::rhi {
 
 class Buffer;
-class DescriptorSet;
 class Device;
 class GraphicsPipeline;
 class Image;
-class PipelineLayout;
 
 enum class BackbufferRenderPassType
 {
@@ -90,19 +89,19 @@ private:
     bool Fail();
     bool ValidateResourceBindings();
 
-    Device*                 m_device                = nullptr;
-    VkCommandBuffer         m_cmd                   = VK_NULL_HANDLE;
-    uint64_t                m_frameId               = 0;
-    VkPipelineStageFlags    m_swapchainStageFlags   = 0;
-    bool                    m_renderPassOpen        = false;
-    bool                    m_recording             = false;
-    bool                    m_hasError              = false;
-    const GraphicsPipeline* m_boundGraphicsPipeline = nullptr;
-    VkFormat                m_colorAttachmentFormat = VK_FORMAT_UNDEFINED;
-    VkFormat                m_depthAttachmentFormat = VK_FORMAT_UNDEFINED;
-    VkRect2D                m_renderArea{};
-    bool                    m_viewportScissorConfigured = false;
-    const DescriptorSet*    m_boundSet0                 = nullptr;
+    Device*                                                 m_device                = nullptr;
+    VkCommandBuffer                                         m_cmd                   = VK_NULL_HANDLE;
+    uint64_t                                                m_frameId               = 0;
+    VkPipelineStageFlags                                    m_swapchainStageFlags   = 0;
+    bool                                                    m_renderPassOpen        = false;
+    bool                                                    m_recording             = false;
+    bool                                                    m_hasError              = false;
+    const GraphicsPipeline*                                 m_boundGraphicsPipeline = nullptr;
+    VkFormat                                                m_colorAttachmentFormat = VK_FORMAT_UNDEFINED;
+    VkFormat                                                m_depthAttachmentFormat = VK_FORMAT_UNDEFINED;
+    VkRect2D                                                m_renderArea{};
+    bool                                                    m_viewportScissorConfigured = false;
+    std::array<const DescriptorSet*, MaxDescriptorSetCount> m_boundSets{};
 };
 
 using CommandBufferHandle = IntrusivePtr<CommandBuffer>;

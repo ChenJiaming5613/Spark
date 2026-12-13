@@ -32,21 +32,16 @@ private:
     friend class DescriptorSet;
     friend class Device;
 
-    struct PoolBlock
-    {
-        VkDescriptorPool pool     = VK_NULL_HANDLE;
-        uint32_t         liveSets = 0;
-    };
-
-    void                             Free(size_t blockIndex, VkDescriptorSet set) noexcept;
+    void                             Free(size_t poolIndex, VkDescriptorSet descriptorSet) noexcept;
     VkResult                         CreatePool(VkDescriptorPool& outPool) const;
     static std::optional<PoolBudget> ComputePoolBudget(std::span<const VkDescriptorSetLayoutBinding> bindings);
 
-    static constexpr uint32_t  SetsPerPool = 16;
-    Device&                    m_device;
-    const DescriptorSetLayout& m_layout;
-    PoolBudget                 m_budget;
-    std::vector<PoolBlock>     m_blocks;
+    static constexpr uint32_t     SetsPerPool = 16;
+    Device&                       m_device;
+    const DescriptorSetLayout&    m_layout;
+    PoolBudget                    m_budget;
+    std::vector<VkDescriptorPool> m_descriptorPools;
+    std::vector<uint32_t>         m_usedSetCounts;
 };
 
 }  // namespace spark::rhi

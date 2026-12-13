@@ -517,9 +517,16 @@ bool Device::ValidateBufferDescriptorRange(VkDescriptorType type, VkDeviceSize b
 const PipelineLayout* Device::RequestPipelineLayout(std::span<const DescriptorSetLayout* const> setLayouts,
                                                     std::span<const VkPushConstantRange>        pushConstantRanges)
 {
-    if(m_device == VK_NULL_HANDLE || m_context == nullptr || setLayouts.size() > 1)
+    if(m_device == VK_NULL_HANDLE || m_context == nullptr)
     {
         SPARK_LOG_ERROR("Invalid pipeline layout request.");
+        return nullptr;
+    }
+    const auto& limits = m_context->GetPhysicalDeviceProperties().limits;
+    if(setLayouts.size() > MaxDescriptorSetCount || setLayouts.size() > limits.maxBoundDescriptorSets)
+    {
+        SPARK_LOG_ERROR("Requested {} descriptor sets, engine limit {}, device limit {}.", setLayouts.size(),
+                        MaxDescriptorSetCount, limits.maxBoundDescriptorSets);
         return nullptr;
     }
     for(const DescriptorSetLayout* layout : setLayouts)
@@ -531,8 +538,7 @@ const PipelineLayout* Device::RequestPipelineLayout(std::span<const DescriptorSe
         }
     }
 
-    const auto& limits = m_context->GetPhysicalDeviceProperties().limits;
-    const auto  counts = CountPipelineDescriptors(setLayouts);
+    const auto counts = CountPipelineDescriptors(setLayouts);
     // Only combined bindings may include other stages, and all of them also include fragment.
     if(!CheckDescriptorLimit(counts.all.uniformBuffers, limits.maxDescriptorSetUniformBuffers, "maxDescriptorSetUniformBuffers", "Pipeline layout")
        || !CheckDescriptorLimit(counts.all.storageBuffers, limits.maxDescriptorSetStorageBuffers,
