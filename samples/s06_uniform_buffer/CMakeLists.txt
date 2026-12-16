@@ -3,7 +3,7 @@ add_spark_application(spark_s06_uniform_buffer main.cpp)
 add_spark_shaders(spark_s06_uniform_buffer
     CONFIG shaders/textured_cube.cfg
     SOURCES shaders/textured_cube.slang
-    OUTPUTS textured_cube_VSMain.vert.spv textured_cube_PSMain.frag.spv)
+    OUTPUTS textured_cube_VSMain.vert.spv textured_cube_PSMain.frag.spv textured_cube_PSMain.srgb.frag.spv)
 
 if (WIN32 AND TARGET SDL3::SDL3-shared)
     add_custom_command(TARGET spark_s06_uniform_buffer POST_BUILD

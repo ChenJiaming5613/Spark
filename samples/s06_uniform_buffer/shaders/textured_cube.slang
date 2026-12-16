@@ -36,8 +36,22 @@ Varyings VSMain(Attributes input)
     return output;
 }
 
+#if defined(SPARK_ENCODE_SRGB)
+float3 LinearToSrgb(float3 linearColor)
+{
+    linearColor = saturate(linearColor);
+    float3 low  = linearColor * 12.92;
+    float3 high = 1.055 * pow(linearColor, float3(1.0 / 2.4)) - 0.055;
+    return lerp(low, high, step(float3(0.0031308), linearColor));
+}
+#endif
+
 [shader("fragment")]
 float4 PSMain(Varyings input) : SV_Target0
 {
-    return cubeTexture.Sample(input.uv);
+    float4 color = cubeTexture.Sample(input.uv);
+#if defined(SPARK_ENCODE_SRGB)
+    color.rgb = LinearToSrgb(color.rgb);
+#endif
+    return color;
 }

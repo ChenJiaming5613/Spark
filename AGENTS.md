@@ -28,15 +28,17 @@
 | `engine/utils` | 通用工具、日志、事件和侵入式引用计数。 |
 | `engine/rhi` | Vulkan Context、Device、队列、命令录制、同步、资源和 WSI。 |
 | `engine/application` | 窗口、事件、应用生命周期和帧循环。 |
+| `engine/scene` | 独立节点树、稳定变换槽、世界矩阵更新和 Flecs World。 |
+| `engine/render` | GPU Mesh、默认着色器和单视图绘制录制。 |
 | `samples` | 用正常调用路径演示和验证引擎功能。 |
 | `third_party` / `android` | 第三方依赖 / Android 工程与打包。 |
 
-Utils 不依赖 RHI 或 Application。RHI 不依赖 Application、Renderer 或业务代码。平台适配负责窗口系统相关操作，Application 驱动帧循环，渲染策略由上层或 Sample 决定。
+Utils 不依赖 RHI 或 Application。RHI 不依赖 Application、Renderer 或业务代码。Scene 不依赖 Vulkan，Render 借助 Scene 和 RHI 录制命令。平台适配负责窗口系统相关操作，Application 驱动帧循环，渲染策略由上层或 Sample 决定。
 
 ## 5. 所有权与生命周期
 
 - `Context` 管理其拥有的 Vulkan 实例和逻辑设备。`Device` 借用 Context，资源和同步对象借用 Device。WSI 等上层所有者可以持有 `ContextHandle` 和 `DeviceHandle`，并保证先清理设备侧资源，再释放 Device，最后释放 Context。子对象不得用强引用延长父级寿命。
-- 统一使用 `engine/utils/intrusive.h`。共享所有权用 `IntrusivePtr<T>` 或对应的 Handle，临时或父级借用用指针或引用。禁止循环强引用。未经确认不得修改引用获取、转移、释放或线程安全语义。
+- 统一使用 `engine/base/intrusive.h`。共享所有权用 `IntrusivePtr<T>` 或对应的 Handle，临时或父级借用用指针或引用。禁止循环强引用。未经确认不得修改引用获取、转移、释放或线程安全语义。
 - 明确每个原生句柄的销毁权。交换链提供的 `VkImage` 由交换链管理。外部传入的句柄须明确是否接管。清理按依赖逆序执行，覆盖部分初始化失败；回收使用的父对象、函数表及分配器必须仍然有效。
 - CPU 封装析构和原生对象销毁分别判断。强引用归零触发 CPU 封装析构。原生对象须等所有相关 GPU 使用结束后销毁或复用。可由 Device 在帧槽完成后延迟回收；尚未实现延迟回收时，由调用方保证完成条件。未经确认，不为每次 Draw、Dispatch 或资源绑定增加自动强引用。
 

@@ -9,11 +9,22 @@ set(CATCH_DEVELOPMENT_BUILD OFF CACHE BOOL "" FORCE)
 
 add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../third_party/catch2" "${CMAKE_CURRENT_BINARY_DIR}/catch2" EXCLUDE_FROM_ALL)
 
+add_executable(spark_scene_tests transform_test.cpp transform_storage_test.cpp node_test.cpp scene_test.cpp scene_ecs_test.cpp)
+target_link_libraries(spark_scene_tests PRIVATE spark_scene Catch2::Catch2WithMain)
+add_test(NAME spark_scene_tests COMMAND spark_scene_tests)
+
+if (NOT SPARK_BUILD_APPLICATION)
+    return()
+endif ()
+
 add_executable(spark_tests
+        asset_test.cpp
         context_test.cpp
         intrusive_test.cpp
         file_test.cpp
         frame_clock_test.cpp
+        mesh_test.cpp
+        renderer_test.cpp
         run_config_test.cpp
         rhi_resource_test.cpp
 )
@@ -22,15 +33,19 @@ target_link_libraries(spark_tests PRIVATE
         spark_application
         spark_rhi
         spark_utils
+        spark_asset
+        spark_render
         Catch2::Catch2WithMain
 )
 
 target_compile_definitions(spark_tests PRIVATE
+        SPARK_ASSET_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/asset/"
         SPARK_TEST_SHADER_DIR="${CMAKE_BINARY_DIR}/samples/s01_triangle/shaders/"
+        SPARK_TEST_RENDER_SHADER_DIR="${CMAKE_BINARY_DIR}/samples/s07_scene/"
         SPARK_TEST_ARRAY_SHADER_DIR="${CMAKE_CURRENT_BINARY_DIR}/shaders/")
 
 # The PSO cache tests read the compiled triangle shaders from the s01 build output.
-add_dependencies(spark_tests spark_s01_triangle_shaders)
+add_dependencies(spark_tests spark_s01_triangle_shaders spark_s07_scene_shaders)
 add_spark_shaders(spark_tests
     CONFIG shaders/descriptor_arrays.cfg
     SOURCES shaders/descriptor_arrays.slang shaders/five_descriptors.slang shaders/multiple_sets.slang

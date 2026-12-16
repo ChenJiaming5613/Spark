@@ -2,8 +2,7 @@
 """Headless PNG regression runner for the Spark samples.
 
 The runner uses the normal executable entry point: it writes a spark.run.json
-for each sample, launches the process with SPARK_RUN_CONFIG, and compares the
-decoded PNG with an approved baseline.
+in each sample's working directory and compares the decoded PNG with a baseline.
 
 Usage:
   python tests/regression/run_regression.py --exe-dir <build>/samples \
@@ -14,7 +13,6 @@ Usage:
 import argparse
 import hashlib
 import json
-import os
 import pathlib
 import shutil
 import struct
@@ -29,6 +27,7 @@ SAMPLES = [
     "s03_textured_quad",
     "s04_render_to_texture",
     "s05_depth_tested_cube",
+    "s07_scene",
 ]
 WIDTH = 240
 HEIGHT = 180
@@ -145,7 +144,9 @@ def main():
     failures = []
     for sample in SAMPLES:
         print(f"[regression] {sample}")
-        config_path = work_dir / f"{sample}.json"
+        run_dir = work_dir / sample
+        run_dir.mkdir(exist_ok=True)
+        config_path = run_dir / "spark.run.json"
         output_path = work_dir / f"{sample}.png"
         config_path.write_text(
             json.dumps(
@@ -161,10 +162,8 @@ def main():
         )
         if output_path.exists():
             output_path.unlink()
-        environment = os.environ.copy()
-        environment["SPARK_RUN_CONFIG"] = str(config_path)
         executable = exe_dir / sample / args.configuration / f"spark_{sample}.exe"
-        process = subprocess.run([str(executable)], env=environment, capture_output=True, text=True)
+        process = subprocess.run([str(executable)], cwd=run_dir, capture_output=True, text=True)
         if process.returncode != 0:
             failures.append({"sample": sample, "reason": f"exit code {process.returncode}", "stderr": process.stderr[-2000:]})
             print(process.stderr[-1000:])

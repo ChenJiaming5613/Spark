@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <climits>
@@ -82,6 +83,17 @@ constexpr VkImageSubresourceRange kColorRange{
     .layerCount     = 1,
 };
 
+bool IsSrgbFormat(VkFormat format)
+{
+    return format == VK_FORMAT_B8G8R8A8_SRGB || format == VK_FORMAT_R8G8B8A8_SRGB;
+}
+
+float LinearToSrgb(float value)
+{
+    value = std::clamp(value, 0.F, 1.F);
+    return value <= 0.0031308F ? value * 12.92F : 1.055F * std::pow(value, 1.F / 2.4F) - 0.055F;
+}
+
 CubeMesh MakeCube()
 {
     constexpr float corners[8][3] = {
@@ -129,7 +141,12 @@ protected:
             return false;
 
         auto renderPassInfo = device.GetBackbufferRenderPassInfo(rhi::BackbufferRenderPassType::ColorDepth);
-        renderPassInfo.clearColorValue[0] = VkClearColorValue{.float32 = {0.04F, 0.04F, 0.04F, 1.0F}};
+        if(renderPassInfo.colorAttachmentCount == 0 || !renderPassInfo.colorAttachments[0])
+            return false;
+
+        const bool  encodeSrgb            = !IsSrgbFormat(renderPassInfo.colorAttachments[0]->GetImage().GetFormat());
+        const float clearValue            = encodeSrgb ? LinearToSrgb(0.04F) : 0.04F;
+        renderPassInfo.clearColorValue[0] = VkClearColorValue{.float32 = {clearValue, clearValue, clearValue, 1.0F}};
 
         renderPassInfo.clearDepthStencilValue = {1.f, 0};
         const auto extent                     = renderPassInfo.renderArea.extent;
@@ -145,9 +162,10 @@ protected:
         if(!frame.camera->WriteHostData(0, std::as_bytes(std::span{&viewProjection, 1})))
             return false;
 
+        const auto&                     fragmentSpirv = encodeSrgb ? m_fragmentSrgbSpirv : m_fragmentSpirv;
         const rhi::GraphicsPipelineDesc pipelineDesc{
             .vertexSpirv      = m_vertexSpirv,
-            .fragmentSpirv    = m_fragmentSpirv,
+            .fragmentSpirv    = fragmentSpirv,
             .vertexEntry      = "VSMain",
             .fragmentEntry    = "PSMain",
             .topology         = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,
@@ -191,7 +209,8 @@ private:
             return true;
 
         if(!spark::utils::ReadFile("shaders/textured_cube_VSMain.vert.spv", m_vertexSpirv)
-           || !spark::utils::ReadFile("shaders/textured_cube_PSMain.frag.spv", m_fragmentSpirv))
+           || !spark::utils::ReadFile("shaders/textured_cube_PSMain.frag.spv", m_fragmentSpirv)
+           || !spark::utils::ReadFile("shaders/textured_cube_PSMain.srgb.frag.spv", m_fragmentSrgbSpirv))
             return false;
 
         std::vector<uint8_t> encoded;
@@ -334,6 +353,7 @@ private:
     const rhi::PipelineLayout*  m_pipelineLayout = nullptr;
     std::vector<uint32_t>       m_vertexSpirv;
     std::vector<uint32_t>       m_fragmentSpirv;
+    std::vector<uint32_t>       m_fragmentSrgbSpirv;
 };
 
 int SparkMain(int, char**)

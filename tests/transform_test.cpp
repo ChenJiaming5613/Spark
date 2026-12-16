@@ -1,0 +1,40 @@
+#include <array>
+
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+
+#include "scene/transform.h"
+
+using spark::scene::Transform;
+
+TEST_CASE("Local transforms use translation, rotation and scale in column-vector order", "[scene]")
+{
+    const auto quarterTurn = glm::angleAxis(glm::radians(90.f), glm::vec3(0.f, 0.f, 1.f));
+    CHECK(Transform{}.ToMatrix() == glm::mat4(1.f));
+
+    struct Case
+    {
+        Transform transform;
+        glm::vec4 point;
+        glm::vec4 expected;
+    };
+
+    const std::array cases{
+        Case{{.translation = {1, 2, 3}}, {0, 0, 0, 1}, {1, 2, 3, 1}},
+        Case{{.rotation = quarterTurn}, {1, 0, 0, 1}, {0, 1, 0, 1}},
+        Case{{.scale = glm::vec3(2)}, {1, 1, 1, 1}, {2, 2, 2, 1}},
+        Case{{.scale = {2, 3, 4}}, {1, 1, 1, 1}, {2, 3, 4, 1}},
+        Case{{{3, 0, 0}, quarterTurn, {2, 1, 1}}, {1, 0, 0, 1}, {3, 2, 0, 1}},
+        Case{{.scale = {-1, 1, 1}}, {1, 1, 1, 1}, {-1, 1, 1, 1}},
+    };
+    for(const auto& test : cases)
+    {
+        const auto point = test.transform.ToMatrix() * test.point;
+        for(int i = 0; i < 4; ++i)
+            CHECK(point[i] == Catch::Approx(test.expected[i]).margin(1e-5));
+    }
+
+    const auto world = Transform{.rotation = quarterTurn}.ToMatrix() * Transform{.translation = {2, 0, 0}}.ToMatrix();
+    CHECK(world[3].x == Catch::Approx(0).margin(1e-5));
+    CHECK(world[3].y == Catch::Approx(2));
+}

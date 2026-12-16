@@ -1,9 +1,21 @@
 add_subdirectory(base)
 add_subdirectory(rhi)
 
+add_library(spark_glm INTERFACE)
+target_include_directories(spark_glm INTERFACE "${PROJECT_SOURCE_DIR}/third_party/glm")
+
+set(FLECS_STATIC ON CACHE BOOL "Build the Flecs static library" FORCE)
+set(FLECS_SHARED OFF CACHE BOOL "Build the Flecs shared library" FORCE)
+set(FLECS_PIC ON CACHE BOOL "Build Flecs with position independent code" FORCE)
+set(FLECS_TESTS OFF CACHE BOOL "Build Flecs tests" FORCE)
+add_subdirectory("${PROJECT_SOURCE_DIR}/third_party/flecs" "${PROJECT_BINARY_DIR}/third_party/flecs" EXCLUDE_FROM_ALL)
+add_subdirectory(scene)
+
 if (SPARK_BUILD_APPLICATION)
     add_subdirectory(utils)
+    add_subdirectory(asset)
     add_subdirectory(application)
+    add_subdirectory(render)
 endif ()
 
 add_library(spark_engine INTERFACE)
@@ -17,6 +29,7 @@ if (SPARK_BUILD_APPLICATION)
     target_link_libraries(spark_engine INTERFACE
         spark_application
         spark_utils
+        spark_asset
     )
 endif ()
 
