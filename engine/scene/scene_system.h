@@ -13,15 +13,18 @@ public:
     SceneSystem(const SceneSystem&)            = delete;
     SceneSystem& operator=(const SceneSystem&) = delete;
 
-    [[nodiscard]] Scene*             CreateScene();
-    [[nodiscard]] bool               DestroyScene(Scene* scene);
-    [[nodiscard]] MeshStorage&       GetMeshStorage() { return m_meshStorage; }
-    [[nodiscard]] const MeshStorage& GetMeshStorage() const { return m_meshStorage; }
-    [[nodiscard]] bool               RegisterPrefab(PrefabData&& data, Prefab& output);
+    [[nodiscard]] Scene*       CreateScene();
+    [[nodiscard]] bool         DestroyScene(Scene* scene);
+    [[nodiscard]] bool         SetActiveScene(Scene* scene);
+    [[nodiscard]] Scene*       GetActiveScene();
+    [[nodiscard]] const Scene* GetActiveScene() const;
+    [[nodiscard]] uint32_t     GetSceneCount() const;
+    [[nodiscard]] Scene*       GetScene(uint32_t index);
+    [[nodiscard]] const Scene* GetScene(uint32_t index) const;
 
 private:
-    MeshStorage                         m_meshStorage;
     std::vector<std::unique_ptr<Scene>> m_scenes;
+    Scene*                              m_activeScene = nullptr;
 };
 
 }  // namespace spark::scene

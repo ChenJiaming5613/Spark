@@ -1,4 +1,5 @@
 #include "render_system.h"
+#include "render_scene.h"
 
 #include <array>
 #include <cstddef>
@@ -51,20 +52,14 @@ bool ReadShader(const char* path, std::vector<uint32_t>& spirv)
     return true;
 }
 
-bool DrawMesh(rhi::CommandBuffer& cmd, const Mesh& mesh, const glm::mat4& model)
-{
-    if(!cmd.BindVertexBuffer(0, mesh.GetVertexBuffer(), 0) || !cmd.BindIndexBuffer(mesh.GetIndexBuffer(), 0, mesh.GetIndexType())
-       || !cmd.PushConstants(VK_SHADER_STAGE_VERTEX_BIT, 0, std::as_bytes(std::span{&model, 1})))
-        return false;
-
-    for(const auto& segment : mesh.GetSubMeshes())
-        if(!cmd.DrawIndexed(segment.indexCount, 1, segment.firstIndex, segment.vertexOffset, 0))
-            return false;
-    return true;
-}
-
+constexpr VkVertexInputAttributeDescription kUnlitAttributes[]{
+    {0, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(Vertex, position)},
+    {1, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(Vertex, color)},
+    {2, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(Vertex, texCoord)},
+};
 }  // namespace
 
+RenderSystem::RenderSystem()  = default;
 RenderSystem::~RenderSystem() = default;
 
 bool RenderSystem::Init(rhi::Device& device)
@@ -84,8 +79,16 @@ bool RenderSystem::Init(rhi::Device& device)
     const auto* layout = device.RequestDescriptorSetLayout(std::span{&kCameraBinding, 1});
     if(!layout)
         return false;
-    const std::array setLayouts{layout};
-    const auto*      pipelineLayout = device.RequestPipelineLayout(setLayouts, std::span{&kModelRange, 1});
+    constexpr VkDescriptorSetLayoutBinding tex{0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
+    const auto* material = device.RequestDescriptorSetLayout(std::span{&tex, 1});
+    if(!material)
+        return false;
+    const std::array              setLayouts{layout, material};
+    constexpr VkPushConstantRange ranges[]{kModelRange, {VK_SHADER_STAGE_FRAGMENT_BIT, 64, 16}};
+    m_sampler = device.CreateSampler({VK_FILTER_LINEAR, VK_FILTER_LINEAR, VK_SAMPLER_ADDRESS_MODE_REPEAT, VK_SAMPLER_ADDRESS_MODE_REPEAT});
+    if(!m_sampler)
+        return false;
+    const auto* pipelineLayout = device.RequestPipelineLayout(setLayouts, ranges);
     if(!pipelineLayout)
         return false;
 
@@ -99,6 +102,9 @@ bool RenderSystem::Init(rhi::Device& device)
             return false;
     }
 
+    m_debugLayout = device.RequestPipelineLayout(std::span{&layout, 1}, std::span{&kModelRange, 1});
+    if(!m_debugLayout)
+        return false;
     m_vertexSpirv    = std::move(vertexSpirv);
     m_fragmentSpirv  = std::move(fragmentSpirv);
     m_frames         = std::move(frames);
@@ -107,7 +113,7 @@ bool RenderSystem::Init(rhi::Device& device)
     return true;
 }
 
-bool RenderSystem::Render(rhi::CommandBuffer& cmd, const rhi::RenderPassInfo& pass, scene::Scene& scene, const RenderView& view)
+bool RenderSystem::Render(rhi::CommandBuffer& cmd, const rhi::RenderPassInfo& pass, const RenderView& view)
 {
     if(!m_device || cmd.GetDevice() != m_device || m_failedStaging)
     {
@@ -130,6 +136,8 @@ bool RenderSystem::Render(rhi::CommandBuffer& cmd, const rhi::RenderPassInfo& pa
         return false;
     }
 
+    if(!m_renderScene)
+        return true;
     const auto& frame = m_frames[frameId % m_frames.size()];
     if(!frame.camera->WriteHostData(0, std::as_bytes(std::span{&view.viewProjection, 1})))
         return false;
@@ -143,9 +151,33 @@ bool RenderSystem::Render(rhi::CommandBuffer& cmd, const rhi::RenderPassInfo& pa
         m_normalVS = std::move(vs);
         m_normalPS = std::move(ps);
     }
+    const bool unlit  = view.shadingMode == ShadingMode::Unlit;
+    bool       encode = false;
+    if(unlit)
+    {
+        if(!pass.colorAttachments[0])
+            return false;
+        auto format = pass.colorAttachments[0]->GetImage().GetFormat();
+        encode      = (format == VK_FORMAT_R8G8B8A8_UNORM || format == VK_FORMAT_B8G8R8A8_UNORM)
+                      && pass.colorAttachments[0] == &m_device->GetBackbufferImageView();
+        if(m_unlitVS.empty())
+        {
+            std::vector<uint32_t> vs, ps, srgb;
+            if(!ReadShader("shaders/unlit_VSMain.vert.spv", vs) || !ReadShader("shaders/unlit_PSMain.frag.spv", ps)
+               || !ReadShader("shaders/unlit_PSMain.srgb.frag.spv", srgb))
+                return false;
+            m_unlitVS  = std::move(vs);
+            m_unlitPS  = std::move(ps);
+            m_encodePS = std::move(srgb);
+        }
+    }
     const rhi::GraphicsPipelineDesc pipelineDesc{
-        .vertexSpirv      = normals ? m_normalVS : m_vertexSpirv,
-        .fragmentSpirv    = normals ? m_normalPS : m_fragmentSpirv,
+        .vertexSpirv      = unlit   ? m_unlitVS :
+                            normals ? m_normalVS :
+                                      m_vertexSpirv,
+        .fragmentSpirv    = unlit   ? (encode ? m_encodePS : m_unlitPS) :
+                            normals ? m_normalPS :
+                                      m_fragmentSpirv,
         .vertexEntry      = "VSMain",
         .fragmentEntry    = "PSMain",
         .topology         = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,
@@ -153,26 +185,48 @@ bool RenderSystem::Render(rhi::CommandBuffer& cmd, const rhi::RenderPassInfo& pa
         .depthTestEnable  = true,
         .depthWriteEnable = true,
         .vertexBindings   = std::span{&kVertexBinding, 1},
-        .vertexAttributes = normals ? std::span{kNormalAttributes} : std::span{kVertexAttributes},
-        .pipelineLayout   = m_pipelineLayout,
+        .vertexAttributes = unlit   ? std::span<const VkVertexInputAttributeDescription>{kUnlitAttributes} :
+                            normals ? std::span{kNormalAttributes} :
+                                      std::span{kVertexAttributes},
+        .pipelineLayout   = unlit ? m_pipelineLayout : m_debugLayout,
     };
     auto pipeline = m_device->RequestGraphicsPipeline(pass, pipelineDesc);
     if(!pipeline || !cmd.BindGraphicsPipeline(*pipeline) || !cmd.SetViewportAndScissor(pass.renderArea)
        || !cmd.BindDescriptorSet(0, *frame.set))
         return false;
 
-    const auto* storage = scene.GetMeshStorage();
-    const auto  failed  = scene.GetMeshQuery().find(
+    const auto& storage = m_renderScene->m_scene.GetMeshStorage();
+    const auto  failed  = m_renderScene->m_meshQuery.find(
         [&](flecs::entity entity, const scene::WorldTransformComponent& world, const scene::MeshComponent& component) {
-            const auto id = component.mesh;
-            if(!storage || storage != m_sourceStorage || !storage->IsValid(id) || id.index >= m_meshes.size())
+            auto id = component.mesh;
+            if(id.index >= m_renderScene->m_meshes.size())
             {
-                SPARK_LOG_ERROR("Entity {} references an invalid or unprepared Mesh {}", entity.id(), id.index);
+                SPARK_LOG_ERROR("Entity {} references an unloaded mesh {}", entity.id(), id.index);
                 return true;
             }
-            return !DrawMesh(cmd, *m_meshes[id.index], world.matrix);
+            const auto& mesh = *m_renderScene->m_meshes[id.index];
+            if(!cmd.BindVertexBuffer(0, mesh.GetVertexBuffer(), 0)
+               || !cmd.BindIndexBuffer(mesh.GetIndexBuffer(), 0, mesh.GetIndexType())
+               || !cmd.PushConstants(VK_SHADER_STAGE_VERTEX_BIT, 0, std::as_bytes(std::span{&world.matrix, 1})))
+                return true;
+            const auto& slots = storage.GetMesh(id).materials;
+            for(const auto& segment : mesh.GetSubMeshes())
+            {
+                if(unlit)
+                {
+                    // Slots and resource IDs were validated before publication and cannot change while loaded.
+                    const auto      material = slots.empty() ? scene::MaterialID{} : slots[segment.materialSlot];
+                    const auto*     gpu    = material.IsValid() ? &m_renderScene->m_materials[material.index] : nullptr;
+                    const glm::vec4 factor = gpu ? gpu->baseColorFactor : glm::vec4{1.f};
+                    if(!cmd.BindDescriptorSet(1, *(gpu ? gpu->set : m_defaultSet))
+                       || !cmd.PushConstants(VK_SHADER_STAGE_FRAGMENT_BIT, 64, std::as_bytes(std::span{&factor, 1})))
+                        return true;
+                }
+                if(!cmd.DrawIndexed(segment.indexCount, 1, segment.firstIndex, segment.vertexOffset, 0))
+                    return true;
+            }
+            return false;
         });
     return !failed;
 }
-
 }  // namespace spark::render

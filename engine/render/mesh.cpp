@@ -57,24 +57,18 @@ MeshHandle RenderSystem::CreateMesh(const MeshCreateInfo& info)
     return std::move(batch.front());
 }
 
-bool RenderSystem::PrepareResources(const scene::MeshStorage& storage)
+bool RenderSystem::UploadMeshes(const scene::MeshStorage& storage, std::vector<MeshHandle>& meshes)
 {
-    if(!m_device || m_failedStaging || (m_sourceStorage && m_sourceStorage != &storage)
-       || storage.GetMeshCount() < m_meshes.size())
-        return false;
-    m_sourceStorage = &storage;
-    if(m_meshes.size() == storage.GetMeshCount())
-        return true;
     constexpr uint64_t budget = 32ull * 1024 * 1024;
-    m_meshes.reserve(storage.GetMeshCount());
+    meshes.reserve(storage.GetMeshCount());
     std::vector<MeshCreateInfo> infos;
     std::vector<MeshHandle>     batch;
-    while(m_meshes.size() < storage.GetMeshCount())
+    while(meshes.size() < storage.GetMeshCount())
     {
         infos.clear();
         batch.clear();
         uint64_t bytes = 0;
-        for(auto i = uint32_t(m_meshes.size()); i < storage.GetMeshCount(); ++i)
+        for(auto i = uint32_t(meshes.size()); i < storage.GetMeshCount(); ++i)
         {
             const auto&    mesh = storage.GetMesh({i});
             const uint64_t size =
@@ -87,7 +81,7 @@ bool RenderSystem::PrepareResources(const scene::MeshStorage& storage)
         if(!UploadBatch(infos, batch))
             return false;
         for(auto& mesh : batch)
-            m_meshes.push_back(std::move(mesh));
+            meshes.push_back(std::move(mesh));
     }
     return true;
 }

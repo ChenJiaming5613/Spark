@@ -84,12 +84,13 @@ protected:
 
         auto projection = glm::perspectiveRH_ZO(glm::radians(50.f), float(extent.width) / float(extent.height), 0.1f, 100.f);
         projection[1][1] *= -1.f;
-        const render::RenderView view{projection * glm::lookAtRH(glm::vec3(0, 2.4f, 10), glm::vec3(0), glm::vec3(0, 1, 0))};
+        const render::RenderView view{projection * glm::lookAtRH(glm::vec3(0, 2.4f, 10), glm::vec3(0), glm::vec3(0, 1, 0)),
+                                      render::ShadingMode::VertexColor};
 
         auto cmd = device.AllocateCommandBuffer();
         if(!cmd || !cmd->BeginRenderPass(pass))
             return false;
-        const bool recorded = m_renderer.Render(*cmd, pass, m_scene, view);
+        const bool recorded = m_renderer.Render(*cmd, pass, view);
         cmd->EndRenderPass();
         return recorded && device.Submit(cmd);
     }
@@ -100,28 +101,27 @@ private:
         m_initializedDevice = &device;
         if(!m_renderer.Init(device))
             return false;
-        const auto cube = m_storage.AddMesh(MakeCube());
-        if(!cube.IsValid() || !m_renderer.PrepareResources(m_storage))
+        const auto cube = m_scene.GetMeshStorage().AddMesh(MakeCube());
+        if(!cube.IsValid())
             return false;
-        m_pivot = m_scene.CreateNode();
+        m_pivot = m_scene.CreateEntity();
         if(!m_pivot)
             return false;
 
         for(size_t i = 0; i < m_cubes.size(); ++i)
         {
             auto& node = m_cubes[i];
-            node       = m_scene.CreateNode(m_pivot);
+            node       = m_scene.CreateEntity(m_pivot);
             if(!node)
                 return false;
             node.get_mut<scene::TransformComponent>().translation.x = 2.35f * (static_cast<float>(i) - 1.f);
             node.set(scene::MeshComponent{cube});
         }
-        return true;
+        return m_renderer.LoadScene(m_scene);
     }
 
     rhi::Device*                 m_initializedDevice = nullptr;
-    scene::MeshStorage           m_storage;
-    scene::Scene                 m_scene{m_storage};
+    scene::Scene                 m_scene;
     render::RenderSystem         m_renderer;
     flecs::entity                m_pivot;
     std::array<flecs::entity, 3> m_cubes;

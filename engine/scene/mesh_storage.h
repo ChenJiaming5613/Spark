@@ -17,8 +17,10 @@ public:
     [[nodiscard]] const MeshData& GetMesh(MeshID id) const { return m_meshes.at(id.index); }
     [[nodiscard]] uint32_t        GetMeshCount() const { return static_cast<uint32_t>(m_meshes.size()); }
 
+    void ReleaseCpuData();
+
 private:
-    friend class SceneSystem;
+    friend class ResourceAppend;
     static bool           Validate(const MeshData& data);
     std::vector<MeshData> m_meshes;
 };

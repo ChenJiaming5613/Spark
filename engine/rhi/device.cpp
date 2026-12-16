@@ -349,8 +349,13 @@ ImageHandle Device::CreateImage(const ImageDesc& info)
 
 SamplerHandle Device::CreateSampler(const SamplerDesc& info)
 {
-    if(m_device == VK_NULL_HANDLE || info.minFilter != VK_FILTER_NEAREST || info.magFilter != VK_FILTER_NEAREST
-       || info.addressModeU != VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE || info.addressModeV != VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE)
+    const bool nearestClamp = info.minFilter == VK_FILTER_NEAREST && info.magFilter == VK_FILTER_NEAREST
+                              && info.addressModeU == VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE
+                              && info.addressModeV == VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    const bool linearRepeat = info.minFilter == VK_FILTER_LINEAR && info.magFilter == VK_FILTER_LINEAR
+                              && info.addressModeU == VK_SAMPLER_ADDRESS_MODE_REPEAT
+                              && info.addressModeV == VK_SAMPLER_ADDRESS_MODE_REPEAT;
+    if(m_device == VK_NULL_HANDLE || (!nearestClamp && !linearRepeat))
     {
         SPARK_LOG_ERROR("Invalid sampler request.");
         return {};

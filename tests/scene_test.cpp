@@ -8,10 +8,10 @@ TEST_CASE("The world owns entities and mixed hierarchy depth follows reparenting
 {
     Scene scene;
     auto  root     = scene.GetRoot();
-    auto  ordinary = scene.CreateEntity();
+    auto  ordinary = scene.GetWorld().entity();
     CHECK_FALSE(ordinary.has<TransformComponent>());
     auto make = [&](flecs::entity parent, float x) {
-        auto e = scene.CreateNode(parent);
+        auto e = scene.CreateEntity(parent);
         REQUIRE(e.is_alive());
         e.get_mut<TransformComponent>().translation.x = x;
         return e;
@@ -30,7 +30,7 @@ TEST_CASE("The world owns entities and mixed hierarchy depth follows reparenting
     check(6);
     CHECK(scene.SetParent(c, b));
     check(15);
-    REQUIRE(scene.DestroyNode(a));
+    REQUIRE(scene.DestroyEntity(a));
     check(15);
     REQUIRE(scene.SetParent(c, root));
     CHECK_FALSE(c.has<flecs::Parent>());
@@ -38,10 +38,10 @@ TEST_CASE("The world owns entities and mixed hierarchy depth follows reparenting
     REQUIRE(scene.SetParent(c, b));
     CHECK(c.has<flecs::Parent>());
     check(15);
-    REQUIRE(scene.DestroyNode(b));
+    REQUIRE(scene.DestroyEntity(b));
     CHECK_FALSE(d.is_alive());
     CHECK_FALSE(c.is_alive());
-    CHECK_FALSE(scene.DestroyNode(b));
+    CHECK_FALSE(scene.DestroyEntity(b));
     CHECK(ordinary.is_alive());
 }
 
@@ -49,19 +49,19 @@ TEST_CASE("Hierarchy edits reject invalid paths without changing existing links"
 {
     Scene s, other;
     auto  root  = s.GetRoot();
-    auto  a     = s.CreateNode();
-    auto  b     = s.CreateNode(a);
-    auto  stale = s.CreateNode();
-    REQUIRE(s.DestroyNode(stale));
-    auto ordinary = s.CreateEntity();
+    auto  a     = s.CreateEntity();
+    auto  b     = s.CreateEntity(a);
+    auto  stale = s.CreateEntity();
+    REQUIRE(s.DestroyEntity(stale));
+    auto ordinary = s.GetWorld().entity();
     CHECK_FALSE(s.SetParent(a, b));
     CHECK_FALSE(s.SetParent(root, a));
-    CHECK_FALSE(s.DestroyNode(root));
-    CHECK_FALSE(s.DestroyNode(other.GetRoot()));
-    CHECK_FALSE(s.DestroyNode(ordinary));
+    CHECK_FALSE(s.DestroyEntity(root));
+    CHECK_FALSE(s.DestroyEntity(other.GetRoot()));
+    CHECK_FALSE(s.DestroyEntity(ordinary));
     for(auto invalid : {flecs::entity{}, stale, other.GetRoot(), ordinary})
     {
-        CHECK_FALSE(s.CreateNode(invalid));
+        CHECK_FALSE(s.CreateEntity(invalid));
         CHECK_FALSE(s.SetParent(a, invalid));
     }
     CHECK_FALSE(s.SetParent(a, a));

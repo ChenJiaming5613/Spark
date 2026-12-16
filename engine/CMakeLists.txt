@@ -138,3 +138,28 @@ function(add_spark_shaders target)
         endforeach ()
     endif ()
 endfunction()
+
+# Stage only the resources declared by this sample. Configuration stays asset-independent.
+function(add_spark_assets target)
+    if (ANDROID)
+        set(destination "${PROJECT_SOURCE_DIR}/android/app/build/generated/${target}_assets/assets")
+    else ()
+        set(destination "$<TARGET_FILE_DIR:${target}>/assets")
+    endif ()
+    foreach (path IN LISTS ARGN)
+        if (IS_ABSOLUTE "${path}" OR path MATCHES "(^|/)\\.\\.(/|$)" OR path MATCHES "[:\\\\]" OR path STREQUAL "")
+            message(FATAL_ERROR "Invalid asset path: ${path}")
+        endif ()
+        cmake_path(NORMAL_PATH path)
+        if (path STREQUAL ".")
+            message(FATAL_ERROR "Select a file or subdirectory under assets")
+        endif ()
+        string(MD5 key "${path}")
+        add_custom_target(${target}_asset_${key}
+            COMMAND "${CMAKE_COMMAND}" "-Droot=${PROJECT_SOURCE_DIR}/assets"
+                    "-Dpath=${path}" "-Ddestination=${destination}"
+                    -P "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/copy_asset.cmake"
+            VERBATIM)
+        add_dependencies(${target} ${target}_asset_${key})
+    endforeach ()
+endfunction()

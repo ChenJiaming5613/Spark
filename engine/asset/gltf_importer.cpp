@@ -2,6 +2,14 @@
 #include "base/log.h"
 
 #include "utils/file.h"
+#include "scene/resource_append.h"
+
+#define STBI_ONLY_PNG
+#define STBI_ONLY_JPEG
+#define STBI_NO_STDIO
+#define STB_IMAGE_STATIC
+#define STB_IMAGE_IMPLEMENTATION
+#include <stb_image.h>
 
 #include <algorithm>
 #include <climits>
@@ -10,6 +18,7 @@
 #include <memory>
 #include <optional>
 #include <string_view>
+#include <unordered_map>
 #include <utility>
 
 #include <glm/gtc/quaternion.hpp>
@@ -436,13 +445,183 @@ bool ReadTransform(const cgltf_node& node, scene::TransformComponent& local)
     return true;
 }
 
+struct ImportedNode
+{
+    scene::TransformComponent local{};
+    uint32_t                  parent = scene::InvalidIndex;
+    uint32_t                  mesh   = scene::InvalidIndex;
+};
+
+bool ReadImage(const char* path, const cgltf_image& image, scene::TextureData& out)
+{
+    std::vector<uint8_t> bytes;
+    const uint8_t*       encoded = nullptr;
+    size_t               size    = 0;
+    if(image.buffer_view)
+    {
+        // ValidRanges has checked every view against the actual loaded buffer.
+        const auto& v = *image.buffer_view;
+        if(image.uri || !v.buffer->data || !v.size)
+            return false;
+        encoded = static_cast<const uint8_t*>(v.buffer->data) + v.offset;
+        size    = v.size;
+    }
+    else
+    {
+        if(!image.uri)
+            return false;
+        auto uri = DecodeUri(image.uri);
+        if(!uri)
+            return false;
+        if(uri->starts_with("data:"))
+        {
+            auto decoded = DataUriBytes(*uri, "image/png");
+            if(!decoded)
+                decoded = DataUriBytes(*uri, "image/jpeg");
+            if(!decoded)
+                return false;
+            bytes = std::move(*decoded);
+        }
+        else
+        {
+            auto resolved = ResolveUri(path, *uri);
+            if(!resolved || !utils::ReadFile(resolved->c_str(), bytes))
+                return false;
+        }
+        encoded = bytes.data();
+        size    = bytes.size();
+    }
+    if(!size || size > INT_MAX)
+        return false;
+    int                                                  w = 0, h = 0;
+    std::unique_ptr<stbi_uc, decltype(&stbi_image_free)> pixels(
+        stbi_load_from_memory(encoded, int(size), &w, &h, nullptr, STBI_rgb_alpha), stbi_image_free);
+    if(!pixels || w <= 0 || h <= 0 || size_t(w) > SIZE_MAX / 4 / h)
+        return false;
+    out.width  = uint32_t(w);
+    out.height = uint32_t(h);
+    out.pixels.assign(pixels.get(), pixels.get() + size_t(w) * h * 4);
+    if(image.name)
+        out.name = image.name;
+    return true;
+}
+
+// IDs here are local to this import until Publish remaps them into the destination.
+struct ImportData
+{
+    std::vector<ImportedNode>                                    nodes;
+    std::vector<scene::MeshData>                                 meshes;
+    std::vector<scene::TextureData>                              textures;
+    std::vector<scene::MaterialData>                             materials;
+    std::unordered_map<const cgltf_image*, scene::TextureID>     images;
+    std::unordered_map<const cgltf_material*, scene::MaterialID> mappedMaterials;
+
+
+    bool ReadBaseColor(const char* path, const cgltf_material& src, scene::MaterialData& material)
+    {
+        if(src.name)
+            material.name = src.name;
+        if(!src.has_pbr_metallic_roughness)
+            return true;
+
+        const auto& pbr = src.pbr_metallic_roughness;
+        for(int i = 0; i < 4; ++i)
+            material.baseColorFactor[i] = pbr.base_color_factor[i];
+        const auto& view = pbr.base_color_texture;
+        if(!view.texture)
+            return true;
+
+        const auto* image = view.texture->image;
+        if(!image || view.texcoord != 0 || (view.has_transform && view.transform.has_texcoord && view.transform.texcoord != 0))
+        {
+            SPARK_LOG_ERROR("Missing image or unsupported UV set for material '{}'", material.name);
+            return false;
+        }
+        auto [entry, fresh] = images.try_emplace(image, scene::TextureID{uint32_t(textures.size())});
+        if(fresh && !ReadImage(path, *image, textures.emplace_back()))
+        {
+            SPARK_LOG_ERROR("Cannot decode Base Color image {} for '{}'", entry->second.index, material.name);
+            return false;
+        }
+        material.baseColorTexture = entry->second;
+        return true;
+    }
+
+    bool ReadMaterial(const char* path, const cgltf_material* src, scene::MeshData& mesh)
+    {
+        scene::MaterialID id;
+        if(src)
+        {
+            auto [it, added] = mappedMaterials.try_emplace(src, scene::MaterialID{uint32_t(materials.size())});
+            id               = it->second;
+            if(added && !ReadBaseColor(path, *src, materials.emplace_back()))
+                return false;
+        }
+        auto slot                          = std::find(mesh.materials.begin(), mesh.materials.end(), id);
+        mesh.subMeshes.back().materialSlot = uint32_t(slot - mesh.materials.begin());
+        if(slot == mesh.materials.end())
+            mesh.materials.push_back(id);
+        return true;
+    }
+
+    flecs::entity Publish(scene::Scene& dest)
+    {
+        auto& textureStorage  = dest.GetTextureStorage();
+        auto& materialStorage = dest.GetMaterialStorage();
+        auto& meshStorage     = dest.GetMeshStorage();
+        if(textures.size() > scene::InvalidIndex - textureStorage.GetTextureCount()
+           || materials.size() > scene::InvalidIndex - materialStorage.GetMaterialCount()
+           || meshes.size() > scene::InvalidIndex - meshStorage.GetMeshCount())
+            return {};
+        scene::ResourceAppend          append(dest);
+        std::vector<scene::TextureID>  textureIDs;
+        std::vector<scene::MaterialID> materialIDs;
+        std::vector<scene::MeshID>     meshIDs;
+        for(auto& t : textures)
+            if(!textureIDs.emplace_back(textureStorage.AddTexture(std::move(t))).IsValid())
+                return {};
+        for(auto& m : materials)
+        {
+            if(m.baseColorTexture.IsValid())
+                m.baseColorTexture = textureIDs[m.baseColorTexture.index];
+            if(!materialIDs.emplace_back(materialStorage.AddMaterial(std::move(m))).IsValid())
+                return {};
+        }
+        for(auto& mesh : meshes)
+        {
+            for(auto& id : mesh.materials)
+                if(id.IsValid())
+                    id = materialIDs[id.index];
+            if(!meshIDs.emplace_back(meshStorage.AddMesh(std::move(mesh))).IsValid())
+                return {};
+        }
+        std::vector<flecs::entity> entities;
+        entities.reserve(nodes.size());
+        auto root = append.CreateRoot();
+        if(!root)
+            return {};
+        for(const auto& node : nodes)
+        {
+            auto e = dest.CreateEntity(node.parent == scene::InvalidIndex ? root : entities[node.parent]);
+            if(!e)
+                return {};
+            e.set(node.local);
+            if(node.mesh != scene::InvalidIndex)
+                e.set(scene::MeshComponent{meshIDs[node.mesh]});
+            entities.push_back(e);
+        }
+        append.Commit();
+        return root;
+    }
+};
+
 }  // namespace
 
-bool ImportGLTF(const char* path, scene::PrefabData& output, const GLTFImportOptions& options)
+flecs::entity ImportGLTF(scene::Scene& destination, const char* path, const GLTFImportOptions& options)
 {
-    auto fail = [&](const char* reason) {
+    auto fail = [&](const char* reason) -> flecs::entity {
         SPARK_LOG_ERROR("glTF '{}': {}", path ? path : "", reason);
-        return false;
+        return {};
     };
     std::vector<uint8_t>              file;
     std::vector<std::vector<uint8_t>> buffers;
@@ -464,7 +643,10 @@ bool ImportGLTF(const char* path, scene::PrefabData& output, const GLTFImportOpt
     const auto& selected = options.sceneIndex != scene::InvalidIndex ? data->scenes[options.sceneIndex] :
                                                                        (data->scene ? *data->scene : data->scenes[0]);
 
-    scene::PrefabData                                   result;
+    if(data->nodes_count > scene::InvalidIndex || data->meshes_count > scene::InvalidIndex
+       || data->materials_count > scene::InvalidIndex || data->images_count > scene::InvalidIndex)
+        return fail("resource count overflow");
+    ImportData                                          result;
     std::vector<uint32_t>                               remap(data->meshes_count, scene::InvalidIndex);
     std::vector<bool>                                   seen(data->nodes_count);
     std::vector<std::pair<const cgltf_node*, uint32_t>> stack;
@@ -474,17 +656,16 @@ bool ImportGLTF(const char* path, scene::PrefabData& output, const GLTFImportOpt
     {
         const auto [node, parent] = stack.back();
         stack.pop_back();
-        const size_t          index = node - data->nodes;
-        scene::PrefabNodeData desc;
+        const size_t index = node - data->nodes;
+        ImportedNode desc;
         if(seen[index] || node->skin || node->weights_count || !ReadTransform(*node, desc.local))
         {
             SPARK_LOG_ERROR("glTF '{}': invalid or unsupported node {}", path, index);
-            return false;
+            return {};
         }
         seen[index] = true;
         desc.parent = parent;
-        if(node->name)
-            desc.name = node->name;
+
         if(node->mesh)
         {
             const auto&  mesh   = *node->mesh;
@@ -499,10 +680,10 @@ bool ImportGLTF(const char* path, scene::PrefabData& output, const GLTFImportOpt
                 if(mesh.name)
                     dest.name = mesh.name;
                 for(size_t i = 0; i < mesh.primitives_count; ++i)
-                    if(!AppendPrimitive(mesh.primitives[i], dest))
+                    if(!AppendPrimitive(mesh.primitives[i], dest) || !result.ReadMaterial(path, mesh.primitives[i].material, dest))
                     {
                         SPARK_LOG_ERROR("glTF '{}': invalid node {}, mesh {}, primitive {}", path, index, id, i);
-                        return false;
+                        return {};
                     }
             }
             desc.mesh = mapped;
@@ -512,8 +693,10 @@ bool ImportGLTF(const char* path, scene::PrefabData& output, const GLTFImportOpt
         for(size_t i = node->children_count; i > 0; --i)
             stack.emplace_back(node->children[i - 1], current);
     }
-    output = std::move(result);
-    return true;
+    auto root = result.Publish(destination);
+    if(!root)
+        return fail("failed to commit resources");
+    return root;
 }
 
 }  // namespace spark::asset

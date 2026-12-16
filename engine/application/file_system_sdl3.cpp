@@ -29,21 +29,23 @@ FileSystemSDL3::FileSystemSDL3()
 
 bool FileSystemSDL3::ReadFile(const char* path, std::vector<uint8_t>& outBytes)
 {
-    std::string resolved(path);
+    if(!path || !*path)
+        return false;
 #ifndef __ANDROID__
     if(!m_hasBasePath)
     {
         SPARK_LOG_ERROR("Cannot resolve '{}' without an application base path.", path);
         return false;
     }
-    resolved = m_basePath + path;
 #endif
 
     const auto closeIO = [](SDL_IOStream* io) {
         if(io != nullptr)
             SDL_CloseIO(io);
     };
-    std::unique_ptr<SDL_IOStream, decltype(closeIO)> io(SDL_IOFromFile(resolved.c_str(), "rb"), closeIO);
+    std::unique_ptr<SDL_IOStream, decltype(closeIO)> io(SDL_IOFromFile((m_basePath + path).c_str(), "rb"), closeIO);
+    if(!io)
+        io.reset(SDL_IOFromFile((m_basePath + "assets/" + path).c_str(), "rb"));
     if(!io)
     {
         SPARK_LOG_ERROR("Failed to open file '{}': {}", path, SDL_GetError());

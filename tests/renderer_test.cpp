@@ -141,30 +141,37 @@ TEST_CASE("RenderSystem records the scene query directly with frame-local descri
     fixture.BeginFrame();
 
     auto       cmd   = fixture.BeginDraw();
-    const bool empty = fixture.renderer.Render(*cmd, fixture.pass, fixture.scene, {});
+    const bool empty = fixture.renderer.Render(*cmd, fixture.pass, {});
     cmd->EndRenderPass();
     REQUIRE(empty);
     CHECK(trace.draws.empty());
     fixture.Finish(cmd);
 
     fixture.BeginFrame();
-    const auto shared = fixture.AddTriangle();
-    REQUIRE(fixture.renderer.PrepareResources(fixture.storage));
-    auto first                                                = fixture.scene.CreateNode();
-    auto second                                               = fixture.scene.CreateNode();
+    const auto                        shared = fixture.AddTriangle();
+    constexpr std::array<uint32_t, 6> indices{0, 1, 2, 1, 2, 3};
+    constexpr std::array              segments{render::SubMesh{0, 3, 0, 4}, render::SubMesh{3, 3, -1, 7}};
+    const auto multi = fixture.storage.AddMesh({"multi",
+                                                {fixture.vertices.begin(), fixture.vertices.end()},
+                                                {indices.begin(), indices.end()},
+                                                {segments.begin(), segments.end()}});
+    REQUIRE(multi.IsValid());
+    REQUIRE(fixture.renderer.LoadScene(fixture.scene));
+    auto first                                                = fixture.scene.CreateEntity();
+    auto second                                               = fixture.scene.CreateEntity();
     second.get_mut<scene::TransformComponent>().translation.x = 0.25f;
     first.set(scene::MeshComponent{shared});
-    fixture.scene.CreateNode().set(scene::MeshComponent{shared});
+    fixture.scene.CreateEntity().set(scene::MeshComponent{shared});
     second.set(scene::MeshComponent{shared});
-    auto branch = fixture.scene.CreateNode();
-    fixture.scene.CreateNode(branch).set(scene::MeshComponent{shared});
-    REQUIRE(fixture.scene.DestroyNode(branch));
-    REQUIRE(fixture.scene.CreateNode());
+    auto branch = fixture.scene.CreateEntity();
+    fixture.scene.CreateEntity(branch).set(scene::MeshComponent{shared});
+    REQUIRE(fixture.scene.DestroyEntity(branch));
+    REQUIRE(fixture.scene.CreateEntity());
 
     fixture.scene.UpdateTransforms();
     cmd                   = fixture.BeginDraw();
-    const bool sharedDraw = fixture.renderer.Render(*cmd, fixture.pass, fixture.scene, {});
-    CHECK_FALSE(fixture.renderer.Render(*cmd, fixture.pass, fixture.scene, {}));
+    const bool sharedDraw = fixture.renderer.Render(*cmd, fixture.pass, {});
+    CHECK_FALSE(fixture.renderer.Render(*cmd, fixture.pass, {}));
     cmd->EndRenderPass();
     REQUIRE(sharedDraw);
     fixture.Finish(cmd);
@@ -183,16 +190,9 @@ TEST_CASE("RenderSystem records the scene query directly with frame-local descri
     CHECK(translated == 1);
 
     fixture.BeginFrame();
-    constexpr std::array<uint32_t, 6> indices{0, 1, 2, 1, 2, 3};
-    constexpr std::array              segments{render::SubMesh{0, 3, 0, 4}, render::SubMesh{3, 3, -1, 7}};
-    const auto multi = fixture.storage.AddMesh({"multi",
-                                                {fixture.vertices.begin(), fixture.vertices.end()},
-                                                {indices.begin(), indices.end()},
-                                                {segments.begin(), segments.end()}});
-    REQUIRE(multi.IsValid());
-    REQUIRE(fixture.renderer.PrepareResources(fixture.storage));
-    fixture.scene.CreateNode(second).set(scene::MeshComponent{multi});
-    fixture.scene.CreateNode().set(scene::MeshComponent{shared});
+    REQUIRE(fixture.renderer.LoadScene(fixture.scene));
+    fixture.scene.CreateEntity(second).set(scene::MeshComponent{multi});
+    fixture.scene.CreateEntity().set(scene::MeshComponent{shared});
     fixture.scene.UpdateTransforms();
 
     for(uint32_t frame = 0; frame < 2 * fixture.device.GetFrameContextCount() + 1; ++frame)
@@ -201,7 +201,7 @@ TEST_CASE("RenderSystem records the scene query directly with frame-local descri
             fixture.BeginFrame();
         trace.draws.clear();
         cmd                 = fixture.BeginDraw();
-        const bool rendered = fixture.renderer.Render(*cmd, fixture.pass, fixture.scene, {});
+        const bool rendered = fixture.renderer.Render(*cmd, fixture.pass, {});
         cmd->EndRenderPass();
         REQUIRE(rendered);
         fixture.Finish(cmd);
@@ -228,27 +228,27 @@ TEST_CASE("RenderSystem records the scene query directly with frame-local descri
 
 TEST_CASE("RenderSystem rejects invalid matching components before frame submission", "[renderer][vulkan]")
 {
-    scene::MeshStorage  other;
+
     test::RenderFixture fixture;
     REQUIRE(fixture.renderer.Init(fixture.device));
     fixture.BeginFrame();
     auto mesh = fixture.AddTriangle();
     SECTION("invalid index")
     {
-        REQUIRE(fixture.renderer.PrepareResources(fixture.storage));
+        REQUIRE(fixture.renderer.LoadScene(fixture.scene));
         mesh = {};
     }
-    SECTION("missing upload") {}
-    SECTION("foreign storage")
+
+    SECTION("nonexistent mesh")
     {
-        REQUIRE(fixture.renderer.PrepareResources(other));
-        CHECK_FALSE(fixture.renderer.PrepareResources(fixture.storage));
+        REQUIRE(fixture.renderer.LoadScene(fixture.scene));
+        mesh.index = 1;
     }
-    fixture.scene.CreateNode().set(scene::MeshComponent{mesh});
+    fixture.scene.CreateEntity().set(scene::MeshComponent{mesh});
     fixture.scene.UpdateTransforms();
     DrawTrace  trace;
     auto       cmd      = fixture.BeginDraw();
-    const bool rendered = fixture.renderer.Render(*cmd, fixture.pass, fixture.scene, {});
+    const bool rendered = fixture.renderer.Render(*cmd, fixture.pass, {});
     cmd->EndRenderPass();
     CHECK_FALSE(rendered);
     CHECK(trace.draws.empty());
@@ -276,7 +276,7 @@ TEST_CASE("RenderSystem initialization and upload failures leave teardown safe",
             FailUploadSubmit fail;
             fixture.AddTriangle();
             fixture.AddTriangle();
-            CHECK_FALSE(fixture.renderer.PrepareResources(fixture.storage));
+            CHECK_FALSE(fixture.renderer.LoadScene(fixture.scene));
         }
         CHECK_FALSE(fixture.renderer.CreateMesh({fixture.vertices, fixture.triangle, {}}));
     }
@@ -288,7 +288,7 @@ TEST_CASE("RenderSystem initialization and upload failures leave teardown safe",
             FailUploadWait fail;
             fixture.AddTriangle();
             fixture.AddTriangle();
-            CHECK_FALSE(fixture.renderer.PrepareResources(fixture.storage));
+            CHECK_FALSE(fixture.renderer.LoadScene(fixture.scene));
         }
         CHECK_FALSE(fixture.renderer.CreateMesh({fixture.vertices, fixture.triangle, {}}));
     }
@@ -304,12 +304,8 @@ TEST_CASE("Two imported trees share one GPU mesh across shading modes", "[render
         asset::test::Files            files;
         asset::test::ScopedFileSystem scope(&files);
         files.AddPair();
-        scene::PrefabData data;
-        REQUIRE(asset::ImportGLTF("models/pair.gltf", data, {0}));
-        scene::Prefab prefab;
-        REQUIRE(system.RegisterPrefab(std::move(data), prefab));
-        first  = s->Instantiate(prefab);
-        second = s->Instantiate(prefab);
+        first  = asset::ImportGLTF(*s, "models/pair.gltf", {0});
+        second = s->CloneEntity(first);
     }
     REQUIRE(first);
     REQUIRE(second);
@@ -320,21 +316,23 @@ TEST_CASE("Two imported trees share one GPU mesh across shading modes", "[render
     {
         fixture.BeginFrame();
         if(frame == 0)
-            REQUIRE(fixture.renderer.PrepareResources(system.GetMeshStorage()));
+            REQUIRE(fixture.renderer.LoadScene(*s));
         else
         {
             FailUploadSubmit rejectUnexpectedUpload;
-            REQUIRE(fixture.renderer.PrepareResources(system.GetMeshStorage()));
+            REQUIRE(fixture.renderer.LoadScene(*s));
         }
+        if(frame == 0)
+            s->ReleaseCpuData();
         if(frame == 1)
-            REQUIRE(s->DestroyNode(first));
+            REQUIRE(s->DestroyEntity(first));
         s->UpdateTransforms();
         trace.draws.clear();
         auto               cmd = fixture.BeginDraw();
         render::RenderView view{};
         if(frame == 1)
             view.shadingMode = render::ShadingMode::WorldNormal;
-        auto recorded = fixture.renderer.Render(*cmd, fixture.pass, *s, view);
+        auto recorded = fixture.renderer.Render(*cmd, fixture.pass, view);
         cmd->EndRenderPass();
         REQUIRE(recorded);
         fixture.Finish(cmd);
@@ -384,41 +382,45 @@ TEST_CASE("Resource preparation submits and waits once per nonempty batch", "[re
     REQUIRE(fixture.renderer.Init(fixture.device));
     fixture.BeginFrame();
     UploadTrace trace;
-    REQUIRE(fixture.renderer.PrepareResources(fixture.storage));
+    REQUIRE(fixture.renderer.LoadScene(fixture.scene));
     CHECK(trace.submits == 0);
+    REQUIRE(fixture.renderer.UnloadScene());
     fixture.AddTriangle();
     fixture.AddTriangle();
-    REQUIRE(fixture.renderer.PrepareResources(fixture.storage));
-    REQUIRE(fixture.renderer.PrepareResources(fixture.storage));
-    CHECK(trace.submits == 1);
-    CHECK(trace.waits == 1);
-    fixture.AddTriangle();
-    REQUIRE(fixture.renderer.PrepareResources(fixture.storage));
+    REQUIRE(fixture.renderer.LoadScene(fixture.scene));
+    REQUIRE(fixture.renderer.LoadScene(fixture.scene));
+    // A single geometry batch plus the one-time global fallback texture.
     CHECK(trace.submits == 2);
     CHECK(trace.waits == 2);
+    REQUIRE(fixture.renderer.UnloadScene());
+    fixture.AddTriangle();
+    REQUIRE(fixture.renderer.LoadScene(fixture.scene));
+    CHECK(trace.submits == 3);
+    CHECK(trace.waits == 3);
 }
 
 TEST_CASE("World normals survive mirrors and nonuniform scale in the actual fragment output", "[renderer][vulkan]")
 {
     test::RenderFixture fixture;
     REQUIRE(fixture.renderer.Init(fixture.device));
-    auto node = fixture.scene.CreateNode();
+    auto node = fixture.scene.CreateEntity();
     REQUIRE(node);
     auto check = [&](glm::vec3 normal, glm::vec3 scale, glm::vec3 expected) {
         fixture.BeginFrame();
+        REQUIRE(fixture.renderer.UnloadScene());
         scene::MeshData data{"normal", {fixture.vertices.begin(), fixture.vertices.end()}, {0, 1, 2}, {}};
         for(auto& v : data.vertices)
             v.normal = glm::normalize(normal);
         const auto id = fixture.storage.AddMesh(std::move(data));
         REQUIRE(id.IsValid());
-        REQUIRE(fixture.renderer.PrepareResources(fixture.storage));
+        REQUIRE(fixture.renderer.LoadScene(fixture.scene));
         node.set(scene::MeshComponent{id});
         node.get_mut<scene::TransformComponent>().scale = scale;
         fixture.scene.UpdateTransforms();
         auto               cmd = fixture.BeginDraw();
         render::RenderView view{};
         view.shadingMode = render::ShadingMode::WorldNormal;
-        const auto ok    = fixture.renderer.Render(*cmd, fixture.pass, fixture.scene, view);
+        const auto ok    = fixture.renderer.Render(*cmd, fixture.pass, view);
         cmd->EndRenderPass();
         REQUIRE(ok);
         REQUIRE(fixture.device.Submit(cmd));
@@ -437,4 +439,87 @@ TEST_CASE("World normals survive mirrors and nonuniform scale in the actual frag
     check({1, 0, 0}, {-1, 1, 1}, {-1, 0, 0});
     check({1, 1, 0}, {2, 1, 1}, glm::normalize(glm::vec3(0.5f, 1, 0)));
     check({1, 0, 0}, {1, 1, 0}, {0, 1, 0});
+}
+
+TEST_CASE("Loading checks CPU data before switching GPU worlds", "[renderer][vulkan]")
+{
+    scene::Scene        other;
+    test::RenderFixture f;
+    REQUIRE(f.renderer.Init(f.device));
+    f.BeginFrame();
+    f.AddTriangle();
+    REQUIRE(f.renderer.LoadScene(f.scene));
+    REQUIRE(f.renderer.LoadScene(other));
+    CHECK(f.renderer.GetLoadedScene() == &other);
+    REQUIRE(f.renderer.LoadScene(f.scene));
+    f.scene.ReleaseCpuData();
+    REQUIRE(f.renderer.LoadScene(f.scene));
+    REQUIRE(f.renderer.LoadScene(other));
+    CHECK_FALSE(f.renderer.LoadScene(f.scene));
+    CHECK(f.renderer.GetLoadedScene() == &other);
+    REQUIRE(f.renderer.UnloadScene());
+    REQUIRE(f.renderer.UnloadScene());
+    CHECK_FALSE(f.renderer.GetLoadedScene());
+}
+
+TEST_CASE("Unlit multiplies linear factor and vertex color per slot before display encoding", "[renderer][vulkan]")
+{
+    VkFormat format = VK_FORMAT_R8G8B8A8_UNORM;
+    SECTION("shader encodes UNORM backbuffer") {}
+    SECTION("hardware encodes sRGB backbuffer")
+    {
+        format = VK_FORMAT_R8G8B8A8_SRGB;
+    }
+    test::RenderFixture f(format);
+    REQUIRE(f.renderer.Init(f.device));
+    f.BeginFrame();
+    auto            tex       = f.scene.GetTextureStorage().AddTexture({"red", 1, 1, {128, 0, 0, 255}});
+    auto&           materials = f.scene.GetMaterialStorage();
+    auto            left      = materials.AddMaterial({"red", glm::vec4(.5f), tex});
+    auto            right     = materials.AddMaterial({"green", {0, .5f, 0, 1}, {}});
+    scene::MeshData data;
+    for(float shift : {-.5f, .5f})
+    {
+        for(auto v : f.vertices)
+        {
+            v.position.x += shift;
+            v.color = glm::vec4(.5f);
+            data.vertices.push_back(v);
+        }
+    }
+    data.indices   = {0, 1, 2, 0, 1, 2};
+    data.subMeshes = {{0, 3, 0, 1}, {3, 3, 3, 0}};
+    data.materials = {right, left};
+    auto id        = f.storage.AddMesh(std::move(data));
+    REQUIRE(id.IsValid());
+    f.scene.CreateEntity().set(scene::MeshComponent{id});
+    f.scene.UpdateTransforms();
+    REQUIRE(f.renderer.LoadScene(f.scene));
+    f.scene.ReleaseCpuData();
+    auto cmd = f.BeginDraw();
+    REQUIRE(f.renderer.Render(*cmd, f.pass, {}));
+    cmd->EndRenderPass();
+    REQUIRE(f.device.Submit(cmd));
+    rhi::CapturedFrame frame;
+    REQUIRE(f.device.EndOffscreenFrame(&frame));
+    auto sample = [&](size_t x, size_t c) {
+        return int(std::to_integer<uint8_t>(frame.bytes.at(frame.height / 2 * frame.rowPitch + x * 4 + c)));
+    };
+    // sRGB(0.25 * linear(128/255)) ~= 66/255, sRGB(0.25) ~= 137/255.
+    CHECK(std::abs(sample(frame.width / 4, 0) - 66) <= 1);
+    CHECK(sample(frame.width / 4, 1) == 0);
+    CHECK(sample(3 * frame.width / 4, 0) == 0);
+    CHECK(std::abs(sample(3 * frame.width / 4, 1) - 137) <= 1);
+    CHECK(sample(frame.width / 4, 3) == 255);
+}
+
+TEST_CASE("Failed texture upload cannot publish a partial scene", "[renderer][vulkan]")
+{
+    test::RenderFixture f;
+    REQUIRE(f.renderer.Init(f.device));
+    f.BeginFrame();
+    REQUIRE(f.scene.GetTextureStorage().AddTexture({"unused", 1, 1, {0, 0, 0, 255}}).IsValid());
+    FailUploadWait fail;
+    CHECK_FALSE(f.renderer.LoadScene(f.scene));
+    CHECK_FALSE(f.renderer.GetLoadedScene());
 }

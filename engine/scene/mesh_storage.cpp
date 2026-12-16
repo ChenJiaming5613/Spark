@@ -15,7 +15,8 @@ bool MeshStorage::Validate(const MeshData& data)
                 return false;
 
     auto valid = [&](const SubMesh& s) {
-        if(!s.indexCount || s.indexCount % 3 || s.firstIndex > data.indices.size() || s.indexCount > data.indices.size() - s.firstIndex)
+        if((!data.materials.empty() && s.materialSlot >= data.materials.size()) || !s.indexCount || s.indexCount % 3
+           || s.firstIndex > data.indices.size() || s.indexCount > data.indices.size() - s.firstIndex)
             return false;
         for(uint32_t i = 0; i < s.indexCount; ++i)
         {
@@ -38,8 +39,18 @@ MeshID MeshStorage::AddMesh(MeshData data)
     const auto index = GetMeshCount();
     if(index == InvalidIndex || !Validate(data))
         return {};
+    data.vertexCount = static_cast<uint32_t>(data.vertices.size());
+    data.indexCount  = static_cast<uint32_t>(data.indices.size());
     m_meshes.push_back(std::move(data));
     return {index};
 }
 
+void MeshStorage::ReleaseCpuData()
+{
+    for(auto& mesh : m_meshes)
+    {
+        std::vector<Vertex>{}.swap(mesh.vertices);
+        std::vector<uint32_t>{}.swap(mesh.indices);
+    }
+}
 }  // namespace spark::scene

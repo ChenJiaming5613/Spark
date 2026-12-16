@@ -347,6 +347,8 @@ TEST_CASE("RHI image and sampler requests reject invalid descriptions", "[rhi][r
 
     samplerInfo = {};
     REQUIRE(device.CreateSampler(samplerInfo));
+    REQUIRE(device.CreateSampler({VK_FILTER_LINEAR, VK_FILTER_LINEAR, VK_SAMPLER_ADDRESS_MODE_REPEAT,
+                                  VK_SAMPLER_ADDRESS_MODE_REPEAT}));
 }
 
 TEST_CASE("RHI image creation follows requested usage features", "[rhi][resource]")

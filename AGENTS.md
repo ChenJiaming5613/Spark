@@ -31,14 +31,14 @@
 | `engine/utils` · `spark_utils` | 文件系统、事件、帧时钟、JSON 与 PNG 工具。可使用 Base，不依赖 RHI 或 Application。 |
 | `engine/rhi` · `spark_rhi` | Vulkan Context、Device、队列、命令录制、同步、资源和 WSI。不依赖上层场景、渲染策略或应用。 |
 | `engine/application` | 窗口、事件、文件系统注册、应用生命周期和帧循环。 |
-| `engine/scene` · `spark_scene` | CPU 逻辑世界、共享几何、Flecs 层级、变换与 Prefab 实例化。可独立于图形设备运行。 |
-| `engine/asset` · `spark_asset` | 读取文件并转换为 Scene 定义的 CPU 数据。解析器是私有实现。不得创建运行时实体或 GPU 资源。 |
+| `engine/scene` · `spark_scene` | CPU 逻辑世界、场景独立资源、Flecs 层级、变换与实体克隆。可独立于图形设备运行。 |
+| `engine/asset` · `spark_asset` | 读取文件并转换为 Scene 定义的 CPU 数据。解析器是私有实现。通过 Scene 接口创建实体，不创建 GPU 资源。 |
 | `engine/render` · `spark_render` | 从 Scene 读取逻辑数据，通过 RHI 管理 GPU 资源、准备绘制数据并录制命令。不依赖 Asset 或具体文件格式。 |
 | `samples` | 组合模块，展示正常调用路径，验证阶段目标。 |
 | `third_party` / `android` | 第三方依赖与许可 / Android 工程、平台配置与资源打包。 |
 
 - Scene 是 Render 与未来 Physics 的公共底座。Scene 不依赖 Asset、Render、Physics、RHI 或 Vulkan。Asset 和 Render 都使用 Scene 的数据契约，二者互不依赖。未来 Physics 可独立读取几何和变换，本阶段不增加物理接口。
-- 共享 CPU 数据在 Scene 定义一次。Asset 可以只依赖 Scene 的纯数据头。检查聚合 target 的传递依赖，避免让所有应用被动链接导入器。
+- 共享 CPU 数据在 Scene 定义一次。Asset 可调用 Scene 的资源与实体接口。检查聚合 target 的传递依赖，避免让所有应用被动链接导入器。
 - 用户直接操作 `flecs::entity`。所有自定义 ECS 组件以 Component 结尾。禁止再引入 Node 包装类、平行节点树和节点到实体的映射。
 - 顶层节点通过 ChildOf 挂到 Scene 根，更深节点使用 flecs::Parent。结构修改统一走 Scene 接口，在遍历外执行。普通逻辑实体不需要空间组件。
 - 每个空间实体都包含 TransformComponent 和 WorldTransformComponent。由应用在局部变换修改后显式调用 UpdateTransforms，按 Cascade 顺序更新。保持 Flecs 使用范围为实体、组件、层级与查询。
@@ -46,20 +46,18 @@
 
 ## 5. S08 阶段约定
 
-本节描述静态 glTF 导入与世界空间法线可视化的迁移目标。以下名称用于定位设计职责。实际实现状态以当前工作树为准，具体签名和验收以用户指定的设计稿为准。仅在处理该阶段任务时应用本节。
-
-1. **导入。** `asset::ImportGLTF` 通过 Spark 文件系统读取 glTF 或 GLB，输出自包含的 `scene::PrefabData`。保留所选场景的多根层级、局部变换和共享 Mesh。缺失法线时生成面法线。导入失败保留原输出。
-2. **注册。** `SceneSystem` 管理多个独立 World 和共享的 MeshStorage。RegisterPrefab 将 CPU 几何移入只追加的资源表，生成可重复实例化的 Prefab。区分文件局部索引与资源域内 MeshID。
-3. **实例化。** `Scene::Instantiate` 返回统一根 Entity，每个源节点创建一个空间实体。带几何的实体使用 `scene::MeshComponent` 保存 MeshID。销毁按当前层级递归处理，先前移出的子树继续存在。
-4. **准备与绘制。** `RenderSystem::PrepareResources` 按 MeshID 增量准备 GPU Mesh，共享几何只上传一次。批量提交，避免逐 Mesh 等待。RenderPass 内只消费已准备资源。缺失资源或资源域不匹配时明确失败。
-5. **显示。** 保留 S07 的顶点颜色路径。S08 用同一个模型创建两个实例，法线按世界矩阵线性部分的逆转置变换，处理非均匀缩放、镜像与退化情况。片元阶段重新归一化，线性颜色为 `0.5 * N + 0.5`。
-6. **范围。** 当前采用单线程场景更新、单视图和静态三角网格。暂缓材质、纹理、蒙皮、动画、多场景调度、动态卸载和 GPU Driven 实现。后续阶段由用户另行指定。
+1. **导入。** 通过 Spark 文件系统读取选中场景的静态三角形、局部变换与 Base Color。仅解码可达的 Base Color 图片。asset::ImportGLTF 直接向 Scene 追加资源与实体，返回合成根，失败保持原场景不变。
+2. **场景。** SceneSystem 管理多个独立 Scene 和活动指针。每个 Scene 拥有自己的 World 和 Mesh、Material、Texture 三个 Storage。CreateEntity 创建空间实体，纯 ECS 对象使用 GetWorld().entity()。CloneEntity 默认递归，复制局部变换和 MeshID。SetParent 保留局部变换，DestroyEntity 递归销毁当前子树。
+3. **资源。** SubMesh 通过 Mesh 内槽表引用 MaterialID，材质可引用 TextureID。上传时统一使用线性过滤和 Repeat。缺省材质使用白色因子，缺省纹理使用全局白纹理。所有资源 ID 都是当前 Scene 内的下标。
+4. **绘制。** 首帧开始后、录制绘制前调用 RenderSystem::LoadScene，全量同步上传。成功后可显式调用 Scene::ReleaseCpuData。切换时先加载目标再更新活动指针。RenderScene 绑定当前 World 的查询与 GPU 资源。单线程、单视图、不流式加载。
+5. **显示。** S07 显式 VertexColor。S08 使用 DamagedHelmet，默认 Unlit 计算线性纹理色、因子与顶点色的乘积，按 Opaque 输出。保留 WorldNormal 调试模式。
+6. **文件。** 先搜索 Sample 私有目录，再搜索打包的 assets/。只通过 add_spark_assets 声明所需相对路径，根 assets/ 由用户管理，不纳入 Git。
 
 ## 6. 所有权与生命周期
 
 - `Context` 管理其拥有的 Vulkan 实例和逻辑设备。`Device` 借用 Context，资源和同步对象借用 Device。WSI 等上层所有者可以持有 `ContextHandle` 和 `DeviceHandle`，并保证先清理设备侧资源，再释放 Device，最后释放 Context。子对象不得用强引用延长父级寿命。
 - 按值存储简单数据，独占所有权可用对象成员或 `std::unique_ptr`。引擎共享所有权统一使用 `engine/base/intrusive.h` 中的 `IntrusivePtr<T>` 或对应的 Handle，临时或父级借用用指针或引用。禁止循环强引用。未经确认不得修改引用获取、转移、释放或线程安全语义。
-- Scene 和 RenderSystem 借用同一 MeshStorage。SceneSystem 的生命周期覆盖这些借用。Prefab 由调用方按值持有，实例化后可释放。禁止跨资源域使用 ID，禁止跨存储扩容保留几何引用。
+- 先 UnloadScene 再销毁被借用的 Scene。Device 须覆盖 RenderSystem 生命周期。禁止跨 Scene 使用 ID、在容器扩容后保留资源引用或在加载期间改动资源表。
 - World 销毁后禁止使用任何旧实体或查询。不得跨结构修改保存组件地址。删除根或跨 World 重挂必须被 Scene 拒绝。
 - 明确每个原生句柄的销毁权。交换链提供的 `VkImage` 由交换链管理。外部传入的句柄须明确是否接管。清理按依赖逆序执行，覆盖部分初始化失败；回收使用的父对象、函数表及分配器必须仍然有效。
 - CPU 封装析构和原生对象销毁分别判断。强引用归零触发 CPU 封装析构。原生对象须等所有相关 GPU 使用结束后销毁或复用。可由 Device 在帧槽完成后延迟回收；尚未实现延迟回收时，由调用方保证完成条件。未经确认，不为每次 Draw、Dispatch 或资源绑定增加自动强引用。
@@ -79,6 +77,6 @@
 - 遵循 C++20、现有命名和格式、CMake targets、presets 与 Android 构建入口。优先复用已有依赖。引入新依赖、升级第三方或提高最低版本前，须经用户确认。
 - 检查 Vulkan 创建、分配、提交、等待和其他关键操作的返回值，使用项目已有的日志和错误处理。用 RAII 管理拥有的句柄，明确移动时如何转移销毁权。
 - 按变更范围运行现有测试或最小 Sample，环境允许时执行适用的 Windows 或 Android 构建。Vulkan 运行验证优先使用 Validation Layer，重点检查创建、失败清理、提交、回收与相关的交换链行为。
-- S08 分层验收。先在无 Device 条件下测试导入、注册、实例化、变换与回滚。再验证资源复用、提交次数、绘制计数和失败清理。最后检查 S07 原基准、S08 Headless 法线图和 Android 资源打包。禁止用更新既有基准掩盖回归。
-- 使用 `tests/fixtures/asset/models/pair.gltf` 验证共享行为时显式选择场景 0。注册一次、实例化两次，预期一份 CPU 几何、一份 GPU Mesh、四个可绘制实体和八次索引绘制。文件默认场景为 1，单实例只产生两次绘制。
+- S08 分层验收。先在无 Device 条件下测试导入、材质映射、克隆、变换与回滚。再验证资源复用、提交次数、绘制计数和失败清理。最后检查 S07 原基准、S08 Headless 头盔贴图和 Android 资源打包。禁止用更新既有基准掩盖回归。
+- 使用 `tests/fixtures/asset/models/pair.gltf` 验证共享行为时显式选择场景 0。导入一次、递归克隆一次，预期一份 CPU 几何、一份 GPU Mesh、四个可绘制实体和八次索引绘制。文件默认场景为 1，单实例只产生两次绘制。
 - 只修改用户确认的范围，保留无关的用户改动。交付时说明改动、实际完成的验证和仍未验证的内容。变更本文的核心约束须由用户确认。

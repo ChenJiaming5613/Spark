@@ -1,5 +1,3 @@
-#include <utility>
-
 #include <glm/ext/matrix_clip_space.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 
@@ -24,7 +22,7 @@ public:
             m_initializedDevice->WaitIdle();
     }
 
-    std::string GetName() override { return "Spark Sample: glTF normals"; }
+    std::string GetName() override { return "Spark Sample: DamagedHelmet Unlit"; }
     uint32_t    GetDefaultWidth() override { return 640; }
     uint32_t    GetDefaultHeight() override { return 480; }
 
@@ -42,15 +40,15 @@ protected:
         pass.clearColorValue[0]     = VkClearColorValue{.float32 = {0.04f, 0.04f, 0.04f, 1.f}};
         pass.clearDepthStencilValue = {1.f, 0};
 
-        auto projection = glm::perspectiveRH_ZO(glm::radians(61.9f), float(extent.width) / float(extent.height), 0.1f, 100.f);
+        auto projection = glm::perspectiveRH_ZO(glm::radians(39.f), float(extent.width) / float(extent.height), 0.1f, 100.f);
         projection[1][1] *= -1.f;
-        const render::RenderView view{projection * glm::lookAtRH(glm::vec3(0, 2.4f, 7), glm::vec3(0), glm::vec3(0, 1, 0)),
-                                      render::ShadingMode::WorldNormal};
+        const render::RenderView view{
+            projection * glm::lookAtRH(glm::vec3(1.12f, -1.08f, 2.85f), glm::vec3(0.14f, -0.10f, 0), glm::vec3(0, 1, 0))};
 
         auto cmd = device.AllocateCommandBuffer();
         if(!cmd || !cmd->BeginRenderPass(pass))
             return false;
-        const bool recorded = m_renderer.Render(*cmd, pass, *m_scene, view);
+        const bool recorded = m_renderer.Render(*cmd, pass, view);
         cmd->EndRenderPass();
         return recorded && device.Submit(cmd);
     }
@@ -58,28 +56,20 @@ protected:
 private:
     bool InitResources(rhi::Device& device)
     {
-        m_initializedDevice = &device;
-        scene::PrefabData data;
-        scene::Prefab     prefab;
-        if(!asset::ImportGLTF("models/wedge.glb", data) || data.meshes.empty() || !m_scenes.RegisterPrefab(std::move(data), prefab))
+        m_initializedDevice  = &device;
+        constexpr auto path  = "glTF-Sample-Assets/Models/DamagedHelmet/glTF/DamagedHelmet.gltf";
+        auto*          scene = m_scenes.CreateScene();
+        if(!scene || !asset::ImportGLTF(*scene, path))
             return false;
-        m_scene    = m_scenes.CreateScene();
-        auto left  = m_scene->Instantiate(prefab);
-        auto right = m_scene->Instantiate(prefab);
-        if(!left || !right)
+        scene->UpdateTransforms();
+        if(!m_renderer.Init(device) || !m_renderer.LoadScene(*scene))
             return false;
-        left.get_mut<scene::TransformComponent>().translation.x = -1.5f;
-        auto& trs                                               = right.get_mut<scene::TransformComponent>();
-        trs.translation.x                                       = 1.5f;
-        trs.rotation = glm::angleAxis(glm::radians(35.f), glm::vec3(0, 1, 0));
-        trs.scale    = {1.2f, 0.8f, 1.f};
-        m_scene->UpdateTransforms();
-        return m_renderer.Init(device) && m_renderer.PrepareResources(m_scenes.GetMeshStorage());
+        scene->ReleaseCpuData();
+        return true;
     }
 
     rhi::Device*         m_initializedDevice = nullptr;
     scene::SceneSystem   m_scenes;
-    scene::Scene*        m_scene = nullptr;
     render::RenderSystem m_renderer;
 };
 

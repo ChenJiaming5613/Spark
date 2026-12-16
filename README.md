@@ -6,7 +6,15 @@ Spark 是面向 Windows 和 Android 的 Vulkan 1.1 实时渲染框架。
 
 `spark_s07_scene` 用 Flecs 父子关系和 Cascade 查询驱动三个立方体。三个立方体共享一个 GPU Mesh。父节点带动左右立方体绕转，中间立方体同时绕自身 X 轴旋转。Scene 使用 Flecs `v4.2.0`（`6566d4b7bdc597d0b74d5e0a4104d4ae6ac49402`，MIT）。
 
-`spark_s08_gltf_scene` 从 `models/wedge.glb` 导入静态几何，在同一个场景中创建两个实例并显示世界空间法线。可用样例目录中的 `models/generate.py` 重新生成自制模型。
+`spark_s08_gltf_scene` 显示一个 DamagedHelmet。初次使用时，在项目根目录准备 [glTF-Sample-Assets](https://github.com/KhronosGroup/glTF-Sample-Assets)。已有本地副本时跳过此步。
+
+```powershell
+git clone https://github.com/KhronosGroup/glTF-Sample-Assets.git assets/glTF-Sample-Assets
+```
+
+根目录 `assets/` 由用户维护，Git 忽略。S08 只打包 `glTF-Sample-Assets/Models/DamagedHelmet` 子树。通过 `add_spark_assets(target relative_path ...)` 声明所需目录或文件。运行时传入相对路径，先查 Sample 私有目录，再查其下的 `assets/`。Windows 使用可执行文件目录，Android 使用 APK assets 根。外部图片和 .bin 相对于模型解析。没有模型时仍可单独构建其他目标和测试。
+
+S08 基准图由 Spark 对 [DamagedHelmet](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/6927e3f720516e33929f0361d564a2c075f4b3d2/Models/DamagedHelmet) 进行无光照渲染生成。模型重建和转换 © 2018 ctxwing，遵循 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)。早期模型 © 2016 theblueturtle_，遵循 [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/)。模型文件不随 Spark 分发。
 
 在 Windows C++ 开发终端构建并运行样例。
 
@@ -41,7 +49,9 @@ python tests/regression/run_regression.py --exe-dir build/debug/samples --config
 
 ## Scene 与 Render 的调用约定
 
-- Scene 使用单线程。用户直接读写 `flecs::entity` 上的组件。通过 Scene 的 CreateNode、SetParent 和 DestroyNode 修改层级。重挂保留局部变换，销毁按当前子树级联。World 销毁后不可再使用旧实体或查询。
-- `asset::ImportGLTF` 输出 PrefabData。`SceneSystem::RegisterPrefab` 注册共享几何，`Scene::Instantiate` 返回实例根。模板释放不影响已创建的场景。不同场景共享几何时必须属于同一 SceneSystem。
-- 首帧开始后、录制 backbuffer 命令前调用 `RenderSystem::PrepareResources`。新增几何后再次调用。上传提交或等待失败应退出帧循环。RenderSystem 的生命周期须覆盖 GPU 使用，Device 和 MeshStorage 须覆盖 RenderSystem 的借用。
-- 每帧修改 TransformComponent 后调用 `Scene::UpdateTransforms()`。调用方开启 ColorDepth Pass 后录制一次单视图 `RenderSystem::Render`，然后结束 Pass 并提交成功的命令缓冲。
+1. `SceneSystem::CreateScene()` 返回独立的 Scene，第一个自动激活。每个 Scene 拥有 Flecs World、MeshStorage、MaterialStorage 和 TextureStorage。ID 只在本场景内有效。
+2. `asset::ImportGLTF(scene, path)` 可多次调用。成功返回合成根，失败返回空实体并保留原场景。支持外部、data URI 和 GLB 内嵌 PNG/JPEG，只读 Base Color 与 TEXCOORD_0，统一 Linear + Repeat，单级纹理，不透明输出。其他材质通道暂缓。
+3. `CreateEntity(parent)` 创建空间实体，`CloneEntity(entity, recursive = true)` 在根下复制局部变换和 Mesh 引用。`SetParent` 保留局部变换，`DestroyEntity` 递归删除当前子树。纯 ECS 对象用 `GetWorld().entity()`。层级结构变动在遍历外完成。每帧修改变换后执行 `UpdateTransforms()`。
+4. 在主线程调用 `RenderSystem::Init(device)`。首帧开始后、录制绘制前调用 `LoadScene(scene)`。同步上传全部几何、纹理和材质。加载期间保持资源表不变。成功后可显式 `scene.ReleaseCpuData()` 释放几何数组与像素。若之后卸载，此场景需从源数据重建。频繁切换的场景可保留 CPU 数据。
+5. 调用方打开 ColorDepth Pass，调用 `Render(cmd, pass, view)` 一次，再结束 Pass 并提交。默认 Unlit，支持 VertexColor 和 WorldNormal。没有加载场景时不产生场景绘制。
+6. 切换前提交上一帧所有命令，在新的可用帧开始时调用 LoadScene。成功后再 SetActiveScene。预检失败保留旧场景，旧资源卸载后加载失败则 GetLoadedScene 返回空，应用应同步清空活动指针。上传提交或等待失败须退出帧循环。销毁 Scene 前 UnloadScene 或先销毁已完成 GPU 工作的 RenderSystem，Device 最后销毁。

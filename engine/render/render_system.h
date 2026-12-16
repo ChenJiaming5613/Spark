@@ -1,6 +1,8 @@
 #pragma once
 
 #include "mesh.h"
+#include "rhi/image.h"
+#include "rhi/sampler.h"
 #include "render_view.h"
 #include "rhi/descriptor_set.h"
 
@@ -17,11 +19,13 @@ struct RenderPassInfo;
 
 namespace spark::render {
 
+class RenderScene;
+
 // Single-threaded and single-view. The caller owns the frame, render pass and submission.
 class RenderSystem
 {
 public:
-    RenderSystem() = default;
+    RenderSystem();
     ~RenderSystem();
     RenderSystem(const RenderSystem&)            = delete;
     RenderSystem& operator=(const RenderSystem&) = delete;
@@ -31,16 +35,26 @@ public:
     // Call before recording backbuffer work. An upload submission failure requires frame-loop exit.
     [[nodiscard]] MeshHandle CreateMesh(const MeshCreateInfo& createInfo);
 
-    [[nodiscard]] bool PrepareResources(const scene::MeshStorage& storage);
+    // Call with a ready command pool before drawing. Unload before destroying the borrowed world.
+    [[nodiscard]] bool                LoadScene(scene::Scene& scene);
+    [[nodiscard]] bool                UnloadScene();
+    [[nodiscard]] const scene::Scene* GetLoadedScene() const;
 
     // Update the scene first. Keep the renderer and drawn meshes alive until GPU work completes.
-    [[nodiscard]] bool Render(rhi::CommandBuffer& cmd, const rhi::RenderPassInfo& renderPassInfo, scene::Scene& scene, const RenderView& view);
+    [[nodiscard]] bool Render(rhi::CommandBuffer& cmd, const rhi::RenderPassInfo& renderPassInfo, const RenderView& view);
 
 private:
-    bool                      UploadBatch(std::span<const MeshCreateInfo> infos, std::vector<MeshHandle>& batch);
-    const scene::MeshStorage* m_sourceStorage = nullptr;
-    std::vector<MeshHandle>   m_meshes;
-    std::vector<uint32_t>     m_normalVS, m_normalPS;
+    bool UploadBatch(std::span<const MeshCreateInfo> infos, std::vector<MeshHandle>& batch);
+
+    bool                         UploadMeshes(const scene::MeshStorage& storage, std::vector<MeshHandle>& meshes);
+    rhi::ImageHandle             UploadImage(uint32_t width, uint32_t height, std::span<const uint8_t> pixels);
+    rhi::DescriptorSetHandle     MakeMaterialSet(const rhi::Image& image);
+    rhi::ImageHandle             m_whiteTexture, m_failedImage;
+    rhi::SamplerHandle           m_sampler;
+    rhi::DescriptorSetHandle     m_defaultSet;
+    std::unique_ptr<RenderScene> m_renderScene;
+    std::vector<uint32_t>        m_unlitVS, m_unlitPS, m_encodePS;
+    std::vector<uint32_t>        m_normalVS, m_normalPS;
 
     struct FrameResources
     {
@@ -50,6 +64,7 @@ private:
 
     rhi::Device*                m_device         = nullptr;
     const rhi::PipelineLayout*  m_pipelineLayout = nullptr;
+    const rhi::PipelineLayout*  m_debugLayout    = nullptr;
     std::vector<uint32_t>       m_vertexSpirv;
     std::vector<uint32_t>       m_fragmentSpirv;
     std::vector<FrameResources> m_frames;

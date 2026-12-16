@@ -11,63 +11,81 @@ MeshData Triangle()
 }
 }  // namespace
 
-TEST_CASE("One registered prefab creates independent trees across worlds", "[scene]")
+TEST_CASE("Active scene and resource ownership are independent", "[scene]")
 {
     SceneSystem system, other;
-    auto*       a       = system.CreateScene();
-    auto*       b       = system.CreateScene();
-    auto*       foreign = other.CreateScene();
-    REQUIRE(system.GetMeshStorage().AddMesh(Triangle()).index == 0);
-    flecs::entity one, two;
-    {
-        Prefab prefab;
-        CHECK_FALSE(a->Instantiate(prefab));
-        PrefabData data{{Triangle()}, {{.mesh = 0}, {.parent = 0, .mesh = 0}}};
-        REQUIRE(system.RegisterPrefab(std::move(data), prefab));
-        CHECK(prefab.GetMeshes()[0].index == 1);
-        CHECK_FALSE(foreign->Instantiate(prefab));
-        CHECK_FALSE(a->Instantiate(prefab, b->GetRoot()));
-        one = a->Instantiate(prefab);
-        two = b->Instantiate(prefab);
-    }
-    REQUIRE(one);
-    REQUIRE(two);
-    one.get_mut<TransformComponent>().translation.x = 4;
-    a->UpdateTransforms();
-    b->UpdateTransforms();
-    CHECK(a->GetMeshQuery().count() == 2);
-    CHECK(b->GetMeshQuery().count() == 2);
-    flecs::entity saved;
-    one.children([&](flecs::entity e) { saved = e; });
-    REQUIRE(saved);
-    CHECK(saved.get<MeshComponent>().mesh.index == 1);
-    CHECK(saved.get<WorldTransformComponent>().matrix[3].x == 4);
-    REQUIRE(a->SetParent(saved, a->GetRoot()));
-    auto movedIn = a->CreateNode(one);
-    REQUIRE(a->DestroyNode(one));
-    CHECK_FALSE(movedIn.is_alive());
-    CHECK(saved.is_alive());
-    CHECK(a->GetMeshQuery().count() == 2);
+    auto*       a = system.CreateScene();
+    auto*       b = system.CreateScene();
+    CHECK(system.GetSceneCount() == 2);
+    CHECK(system.GetScene(1) == b);
+    CHECK_FALSE(system.GetScene(2));
+    CHECK(system.GetActiveScene() == a);
+    CHECK_FALSE(system.SetActiveScene(other.CreateScene()));
     CHECK_FALSE(other.DestroyScene(a));
     CHECK_FALSE(system.DestroyScene(nullptr));
-    CHECK(system.DestroyScene(a));
-    CHECK(two.is_alive());
-    CHECK(two.get<WorldTransformComponent>().matrix == glm::mat4(1.f));
-    CHECK(system.GetMeshStorage().GetMeshCount() == 2);
+    CHECK(a->GetMeshStorage().AddMesh(Triangle()).index == 0);
+    CHECK(b->GetMeshStorage().GetMeshCount() == 0);
+    CHECK(b->GetMeshStorage().AddMesh(Triangle()).index == 0);
+    CHECK(system.SetActiveScene(nullptr));
+    CHECK_FALSE(system.GetActiveScene());
+    CHECK(system.SetActiveScene(b));
+    CHECK(system.DestroyScene(b));
+    CHECK_FALSE(system.GetActiveScene());
+    CHECK(system.GetScene(0) == a);
 }
-
-TEST_CASE("Registration validates the complete batch before publishing IDs", "[scene]")
+TEST_CASE("Clone snapshots local transforms and shares mesh IDs", "[scene]")
 {
-    SceneSystem system;
-    Prefab      out;
-    REQUIRE(system.RegisterPrefab({{Triangle()}, {{.mesh = 0}}}, out));
+    Scene a, b;
+    auto  parent = a.CreateEntity();
+    auto  root   = a.CreateEntity(parent);
+    auto  child  = a.CreateEntity(root);
+    auto  leaf   = a.CreateEntity(child);
+    leaf.set(MeshComponent{a.GetMeshStorage().AddMesh(Triangle())});
+    parent.get_mut<TransformComponent>().translation.x = 10;
+    root.get_mut<TransformComponent>().translation.x   = 2;
+    child.get_mut<TransformComponent>().translation.x  = 1;
+    CHECK_FALSE(a.CloneEntity(a.GetRoot()));
+    CHECK_FALSE(b.CloneEntity(root));
+    CHECK_FALSE(a.CloneEntity(a.GetWorld().entity()));
+    auto shallow = a.CloneEntity(root, false);
+    REQUIRE(shallow);
+    shallow.children([](flecs::entity) { FAIL("unexpected descendant"); });
+    auto copy = a.CloneEntity(root);
+    REQUIRE(copy);
+    CHECK(copy.parent() == a.GetRoot());
+    CHECK(a.DestroyEntity(root));
+    CHECK_FALSE(a.CloneEntity(root));
+    a.UpdateTransforms();
+    auto query = a.GetWorld().query<const MeshComponent>();
+    REQUIRE(query.count() == 1);
+    query.each([](flecs::entity e, const MeshComponent& c) {
+        CHECK(c.mesh.index == 0);
+        CHECK(e.get<WorldTransformComponent>().matrix[3].x == 3.f);
+    });
+    CHECK(a.GetMeshStorage().GetMeshCount() == 1);
+}
+TEST_CASE("CPU data release preserves slots and metadata", "[scene]")
+{
+    Scene s;
+    auto& textures = s.GetTextureStorage();
+    CHECK_FALSE(textures.AddTexture({"bad", UINT32_MAX, UINT32_MAX, {}}).IsValid());
+    auto tex = textures.AddTexture({"white", 1, 1, {255, 255, 255, 255}});
+    auto mat = s.GetMaterialStorage().AddMaterial({.baseColorTexture = tex});
+    auto tri = Triangle();
+    tri.materials.push_back(mat);
+    auto id        = s.GetMeshStorage().AddMesh(std::move(tri));
     auto bad       = Triangle();
     bad.indices[2] = 3;
-    CHECK_FALSE(system.RegisterPrefab({{Triangle(), bad}, {}}, out));
-    CHECK_FALSE(system.RegisterPrefab({{}, {{.parent = 0}}}, out));
-    CHECK_FALSE(system.RegisterPrefab({{}, {{.mesh = 0}}}, out));
-    CHECK_FALSE(system.GetMeshStorage().AddMesh({}).IsValid());
-    CHECK(system.GetMeshStorage().GetMeshCount() == 1);
-    CHECK(out.GetMeshes().size() == 1);
-    REQUIRE(system.CreateScene()->Instantiate(out));
+    CHECK_FALSE(s.GetMeshStorage().AddMesh(std::move(bad)).IsValid());
+    s.ReleaseCpuData();
+    s.ReleaseCpuData();
+    const auto& mesh = s.GetMeshStorage().GetMesh(id);
+    CHECK(mesh.vertexCount == 3);
+    CHECK(mesh.indexCount == 3);
+    CHECK(mesh.vertices.capacity() == 0);
+    CHECK(mesh.indices.capacity() == 0);
+    CHECK(mesh.materials.at(0) == mat);
+    CHECK(s.GetMaterialStorage().GetMaterial(mat)->baseColorTexture == tex);
+    CHECK(textures.GetTexture(tex)->pixels.capacity() == 0);
+    CHECK(textures.GetTexture(tex)->width == 1);
 }

@@ -1,4 +1,5 @@
 #pragma once
+#include "resource_id.h"
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -28,19 +29,12 @@ struct SubMesh
 
 struct MeshData
 {
-    std::string           name;
-    std::vector<Vertex>   vertices;
-    std::vector<uint32_t> indices;
-    std::vector<SubMesh>  subMeshes;
+    std::string             name;
+    std::vector<Vertex>     vertices;
+    std::vector<uint32_t>   indices;
+    std::vector<SubMesh>    subMeshes;
+    std::vector<MaterialID> materials;
+    uint32_t                vertexCount = 0;
+    uint32_t                indexCount  = 0;
 };
-
-inline constexpr uint32_t InvalidIndex = UINT32_MAX;
-
-struct MeshID
-{
-    uint32_t           index = InvalidIndex;
-    [[nodiscard]] bool IsValid() const { return index != InvalidIndex; }
-    bool               operator==(const MeshID&) const = default;
-};
-
 }  // namespace spark::scene

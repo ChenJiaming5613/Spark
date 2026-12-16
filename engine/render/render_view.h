@@ -7,6 +7,7 @@ namespace spark::render {
 
 enum class ShadingMode : uint8_t
 {
+    Unlit,
     VertexColor,
     WorldNormal
 };
@@ -14,7 +15,7 @@ enum class ShadingMode : uint8_t
 struct RenderView
 {
     glm::mat4   viewProjection{1.f};
-    ShadingMode shadingMode = ShadingMode::VertexColor;
+    ShadingMode shadingMode = ShadingMode::Unlit;
 };
 
 }  // namespace spark::render

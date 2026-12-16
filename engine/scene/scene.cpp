@@ -12,14 +12,7 @@ Scene::Scene()
               .parent()
               .cascade()
               .build())
-    , m_meshQuery(m_world.query_builder<const WorldTransformComponent, const MeshComponent>().cached().build())
 {
-}
-
-Scene::Scene(const MeshStorage& storage)
-    : Scene()
-{
-    m_storage = &storage;
 }
 
 bool Scene::IsNode(flecs::entity e) const
@@ -60,7 +53,7 @@ flecs::entity Scene::Append(flecs::entity parent, const TransformComponent& loca
     return node;
 }
 
-flecs::entity Scene::CreateNode(flecs::entity parent)
+flecs::entity Scene::CreateEntity(flecs::entity parent)
 {
     if(!ValidPath(parent))
         return {};
@@ -76,7 +69,7 @@ bool Scene::SetParent(flecs::entity node, flecs::entity parent)
     return true;
 }
 
-bool Scene::DestroyNode(flecs::entity node)
+bool Scene::DestroyEntity(flecs::entity node)
 {
     if(!IsNode(node) || node == m_root)
         return false;
@@ -84,28 +77,62 @@ bool Scene::DestroyNode(flecs::entity node)
     return true;
 }
 
-flecs::entity Scene::Instantiate(const Prefab& prefab, flecs::entity parent)
+flecs::entity Scene::CloneEntity(flecs::entity source, bool recursive)
 {
-    if(!m_storage || prefab.m_owner != m_storage || !ValidPath(parent))
+    if(source == m_root || !ValidPath(source))
         return {};
-    std::vector<flecs::entity> nodes;
-    nodes.reserve(prefab.m_nodes.size());
-    const auto root = Append(parent, {});
-    // Registration guarantees parent-first order. No parent-chain scan per imported node.
-    for(const auto& src : prefab.m_nodes)
+    // Gather first. Creating entities during children() would invalidate the Flecs iterator.
+    struct Copy
     {
-        if((src.parent != InvalidIndex && src.parent >= nodes.size())
-           || (src.mesh != InvalidIndex && (src.mesh >= prefab.m_meshes.size() || !m_storage->IsValid(prefab.m_meshes[src.mesh]))))
+        flecs::entity      original;
+        size_t             parent;
+        TransformComponent local;
+        MeshID             mesh;
+        bool               hasMesh;
+    };
+    std::vector<Copy> snapshot;
+    auto              collect = [&](flecs::entity e, size_t parent) {
+        if(!IsNode(e))
+            return false;
+        auto* mesh = e.try_get<MeshComponent>();
+        snapshot.push_back({e, parent, e.get<TransformComponent>(), mesh ? mesh->mesh : MeshID{}, mesh != nullptr});
+        return true;
+    };
+    if(!collect(source, 0))
+        return {};
+    for(size_t i = 0; recursive && i < snapshot.size(); ++i)
+    {
+        auto e     = snapshot[i].original;
+        bool valid = true;
+        e.children([&](flecs::entity child) {
+            if(!collect(child, i))
+                valid = false;
+        });
+        if(!valid)
+            return {};
+    }
+    std::vector<flecs::entity> copies;
+    copies.reserve(snapshot.size());
+    for(const auto& item : snapshot)
+    {
+        auto e = Append(copies.empty() ? m_root : copies[item.parent], item.local);
+        if(!e)
         {
-            root.destruct();
+            if(!copies.empty())
+                (void)DestroyEntity(copies.front());
             return {};
         }
-        auto node = Append(src.parent == InvalidIndex ? root : nodes[src.parent], src.local);
-        if(src.mesh != InvalidIndex)
-            node.set(MeshComponent{prefab.m_meshes[src.mesh]});
-        nodes.push_back(node);
+        if(item.hasMesh)
+            e.set(MeshComponent{item.mesh});
+        copies.push_back(e);
     }
-    return root;
+    return copies.front();
+}
+
+void Scene::ReleaseCpuData()
+{
+    m_meshStorage.ReleaseCpuData();
+    m_textureStorage.ReleaseCpuData();
 }
 
 void Scene::UpdateTransforms()

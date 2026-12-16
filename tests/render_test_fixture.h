@@ -39,12 +39,12 @@ struct ShaderFiles : utils::IFileSystem
 
 struct RenderFixture
 {
-    RenderFixture()
+    explicit RenderFixture(VkFormat format = VK_FORMAT_R8G8B8A8_UNORM)
     {
         REQUIRE(context.InitInstance(nullptr, 0));
         REQUIRE(context.InitDevice(nullptr, 0, VK_NULL_HANDLE));
         REQUIRE(device.SetContext(context));
-        REQUIRE(device.InitOffscreenBackbuffer({96, 64}, VK_FORMAT_R8G8B8A8_UNORM, 2));
+        REQUIRE(device.InitOffscreenBackbuffer({96, 64}, format, 2));
     }
 
     ~RenderFixture() { device.ShutdownOffscreenBackbuffer(); }
@@ -93,9 +93,9 @@ struct RenderFixture
     ShaderFiles                              files;
     rhi::Context                             context;
     rhi::Device                              device;
+    scene::Scene                             scene;
+    scene::MeshStorage&                      storage = scene.GetMeshStorage();
     render::RenderSystem                     renderer;
-    scene::MeshStorage                       storage;
-    scene::Scene                             scene{storage};
     std::vector<render::MeshHandle>          meshes;
     rhi::RenderPassInfo                      pass;
 };
