@@ -4,7 +4,7 @@ Spark 是面向 Windows 和 Android 的 Vulkan 1.1 实时渲染框架。
 
 ## Scene 样例
 
-`spark_s07_scene` 用 Flecs 父子关系和 Cascade 查询驱动三个立方体。三个立方体共享一个 GPU Mesh。父节点带动左右立方体绕转，中间立方体同时绕自身 X 轴旋转。Scene 使用 Flecs `v4.2.0`（`6566d4b7bdc597d0b74d5e0a4104d4ae6ac49402`，MIT）。
+`spark_s07_scene` 用 Flecs 父子关系和 Cascade 查询驱动三个立方体。三个立方体共享一个 `MeshGpu`。父节点带动左右立方体绕转，中间立方体同时绕自身 X 轴旋转。Scene 使用 Flecs `v4.2.0`（`6566d4b7bdc597d0b74d5e0a4104d4ae6ac49402`，MIT）。
 
 `spark_s08_gltf_scene` 显示一个 DamagedHelmet。初次使用时，在项目根目录准备 [glTF-Sample-Assets](https://github.com/KhronosGroup/glTF-Sample-Assets)。已有本地副本时跳过此步。
 
@@ -49,7 +49,7 @@ python tests/regression/run_regression.py --exe-dir build/debug/samples --config
 
 ## Scene 与 Render 的调用约定
 
-1. `SceneSystem::CreateScene()` 返回独立的 Scene，第一个自动激活。每个 Scene 拥有 Flecs World、MeshStorage、MaterialStorage 和 TextureStorage。ID 只在本场景内有效。
+1. `SceneSystem::CreateScene()` 返回独立的 Scene，第一个自动激活。每个 Scene 拥有独立的 Flecs World 和 `ResourceStorage`。通过 `scene.GetResourceStorage()` 访问三类资源。手动构建时按纹理、材质、网格的依赖顺序添加。ID 只在本场景内有效，查询无效 ID 返回 `nullptr`。
 2. `asset::ImportGLTF(scene, path)` 可多次调用。先构建临时数据并完成校验，再写入 Scene。成功返回合成根，引用的图片损坏、缺失等导入错误返回空实体，保留原场景。合法省略的可选属性仍使用默认语义。支持外部、data URI 和 GLB 内嵌 PNG/JPEG，只读 Base Color 与 TEXCOORD_0，统一 Linear + Repeat，单级纹理，不透明输出。其他材质通道暂缓。
 3. `CreateEntity(parent)` 创建空间实体，`CloneEntity(entity, recursive = true)` 在根下复制局部变换和 Mesh 引用。`SetParent` 保留局部变换，`DestroyEntity` 递归删除当前子树。纯 ECS 对象用 `GetWorld().entity()`。层级结构变动在遍历外完成。每帧修改变换后执行 `UpdateTransforms()`。
 4. 在主线程调用 `RenderSystem::Init(device)`。首帧开始后、录制绘制前调用 `LoadScene(scene)`。同步上传全部几何、纹理和材质。加载期间保持资源表不变。成功后可显式 `scene.ReleaseCpuData()` 释放几何数组与像素。若之后卸载，此场景需从源数据重建。频繁切换的场景可保留 CPU 数据。

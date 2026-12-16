@@ -48,7 +48,7 @@ protected:
         auto cmd = device.AllocateCommandBuffer();
         if(!cmd || !cmd->BeginRenderPass(pass))
             return false;
-        const bool recorded = m_renderer.Render(*cmd, pass, view);
+        const bool recorded = m_renderSystem.Render(*cmd, pass, view);
         cmd->EndRenderPass();
         return recorded && device.Submit(cmd);
     }
@@ -58,19 +58,19 @@ private:
     {
         m_initializedDevice  = &device;
         constexpr auto path  = "glTF-Sample-Assets/Models/DamagedHelmet/glTF/DamagedHelmet.gltf";
-        auto*          scene = m_scenes.CreateScene();
+        auto*          scene = m_sceneSystem.CreateScene();
         if(!scene || !asset::ImportGLTF(*scene, path))
             return false;
         scene->UpdateTransforms();
-        if(!m_renderer.Init(device) || !m_renderer.LoadScene(*scene))
+        if(!m_renderSystem.Init(device) || !m_renderSystem.LoadScene(*scene))
             return false;
         scene->ReleaseCpuData();
         return true;
     }
 
     rhi::Device*         m_initializedDevice = nullptr;
-    scene::SceneSystem   m_scenes;
-    render::RenderSystem m_renderer;
+    scene::SceneSystem   m_sceneSystem;
+    render::RenderSystem m_renderSystem;
 };
 
 int SparkMain(int, char**)

@@ -195,7 +195,7 @@ bool RenderSystem::Render(rhi::CommandBuffer& cmd, const rhi::RenderPassInfo& pa
        || !cmd.BindDescriptorSet(0, *frame.set))
         return false;
 
-    const auto& storage = m_renderScene->m_scene.GetMeshStorage();
+    const auto& storage = m_renderScene->m_scene.GetResourceStorage();
     const auto  failed  = m_renderScene->m_meshQuery.find(
         [&](flecs::entity entity, const scene::WorldTransformComponent& world, const scene::MeshComponent& component) {
             auto id = component.mesh;
@@ -209,7 +209,7 @@ bool RenderSystem::Render(rhi::CommandBuffer& cmd, const rhi::RenderPassInfo& pa
                || !cmd.BindIndexBuffer(mesh.GetIndexBuffer(), 0, mesh.GetIndexType())
                || !cmd.PushConstants(VK_SHADER_STAGE_VERTEX_BIT, 0, std::as_bytes(std::span{&world.matrix, 1})))
                 return true;
-            const auto& slots = storage.GetMesh(id).materials;
+            const auto& slots = storage.GetMesh(id)->materials;
             for(const auto& segment : mesh.GetSubMeshes())
             {
                 if(unlit)

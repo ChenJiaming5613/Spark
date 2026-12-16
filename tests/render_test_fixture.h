@@ -70,16 +70,17 @@ struct RenderFixture
         REQUIRE(device.EndOffscreenFrame());
     }
 
-    render::MeshHandle MakeTriangle()
+    render::MeshGpuHandle MakeTriangle()
     {
-        auto mesh = renderer.CreateMesh({vertices, triangle, {}});
+        auto mesh = renderSystem.CreateMesh({vertices, triangle, {}});
         REQUIRE(mesh);
         return meshes.emplace_back(std::move(mesh));
     }
 
     scene::MeshID AddTriangle()
     {
-        auto id = storage.AddMesh({"triangle", {vertices.begin(), vertices.end()}, {triangle.begin(), triangle.end()}, {}});
+        auto id =
+            resourceStorage.AddMesh({"triangle", {vertices.begin(), vertices.end()}, {triangle.begin(), triangle.end()}, {}});
         REQUIRE(id.IsValid());
         return id;
     }
@@ -94,9 +95,9 @@ struct RenderFixture
     rhi::Context                             context;
     rhi::Device                              device;
     scene::Scene                             scene;
-    scene::MeshStorage&                      storage = scene.GetMeshStorage();
-    render::RenderSystem                     renderer;
-    std::vector<render::MeshHandle>          meshes;
+    scene::ResourceStorage&                  resourceStorage = scene.GetResourceStorage();
+    render::RenderSystem                     renderSystem;
+    std::vector<render::MeshGpuHandle>       meshes;
     rhi::RenderPassInfo                      pass;
 };
 

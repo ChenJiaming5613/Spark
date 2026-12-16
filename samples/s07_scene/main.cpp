@@ -90,7 +90,7 @@ protected:
         auto cmd = device.AllocateCommandBuffer();
         if(!cmd || !cmd->BeginRenderPass(pass))
             return false;
-        const bool recorded = m_renderer.Render(*cmd, pass, view);
+        const bool recorded = m_renderSystem.Render(*cmd, pass, view);
         cmd->EndRenderPass();
         return recorded && device.Submit(cmd);
     }
@@ -99,9 +99,9 @@ private:
     bool InitResources(rhi::Device& device)
     {
         m_initializedDevice = &device;
-        if(!m_renderer.Init(device))
+        if(!m_renderSystem.Init(device))
             return false;
-        const auto cube = m_scene.GetMeshStorage().AddMesh(MakeCube());
+        const auto cube = m_scene.GetResourceStorage().AddMesh(MakeCube());
         if(!cube.IsValid())
             return false;
         m_pivot = m_scene.CreateEntity();
@@ -117,12 +117,12 @@ private:
             node.get_mut<scene::TransformComponent>().translation.x = 2.35f * (static_cast<float>(i) - 1.f);
             node.set(scene::MeshComponent{cube});
         }
-        return m_renderer.LoadScene(m_scene);
+        return m_renderSystem.LoadScene(m_scene);
     }
 
     rhi::Device*                 m_initializedDevice = nullptr;
     scene::Scene                 m_scene;
-    render::RenderSystem         m_renderer;
+    render::RenderSystem         m_renderSystem;
     flecs::entity                m_pivot;
     std::array<flecs::entity, 3> m_cubes;
 };

@@ -14,28 +14,18 @@ RenderScene::RenderScene(scene::Scene& source)
 }
 
 namespace {
-bool CanLoad(const scene::Scene& source)
+bool CanLoad(const scene::ResourceStorage& storage)
 {
-    const auto& textures  = source.GetTextureStorage();
-    const auto& materials = source.GetMaterialStorage();
-    const auto& meshes    = source.GetMeshStorage();
-    for(uint32_t i = 0; i < textures.GetTextureCount(); ++i)
-        if(textures.GetTexture({i})->pixels.empty())
+    // ResourceStorage validates references on insertion. CPU payloads may
+    // subsequently be released while the scene remains loaded.
+    for(uint32_t i = 0; i < storage.GetTextureCount(); ++i)
+        if(storage.GetTexture({i})->pixels.empty())
             return false;
-    for(uint32_t i = 0; i < materials.GetMaterialCount(); ++i)
+    for(uint32_t i = 0; i < storage.GetMeshCount(); ++i)
     {
-        auto id = materials.GetMaterial({i})->baseColorTexture;
-        if(id.IsValid() && !textures.GetTexture(id))
+        const auto* mesh = storage.GetMesh({i});
+        if(mesh->vertices.empty() || mesh->indices.empty())
             return false;
-    }
-    for(uint32_t i = 0; i < meshes.GetMeshCount(); ++i)
-    {
-        const auto& mesh = meshes.GetMesh({i});
-        if(mesh.vertices.empty() || mesh.indices.empty())
-            return false;
-        for(auto id : mesh.materials)
-            if(id.IsValid() && !materials.GetMaterial(id))
-                return false;
     }
     return true;
 }
@@ -61,26 +51,25 @@ bool RenderSystem::LoadScene(scene::Scene& source)
         return false;
     if(GetLoadedScene() == &source)
         return true;
-    if(!CanLoad(source))
+    const auto& storage = source.GetResourceStorage();
+    if(!CanLoad(storage))
     {
-        SPARK_LOG_ERROR("Cannot load scene with missing CPU data or invalid resource references.");
+        SPARK_LOG_ERROR("Cannot load scene with missing CPU data.");
         return false;
     }
     if(!UnloadScene())
         return false;
     auto next = std::make_unique<RenderScene>(source);
-    if(!UploadMeshes(source.GetMeshStorage(), next->m_meshes))
+    if(!UploadMeshes(storage, next->m_meshes))
         return false;
-    const auto& textures  = source.GetTextureStorage();
-    const auto& materials = source.GetMaterialStorage();
-    for(uint32_t i = 0; i < textures.GetTextureCount(); ++i)
+    for(uint32_t i = 0; i < storage.GetTextureCount(); ++i)
     {
-        const auto& t = *textures.GetTexture({i});
+        const auto& t = *storage.GetTexture({i});
         if(!next->m_textures.emplace_back(UploadImage(t.width, t.height, t.pixels)))
             return false;
     }
     // Init can run before a frame context is ready for upload. Create global fallback once.
-    if(!m_defaultSet && (!next->m_meshes.empty() || materials.GetMaterialCount()))
+    if(!m_defaultSet && (!next->m_meshes.empty() || storage.GetMaterialCount()))
     {
         constexpr uint8_t white[]{255, 255, 255, 255};
         m_whiteTexture = UploadImage(1, 1, white);
@@ -90,9 +79,9 @@ bool RenderSystem::LoadScene(scene::Scene& source)
         if(!m_defaultSet)
             return false;
     }
-    for(uint32_t i = 0; i < materials.GetMaterialCount(); ++i)
+    for(uint32_t i = 0; i < storage.GetMaterialCount(); ++i)
     {
-        const auto& m       = *materials.GetMaterial({i});
+        const auto& m       = *storage.GetMaterial({i});
         auto        id      = m.baseColorTexture;
         const auto& image   = id.IsValid() ? next->m_textures[id.index] : m_whiteTexture;
         auto&       gpu     = next->m_materials.emplace_back();

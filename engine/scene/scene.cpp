@@ -131,8 +131,7 @@ flecs::entity Scene::CloneEntity(flecs::entity source, bool recursive)
 
 void Scene::ReleaseCpuData()
 {
-    m_meshStorage.ReleaseCpuData();
-    m_textureStorage.ReleaseCpuData();
+    m_resourceStorage.ReleaseCpuData();
 }
 
 void Scene::UpdateTransforms()

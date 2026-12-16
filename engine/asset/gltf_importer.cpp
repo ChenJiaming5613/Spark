@@ -566,9 +566,10 @@ struct ImportData
 
     bool Validate(const scene::Scene& dest) const
     {
-        if(textures.size() > scene::InvalidIndex - dest.GetTextureStorage().GetTextureCount()
-           || materials.size() > scene::InvalidIndex - dest.GetMaterialStorage().GetMaterialCount()
-           || meshes.size() > scene::InvalidIndex - dest.GetMeshStorage().GetMeshCount())
+        const auto& storage = dest.GetResourceStorage();
+        if(textures.size() > scene::InvalidIndex - storage.GetTextureCount()
+           || materials.size() > scene::InvalidIndex - storage.GetMaterialCount()
+           || meshes.size() > scene::InvalidIndex - storage.GetMeshCount())
             return false;
 
         for(const auto& texture : textures)
@@ -603,9 +604,7 @@ struct ImportData
     // Validated IDs are local until remapped. No concurrent writes to Scene are allowed.
     flecs::entity Publish(scene::Scene& dest) &&
     {
-        auto&                          textureStorage  = dest.GetTextureStorage();
-        auto&                          materialStorage = dest.GetMaterialStorage();
-        auto&                          meshStorage     = dest.GetMeshStorage();
+        auto&                          storage = dest.GetResourceStorage();
         std::vector<scene::TextureID>  textureIDs;
         std::vector<scene::MaterialID> materialIDs;
         std::vector<scene::MeshID>     meshIDs;
@@ -622,7 +621,7 @@ struct ImportData
 
         for(auto& texture : textures)
         {
-            textureIDs.push_back(textureStorage.AddTexture(std::move(texture)));
+            textureIDs.push_back(storage.AddTexture(std::move(texture)));
             assert(textureIDs.back().IsValid());
         }
         for(auto& material : materials)
@@ -630,7 +629,7 @@ struct ImportData
             auto& texture = material.baseColorTexture;
             if(texture.IsValid())
                 texture = textureIDs[texture.index];
-            materialIDs.push_back(materialStorage.AddMaterial(std::move(material)));
+            materialIDs.push_back(storage.AddMaterial(std::move(material)));
             assert(materialIDs.back().IsValid());
         }
         for(auto& mesh : meshes)
@@ -638,7 +637,7 @@ struct ImportData
             for(auto& id : mesh.materials)
                 if(id.IsValid())
                     id = materialIDs[id.index];
-            meshIDs.push_back(meshStorage.AddMesh(std::move(mesh)));
+            meshIDs.push_back(storage.AddMesh(std::move(mesh)));
             assert(meshIDs.back().IsValid());
         }
         for(const auto& node : nodes)

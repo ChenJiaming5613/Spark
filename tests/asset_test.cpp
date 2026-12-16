@@ -20,23 +20,24 @@ TEST_CASE("External, data URI and GLB images share one decoded texture", "[asset
         REQUIRE(root);
         CHECK(data.GetWorld().count<scene::TransformComponent>() == 4);
         CHECK(data.GetWorld().count<scene::MeshComponent>() == 1);
-        REQUIRE(data.GetTextureStorage().GetTextureCount() == 1);
-        CHECK(data.GetTextureStorage().GetTexture({0})->pixels == expectedPixels);
-        REQUIRE(data.GetMaterialStorage().GetMaterialCount() == 2);
-        REQUIRE(data.GetMeshStorage().GetMeshCount() == 1);
-        const auto& mesh = data.GetMeshStorage().GetMesh({0});
-        REQUIRE(mesh.materials.size() == 2);
-        CHECK(data.GetMaterialStorage().GetMaterial(mesh.materials[0])->name == "Blue");
-        CHECK(data.GetMaterialStorage().GetMaterial(mesh.materials[1])->name == "Red");
-        for(auto id : mesh.materials)
-            CHECK(data.GetMaterialStorage().GetMaterial(id)->baseColorTexture.index == 0);
-        REQUIRE(mesh.vertices.size() == 6);
-        REQUIRE(mesh.subMeshes.size() == 2);
-        CHECK(mesh.subMeshes[1].firstIndex == 3);
-        CHECK(mesh.subMeshes[1].vertexOffset == 3);
-        CHECK(mesh.indices == std::vector<uint32_t>{0, 1, 2, 0, 1, 2});
-        CHECK(mesh.vertices[1].texCoord.x == 1.f);
-        CHECK(mesh.vertices[0].normal == glm::vec3(0, 0, 1));
+        REQUIRE(data.GetResourceStorage().GetTextureCount() == 1);
+        CHECK(data.GetResourceStorage().GetTexture({0})->pixels == expectedPixels);
+        REQUIRE(data.GetResourceStorage().GetMaterialCount() == 2);
+        REQUIRE(data.GetResourceStorage().GetMeshCount() == 1);
+        const auto* mesh = data.GetResourceStorage().GetMesh({0});
+        REQUIRE(mesh);
+        REQUIRE(mesh->materials.size() == 2);
+        CHECK(data.GetResourceStorage().GetMaterial(mesh->materials[0])->name == "Blue");
+        CHECK(data.GetResourceStorage().GetMaterial(mesh->materials[1])->name == "Red");
+        for(auto id : mesh->materials)
+            CHECK(data.GetResourceStorage().GetMaterial(id)->baseColorTexture.index == 0);
+        REQUIRE(mesh->vertices.size() == 6);
+        REQUIRE(mesh->subMeshes.size() == 2);
+        CHECK(mesh->subMeshes[1].firstIndex == 3);
+        CHECK(mesh->subMeshes[1].vertexOffset == 3);
+        CHECK(mesh->indices == std::vector<uint32_t>{0, 1, 2, 0, 1, 2});
+        CHECK(mesh->vertices[1].texCoord.x == 1.f);
+        CHECK(mesh->vertices[0].normal == glm::vec3(0, 0, 1));
     }
 }
 
@@ -59,7 +60,7 @@ TEST_CASE("A selected multi-root scene shares geometry but not entity lifetimes"
     s->UpdateTransforms();
     CHECK(space.count() == 9);
     CHECK(query.count() == 4);
-    CHECK(s->GetMeshStorage().GetMeshCount() == 1);
+    CHECK(s->GetResourceStorage().GetMeshCount() == 1);
     bool translated = false, original = false;
     query.each([&](const scene::WorldTransformComponent& world, const scene::MeshComponent& mesh) {
         CHECK(mesh.mesh.index == 0);
@@ -93,9 +94,9 @@ TEST_CASE("Import errors preserve existing output", "[asset]")
     files.bytes.erase("models/tri.bin");
     CHECK_FALSE(asset::ImportGLTF(data, "models/pair.gltf"));
     CHECK(sentinel.is_alive());
-    CHECK(data.GetMeshStorage().GetMeshCount() == 1);
-    CHECK(data.GetTextureStorage().GetTextureCount() == 1);
-    CHECK(data.GetMaterialStorage().GetMaterialCount() == 2);
+    CHECK(data.GetResourceStorage().GetMeshCount() == 1);
+    CHECK(data.GetResourceStorage().GetTextureCount() == 1);
+    CHECK(data.GetResourceStorage().GetMaterialCount() == 2);
 }
 
 TEST_CASE("Sparse overrides are packed independently of the base stride", "[asset]")
@@ -123,8 +124,8 @@ TEST_CASE("Sparse overrides are packed independently of the base stride", "[asse
     bytes[55] = bytes[71] = 0x3f;
     scene::Scene data;
     REQUIRE(asset::ImportGLTF(data, "a.gltf"));
-    REQUIRE(data.GetMeshStorage().GetMeshCount() == 1);
-    const auto& v = data.GetMeshStorage().GetMesh({0}).vertices;
+    REQUIRE(data.GetResourceStorage().GetMeshCount() == 1);
+    const auto& v = data.GetResourceStorage().GetMesh({0})->vertices;
     REQUIRE(v.size() == 3);
     CHECK(v[0].normal == glm::vec3(0, 0, 1));
     CHECK(v[2].position == glm::vec3(0, 1, 0));
@@ -159,14 +160,15 @@ TEST_CASE("Multiple imports remap resources and keep existing entities on failur
         replace("grid%20a.png", "rgb.jpg");
         replace(R"("baseColorTexture":{"index":1})", R"("baseColorFactor":[0.5,0.25,0,1],"baseColorTexture":{"index":1})");
         REQUIRE(asset::ImportGLTF(world, "models/pair.gltf"));
-        CHECK(world.GetMeshStorage().GetMeshCount() == 2);
-        const auto& mesh = world.GetMeshStorage().GetMesh({1});
-        auto        m    = world.GetMaterialStorage().GetMaterial(mesh.materials.at(0));
+        CHECK(world.GetResourceStorage().GetMeshCount() == 2);
+        const auto* mesh = world.GetResourceStorage().GetMesh({1});
+        REQUIRE(mesh);
+        auto m = world.GetResourceStorage().GetMaterial(mesh->materials.at(0));
         REQUIRE(m);
         CHECK(m->baseColorFactor == glm::vec4(.5f, .25f, 0, 1));
         CHECK(m->baseColorTexture.index == 1);
-        REQUIRE(world.GetTextureStorage().GetTextureCount() == 2);
-        CHECK_FALSE(world.GetTextureStorage().GetTexture({1})->pixels.empty());
+        REQUIRE(world.GetResourceStorage().GetTextureCount() == 2);
+        CHECK_FALSE(world.GetResourceStorage().GetTexture({1})->pixels.empty());
     }
     SECTION("unused metallic channel does not open missing image")
     {
@@ -174,7 +176,7 @@ TEST_CASE("Multiple imports remap resources and keep existing entities on failur
         replace(R"("baseColorTexture":{"index":0})", R"("baseColorFactor":[1,1,1,1])");
         files.bytes.erase("models/grid a.png");
         REQUIRE(asset::ImportGLTF(world, "models/pair.gltf"));
-        CHECK(world.GetTextureStorage().GetTextureCount() == 1);
+        CHECK(world.GetResourceStorage().GetTextureCount() == 1);
     }
     SECTION("failed imports leave existing resource addresses intact")
     {
@@ -199,17 +201,17 @@ TEST_CASE("Multiple imports remap resources and keep existing entities on failur
             replace(R"("source":0)", R"("source":42)");
         }
         // Rolling back counts after growing a storage would still invalidate these borrows.
-        const auto* texture  = world.GetTextureStorage().GetTexture({0});
-        const auto* material = world.GetMaterialStorage().GetMaterial({0});
-        const auto* mesh     = &world.GetMeshStorage().GetMesh({0});
+        const auto* texture  = world.GetResourceStorage().GetTexture({0});
+        const auto* material = world.GetResourceStorage().GetMaterial({0});
+        const auto* mesh     = world.GetResourceStorage().GetMesh({0});
         CHECK_FALSE(asset::ImportGLTF(world, "models/pair.gltf"));
-        CHECK(texture == world.GetTextureStorage().GetTexture({0}));
-        CHECK(material == world.GetMaterialStorage().GetMaterial({0}));
-        CHECK(mesh == &world.GetMeshStorage().GetMesh({0}));
+        CHECK(texture == world.GetResourceStorage().GetTexture({0}));
+        CHECK(material == world.GetResourceStorage().GetMaterial({0}));
+        CHECK(mesh == world.GetResourceStorage().GetMesh({0}));
         CHECK(original.is_alive());
         CHECK(world.GetWorld().count<scene::TransformComponent>() == 4);
-        CHECK(world.GetMeshStorage().GetMeshCount() == 1);
-        CHECK(world.GetMaterialStorage().GetMaterialCount() == 2);
-        CHECK(world.GetTextureStorage().GetTextureCount() == 1);
+        CHECK(world.GetResourceStorage().GetMeshCount() == 1);
+        CHECK(world.GetResourceStorage().GetMaterialCount() == 2);
+        CHECK(world.GetResourceStorage().GetTextureCount() == 1);
     }
 }

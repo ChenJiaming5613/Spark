@@ -5,7 +5,7 @@
 #include <utility>
 
 #include "base/log.h"
-#include "scene/mesh_storage.h"
+#include "scene/resource_storage.h"
 #include "rhi/command_buffer.h"
 #include "rhi/device.h"
 #include "rhi/fence.h"
@@ -49,20 +49,20 @@ bool ValidateSubMeshes(const MeshCreateInfo& info, std::span<const SubMesh> segm
 
 }  // namespace
 
-MeshHandle RenderSystem::CreateMesh(const MeshCreateInfo& info)
+MeshGpuHandle RenderSystem::CreateMesh(const MeshCreateInfo& info)
 {
-    std::vector<MeshHandle> batch;
+    std::vector<MeshGpuHandle> batch;
     if(!UploadBatch({&info, 1}, batch))
         return {};
     return std::move(batch.front());
 }
 
-bool RenderSystem::UploadMeshes(const scene::MeshStorage& storage, std::vector<MeshHandle>& meshes)
+bool RenderSystem::UploadMeshes(const scene::ResourceStorage& storage, std::vector<MeshGpuHandle>& meshes)
 {
     constexpr uint64_t budget = 32ull * 1024 * 1024;
     meshes.reserve(storage.GetMeshCount());
     std::vector<MeshCreateInfo> infos;
-    std::vector<MeshHandle>     batch;
+    std::vector<MeshGpuHandle>  batch;
     while(meshes.size() < storage.GetMeshCount())
     {
         infos.clear();
@@ -70,7 +70,7 @@ bool RenderSystem::UploadMeshes(const scene::MeshStorage& storage, std::vector<M
         uint64_t bytes = 0;
         for(auto i = uint32_t(meshes.size()); i < storage.GetMeshCount(); ++i)
         {
-            const auto&    mesh = storage.GetMesh({i});
+            const auto&    mesh = *storage.GetMesh({i});
             const uint64_t size =
                 uint64_t(mesh.vertices.size()) * sizeof(Vertex) + uint64_t(mesh.indices.size()) * sizeof(uint32_t);
             if(!infos.empty() && bytes + size > budget)
@@ -86,7 +86,7 @@ bool RenderSystem::UploadMeshes(const scene::MeshStorage& storage, std::vector<M
     return true;
 }
 
-bool RenderSystem::UploadBatch(std::span<const MeshCreateInfo> infos, std::vector<MeshHandle>& batch)
+bool RenderSystem::UploadBatch(std::span<const MeshCreateInfo> infos, std::vector<MeshGpuHandle>& batch)
 {
     if(!m_device || m_failedStaging || infos.empty())
         return false;
@@ -104,7 +104,7 @@ bool RenderSystem::UploadBatch(std::span<const MeshCreateInfo> infos, std::vecto
         if(info.vertices.size_bytes() > maxSize - total || info.indices.size_bytes() > maxSize - total - info.vertices.size_bytes())
             return false;
         total += info.vertices.size_bytes() + info.indices.size_bytes();
-        MeshHandle mesh(new Mesh);
+        MeshGpuHandle mesh(new MeshGpu);
         mesh->m_subMeshes.assign(segments.begin(), segments.end());
         batch.push_back(std::move(mesh));
     }

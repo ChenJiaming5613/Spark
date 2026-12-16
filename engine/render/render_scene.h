@@ -1,5 +1,5 @@
 #pragma once
-#include "mesh.h"
+#include "mesh_gpu.h"
 #include "scene/scene.h"
 #include "rhi/descriptor_set.h"
 #include "rhi/image.h"
@@ -21,7 +21,7 @@ public:
 
 private:
     scene::Scene&                                                                  m_scene;
-    std::vector<MeshHandle>                                                        m_meshes;
+    std::vector<MeshGpuHandle>                                                     m_meshes;
     std::vector<rhi::ImageHandle>                                                  m_textures;
     std::vector<MaterialGpu>                                                       m_materials;
     flecs::query<const scene::WorldTransformComponent, const scene::MeshComponent> m_meshQuery;

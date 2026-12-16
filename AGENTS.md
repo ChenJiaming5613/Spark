@@ -44,10 +44,17 @@
 - 每个空间实体都包含 TransformComponent 和 WorldTransformComponent。由应用在局部变换修改后显式调用 UpdateTransforms，按 Cascade 顺序更新。保持 Flecs 使用范围为实体、组件、层级与查询。
 - 平台适配负责窗口系统相关操作。Application 驱动帧循环，渲染策略由上层或 Sample 决定。
 
+### 资源类型与成员命名
+
+- Scene 的 CPU 资源类型统一使用 `XXXData`，如 `MeshData`、`MaterialData`、`TextureData`。强类型 ID、Vertex、SubMesh 与 CPU 资源数据结构集中定义在 `engine/scene/resource_data.h`。
+- Render 的 GPU 侧资源类型统一使用 `XXXGpu`，如 `MeshGpu`、`MaterialGpu`。对应所有权句柄保留完整类型名，如 `MeshGpuHandle`。直接使用现有 RHI 句柄的纹理继续用 `rhi::ImageHandle`，无需仅为命名添加包装类。
+- 系统类和存储类的成员使用 `m_` 加完整类型名的 lowerCamelCase 形式，Getter 使用 `Get` 加完整类型名。示例为 `ResourceStorage m_resourceStorage`、`GetResourceStorage()`、`SceneSystem m_sceneSystem` 和 `RenderSystem m_renderSystem`。`m_scenes` 表示场景集合，`m_renderer` 留给具体渲染器。
+- `ResourceStorage` 的 `AddXXX(XXXData&&)` 校验数据和已经写入的资源引用，失败返回无效 ID。`GetXXX(XXXID) const` 返回只读借用指针，缺省或越界 ID 返回 `nullptr`。添加同类资源可能使已有指针失效。
+
 ## 5. S08 阶段约定
 
 1. **导入。** 通过 Spark 文件系统读取选中场景的静态三角形、局部变换与 Base Color。仅解码可达的 Base Color 图片。asset::ImportGLTF 先在临时 ImportData 中构建并校验所有数据、局部引用、父子顺序及目标容量。通过后一次性写入 Scene 并返回合成根。导入错误返回空实体，保持原场景不变，不生成错误占位资源。
-2. **场景。** SceneSystem 管理多个独立 Scene 和活动指针。每个 Scene 拥有自己的 World 和 Mesh、Material、Texture 三个 Storage。CreateEntity 创建空间实体，纯 ECS 对象使用 GetWorld().entity()。CloneEntity 默认递归，复制局部变换和 MeshID。SetParent 保留局部变换，DestroyEntity 递归销毁当前子树。
+2. **场景。** SceneSystem 管理多个独立 Scene 和活动指针。每个 Scene 拥有独立的 World 和一个 `ResourceStorage`，通过 `GetResourceStorage()` 访问网格、材质与纹理。CreateEntity 创建空间实体，纯 ECS 对象使用 GetWorld().entity()。CloneEntity 默认递归，复制局部变换和 MeshID。SetParent 保留局部变换，DestroyEntity 递归销毁当前子树。
 3. **资源。** SubMesh 通过 Mesh 内槽表引用 MaterialID，材质可引用 TextureID。上传时统一使用线性过滤和 Repeat。缺省材质使用白色因子，缺省纹理使用全局白纹理。所有资源 ID 都是当前 Scene 内的下标。
 4. **绘制。** 首帧开始后、录制绘制前调用 RenderSystem::LoadScene，全量同步上传。成功后可显式调用 Scene::ReleaseCpuData。切换时先加载目标再更新活动指针。RenderScene 绑定当前 World 的查询与 GPU 资源。单线程、单视图、不流式加载。
 5. **显示。** S07 显式 VertexColor。S08 使用 DamagedHelmet，默认 Unlit 计算线性纹理色、因子与顶点色的乘积，按 Opaque 输出。保留 WorldNormal 调试模式。

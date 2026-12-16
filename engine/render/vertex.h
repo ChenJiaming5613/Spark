@@ -1,6 +1,6 @@
 #pragma once
 
-#include "scene/mesh_data.h"
+#include "scene/resource_data.h"
 
 namespace spark::render {
 using Vertex  = scene::Vertex;

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "mesh_data.h"
+#include "resource_data.h"
 #include "transform.h"
 
 namespace spark::scene {

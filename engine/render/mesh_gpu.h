@@ -8,7 +8,6 @@
 
 namespace spark::render {
 
-
 struct MeshCreateInfo
 {
     std::span<const Vertex>   vertices;
@@ -16,10 +15,10 @@ struct MeshCreateInfo
     std::span<const SubMesh>  subMeshes;
 };
 
-class Mesh : public IntrusivePtrEnabled<Mesh>
+class MeshGpu : public IntrusivePtrEnabled<MeshGpu>
 {
 public:
-    ~Mesh() = default;
+    ~MeshGpu() = default;
     [[nodiscard]] const rhi::Buffer&       GetVertexBuffer() const { return *m_vertexBuffer; }
     [[nodiscard]] const rhi::Buffer&       GetIndexBuffer() const { return *m_indexBuffer; }
     [[nodiscard]] VkIndexType              GetIndexType() const { return VK_INDEX_TYPE_UINT32; }
@@ -27,13 +26,13 @@ public:
 
 private:
     friend class RenderSystem;
-    Mesh() = default;
+    MeshGpu() = default;
 
     rhi::BufferHandle    m_vertexBuffer;
     rhi::BufferHandle    m_indexBuffer;
     std::vector<SubMesh> m_subMeshes;
 };
 
-using MeshHandle = IntrusivePtr<Mesh>;
+using MeshGpuHandle = IntrusivePtr<MeshGpu>;
 
 }  // namespace spark::render

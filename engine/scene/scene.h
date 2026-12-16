@@ -2,9 +2,7 @@
 
 #include <flecs.h>
 
-#include "mesh_storage.h"
-#include "material_storage.h"
-#include "texture_storage.h"
+#include "resource_storage.h"
 #include "scene_components.h"
 
 namespace spark::scene {
@@ -29,12 +27,8 @@ public:
 
     [[nodiscard]] flecs::world&          GetWorld() { return m_world; }
     [[nodiscard]] const flecs::world&    GetWorld() const { return m_world; }
-    [[nodiscard]] MeshStorage&           GetMeshStorage() { return m_meshStorage; }
-    [[nodiscard]] const MeshStorage&     GetMeshStorage() const { return m_meshStorage; }
-    [[nodiscard]] MaterialStorage&       GetMaterialStorage() { return m_materialStorage; }
-    [[nodiscard]] const MaterialStorage& GetMaterialStorage() const { return m_materialStorage; }
-    [[nodiscard]] TextureStorage&        GetTextureStorage() { return m_textureStorage; }
-    [[nodiscard]] const TextureStorage&  GetTextureStorage() const { return m_textureStorage; }
+    [[nodiscard]] ResourceStorage&       GetResourceStorage() { return m_resourceStorage; }
+    [[nodiscard]] const ResourceStorage& GetResourceStorage() const { return m_resourceStorage; }
     void                                 ReleaseCpuData();
 
 private:
@@ -43,9 +37,7 @@ private:
     void          Attach(flecs::entity node, flecs::entity parent);
     flecs::entity Append(flecs::entity parent, const TransformComponent& local);
 
-    MeshStorage     m_meshStorage;
-    MaterialStorage m_materialStorage;
-    TextureStorage  m_textureStorage;
+    ResourceStorage m_resourceStorage;
     flecs::world    m_world;
     flecs::entity   m_root;
 
