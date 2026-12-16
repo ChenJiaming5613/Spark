@@ -1,68 +1,73 @@
 #include <catch2/catch_test_macros.hpp>
 
-#include "scene/scene.h"
-#include "scene/scene_components.h"
+#include "scene/scene_system.h"
 
 using namespace spark::scene;
 
 namespace {
-struct Marker
+MeshData Triangle()
 {
-    int value;
-};
+    return {"tri", std::vector<Vertex>(3), {0, 1, 2}, {}};
+}
 }  // namespace
 
-TEST_CASE("Flecs component changes preserve and release node references", "[scene]")
+TEST_CASE("One registered prefab creates independent trees across worlds", "[scene]")
 {
-    Scene scene;
-    auto  root     = scene.GetRootNode();
-    auto  ordinary = scene.CreateEntity();
-    ordinary.destruct();
-    CHECK(scene.GetTransformStorage().GetActiveCount() == 1);
-    auto first  = scene.CreateEntity();
-    auto second = scene.CreateEntity();
-    CHECK(scene.GetTransformStorage().GetActiveCount() == 1);
-    auto       node  = scene.CreateNode();
-    const auto index = node->GetTransformIndex();
-    first.set<NodeComponent>({node});
-    second.set<NodeComponent>({node});
-    first.set<Marker>({42});
-    REQUIRE(first.get<Marker>().value == 42);
-    first.remove<Marker>();
-    node->GetTransform().translation.x = 5;
-    scene.UpdateTransforms();
-    CHECK(first.get<NodeComponent>().node == second.get<NodeComponent>().node);
-    CHECK(first.get<NodeComponent>().node->GetWorldTransform()[3].x == 5);
-    CHECK(root->RemoveChild(node.Get()) == node);
-    node.Reset();
-    first.destruct();
-    CHECK(scene.GetTransformStorage().IsAllocated(index));
-    second.set<NodeComponent>({root});
-    CHECK_FALSE(scene.GetTransformStorage().IsAllocated(index));
-
-    auto removedNode = scene.CreateNode();
-    second.set<NodeComponent>({removedNode});
-    CHECK(root->RemoveChild(removedNode.Get()) == removedNode);
-    removedNode.Reset();
-    second.remove<NodeComponent>();
-    CHECK(scene.GetTransformStorage().GetActiveCount() == 1);
-    second.destruct();
+    SceneSystem system, other;
+    auto*       a       = system.CreateScene();
+    auto*       b       = system.CreateScene();
+    auto*       foreign = other.CreateScene();
+    REQUIRE(system.GetMeshStorage().AddMesh(Triangle()).index == 0);
+    flecs::entity one, two;
+    {
+        Prefab prefab;
+        CHECK_FALSE(a->Instantiate(prefab));
+        PrefabData data{{Triangle()}, {{.mesh = 0}, {.parent = 0, .mesh = 0}}};
+        REQUIRE(system.RegisterPrefab(std::move(data), prefab));
+        CHECK(prefab.GetMeshes()[0].index == 1);
+        CHECK_FALSE(foreign->Instantiate(prefab));
+        CHECK_FALSE(a->Instantiate(prefab, b->GetRoot()));
+        one = a->Instantiate(prefab);
+        two = b->Instantiate(prefab);
+    }
+    REQUIRE(one);
+    REQUIRE(two);
+    one.get_mut<TransformComponent>().translation.x = 4;
+    a->UpdateTransforms();
+    b->UpdateTransforms();
+    CHECK(a->GetMeshQuery().count() == 2);
+    CHECK(b->GetMeshQuery().count() == 2);
+    flecs::entity saved;
+    one.children([&](flecs::entity e) { saved = e; });
+    REQUIRE(saved);
+    CHECK(saved.get<MeshComponent>().mesh.index == 1);
+    CHECK(saved.get<WorldTransformComponent>().matrix[3].x == 4);
+    REQUIRE(a->SetParent(saved, a->GetRoot()));
+    auto movedIn = a->CreateNode(one);
+    REQUIRE(a->DestroyNode(one));
+    CHECK_FALSE(movedIn.is_alive());
+    CHECK(saved.is_alive());
+    CHECK(a->GetMeshQuery().count() == 2);
+    CHECK_FALSE(other.DestroyScene(a));
+    CHECK_FALSE(system.DestroyScene(nullptr));
+    CHECK(system.DestroyScene(a));
+    CHECK(two.is_alive());
+    CHECK(two.get<WorldTransformComponent>().matrix == glm::mat4(1.f));
+    CHECK(system.GetMeshStorage().GetMeshCount() == 2);
 }
 
-TEST_CASE("Scenes own independent worlds and release attached components at shutdown", "[scene]")
+TEST_CASE("Registration validates the complete batch before publishing IDs", "[scene]")
 {
-    Scene one;
-    Scene two;
-    auto  a = one.CreateNode();
-    auto  b = two.CreateNode();
-    CHECK(a->GetTransformIndex() == b->GetTransformIndex());
-    auto entity = one.CreateEntity();
-    auto other  = two.CreateEntity();
-    entity.set<NodeComponent>({a});
-    CHECK_FALSE(other.has<NodeComponent>());
-    a->GetTransform().translation.y = 3;
-    one.UpdateTransforms();
-    two.UpdateTransforms();
-    CHECK(a->GetWorldTransform()[3].y == 3);
-    CHECK(b->GetWorldTransform()[3].y == 0);
+    SceneSystem system;
+    Prefab      out;
+    REQUIRE(system.RegisterPrefab({{Triangle()}, {{.mesh = 0}}}, out));
+    auto bad       = Triangle();
+    bad.indices[2] = 3;
+    CHECK_FALSE(system.RegisterPrefab({{Triangle(), bad}, {}}, out));
+    CHECK_FALSE(system.RegisterPrefab({{}, {{.parent = 0}}}, out));
+    CHECK_FALSE(system.RegisterPrefab({{}, {{.mesh = 0}}}, out));
+    CHECK_FALSE(system.GetMeshStorage().AddMesh({}).IsValid());
+    CHECK(system.GetMeshStorage().GetMeshCount() == 1);
+    CHECK(out.GetMeshes().size() == 1);
+    REQUIRE(system.CreateScene()->Instantiate(out));
 }

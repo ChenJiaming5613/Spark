@@ -1,38 +1,75 @@
-#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
-#include "scene/scene.h"
+#include "scene/scene_system.h"
 
 using namespace spark::scene;
 
-TEST_CASE("Scene propagates root and ancestor transforms without accumulation", "[scene]")
+TEST_CASE("The world owns entities and mixed hierarchy depth follows reparenting", "[scene]")
 {
     Scene scene;
-    auto  root = scene.GetRootNode();
-    CHECK(scene.GetTransformStorage().GetActiveCount() == 1);
-    CHECK(root->GetWorldTransform() == glm::mat4(1));
-    scene.UpdateTransforms();
-    scene.UpdateTransforms();
-    CHECK(root->GetWorldTransform() == glm::mat4(1));
-    CHECK_FALSE(scene.CreateNode(nullptr));
+    auto  root     = scene.GetRoot();
+    auto  ordinary = scene.CreateEntity();
+    CHECK_FALSE(ordinary.has<TransformComponent>());
+    auto make = [&](flecs::entity parent, float x) {
+        auto e = scene.CreateNode(parent);
+        REQUIRE(e.is_alive());
+        e.get_mut<TransformComponent>().translation.x = x;
+        return e;
+    };
+    auto a = make(root, 1);
+    auto b = make(root, 10);
+    auto c = make(a, 2);
+    auto d = make(c, 3);
+    CHECK_FALSE(a.has<flecs::Parent>());
+    CHECK(c.has<flecs::Parent>());
+    auto check = [&](float expected) {
+        scene.UpdateTransforms();
+        CHECK(d.get<WorldTransformComponent>().matrix[3].x == expected);
+        CHECK(c.get<TransformComponent>().translation.x == 2.f);
+    };
+    check(6);
+    CHECK(scene.SetParent(c, b));
+    check(15);
+    REQUIRE(scene.DestroyNode(a));
+    check(15);
+    REQUIRE(scene.SetParent(c, root));
+    CHECK_FALSE(c.has<flecs::Parent>());
+    check(5);
+    REQUIRE(scene.SetParent(c, b));
+    CHECK(c.has<flecs::Parent>());
+    check(15);
+    REQUIRE(scene.DestroyNode(b));
+    CHECK_FALSE(d.is_alive());
+    CHECK_FALSE(c.is_alive());
+    CHECK_FALSE(scene.DestroyNode(b));
+    CHECK(ordinary.is_alive());
+}
 
-    auto car   = scene.CreateNode();
-    auto wheel = scene.CreateNode(car.Get());
-    CHECK(car->GetParent() == root.Get());
-    root->GetTransform().translation.x  = 1;
-    car->GetTransform().translation.x   = 10;
-    wheel->GetTransform().translation.x = 2;
-    scene.UpdateTransforms();
-    CHECK(wheel->GetWorldTransform()[3].x == 13);
-
-    car->GetTransform().rotation = glm::angleAxis(glm::radians(90.f), glm::vec3(0, 0, 1));
-    scene.UpdateTransforms();
-    CHECK(wheel->GetWorldTransform()[3].x == Catch::Approx(11));
-    CHECK(wheel->GetWorldTransform()[3].y == Catch::Approx(2));
-    car->GetTransform().scale = {3, 4, 5};
-    scene.UpdateTransforms();
-    CHECK(wheel->GetWorldTransform()[3].y == Catch::Approx(6));
-    const auto previous = wheel->GetWorldTransform();
-    scene.UpdateTransforms();
-    CHECK(wheel->GetWorldTransform() == previous);
+TEST_CASE("Hierarchy edits reject invalid paths without changing existing links", "[scene]")
+{
+    Scene s, other;
+    auto  root  = s.GetRoot();
+    auto  a     = s.CreateNode();
+    auto  b     = s.CreateNode(a);
+    auto  stale = s.CreateNode();
+    REQUIRE(s.DestroyNode(stale));
+    auto ordinary = s.CreateEntity();
+    CHECK_FALSE(s.SetParent(a, b));
+    CHECK_FALSE(s.SetParent(root, a));
+    CHECK_FALSE(s.DestroyNode(root));
+    CHECK_FALSE(s.DestroyNode(other.GetRoot()));
+    CHECK_FALSE(s.DestroyNode(ordinary));
+    for(auto invalid : {flecs::entity{}, stale, other.GetRoot(), ordinary})
+    {
+        CHECK_FALSE(s.CreateNode(invalid));
+        CHECK_FALSE(s.SetParent(a, invalid));
+    }
+    CHECK_FALSE(s.SetParent(a, a));
+    CHECK(s.SetParent(a, root));
+    CHECK(a.parent() == root);
+    CHECK(b.parent() == a);
+    a.set(TransformComponent{.rotation = glm::angleAxis(glm::radians(90.f), glm::vec3(0, 0, 1)), .scale = {2, 1, 1}});
+    b.get_mut<TransformComponent>().translation.x = 3.f;
+    s.UpdateTransforms();
+    CHECK(glm::length(glm::vec3(b.get<WorldTransformComponent>().matrix[3]) - glm::vec3(0, 6, 0)) < 1e-5f);
 }

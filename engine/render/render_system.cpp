@@ -1,11 +1,10 @@
-#include "renderer.h"
+#include "render_system.h"
 
 #include <array>
 #include <cstddef>
 #include <utility>
 
 #include "base/log.h"
-#include "render_components.h"
 #include "rhi/command_buffer.h"
 #include "rhi/device.h"
 #include "rhi/graphics_pipeline.h"
@@ -25,6 +24,11 @@ constexpr VkVertexInputBindingDescription   kVertexBinding{0, sizeof(Vertex), VK
 constexpr VkVertexInputAttributeDescription kVertexAttributes[]{
     {0, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(Vertex, position)},
     {1, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(Vertex, color)},
+};
+
+constexpr VkVertexInputAttributeDescription kNormalAttributes[]{
+    kVertexAttributes[0],
+    {1, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(Vertex, normal)},
 };
 
 bool ReadShader(const char* path, std::vector<uint32_t>& spirv)
@@ -61,15 +65,15 @@ bool DrawMesh(rhi::CommandBuffer& cmd, const Mesh& mesh, const glm::mat4& model)
 
 }  // namespace
 
-Renderer::~Renderer() = default;
+RenderSystem::~RenderSystem() = default;
 
-bool Renderer::Init(rhi::Device& device)
+bool RenderSystem::Init(rhi::Device& device)
 {
     if(m_device == &device)
         return true;
     if(m_device || device.GetFrameContextCount() == 0)
     {
-        SPARK_LOG_ERROR("Renderer initialization requires a valid Device and cannot change Device.");
+        SPARK_LOG_ERROR("RenderSystem initialization requires a valid Device and cannot change Device.");
         return false;
     }
 
@@ -103,17 +107,17 @@ bool Renderer::Init(rhi::Device& device)
     return true;
 }
 
-bool Renderer::Render(rhi::CommandBuffer& cmd, const rhi::RenderPassInfo& pass, scene::Scene& scene, const RenderView& view)
+bool RenderSystem::Render(rhi::CommandBuffer& cmd, const rhi::RenderPassInfo& pass, scene::Scene& scene, const RenderView& view)
 {
-    if(!m_device || cmd.GetDevice() != m_device || m_failedMesh)
+    if(!m_device || cmd.GetDevice() != m_device || m_failedStaging)
     {
-        SPARK_LOG_ERROR("Renderer is unavailable for the command buffer's Device.");
+        SPARK_LOG_ERROR("RenderSystem is unavailable for the command buffer's Device.");
         return false;
     }
     const auto frameId = m_device->GetFrameId();
     if(m_hasRendered && m_lastFrameId == frameId)
     {
-        SPARK_LOG_ERROR("Renderer accepts only one Render call per frame.");
+        SPARK_LOG_ERROR("RenderSystem accepts only one Render call per frame.");
         return false;
     }
     m_hasRendered = true;
@@ -122,7 +126,7 @@ bool Renderer::Render(rhi::CommandBuffer& cmd, const rhi::RenderPassInfo& pass, 
     if(cmd.GetFrameId() != frameId || !cmd.IsRenderPassOpen() || m_frames.size() != m_device->GetFrameContextCount()
        || pass.renderArea.extent.width == 0 || pass.renderArea.extent.height == 0)
     {
-        SPARK_LOG_ERROR("Renderer requires the current frame's open pass and a valid render area and frame slot.");
+        SPARK_LOG_ERROR("RenderSystem requires the current frame's open pass and a valid render area and frame slot.");
         return false;
     }
 
@@ -130,9 +134,18 @@ bool Renderer::Render(rhi::CommandBuffer& cmd, const rhi::RenderPassInfo& pass, 
     if(!frame.camera->WriteHostData(0, std::as_bytes(std::span{&view.viewProjection, 1})))
         return false;
 
+    const bool normals = view.shadingMode == ShadingMode::WorldNormal;
+    if(normals && m_normalVS.empty())
+    {
+        std::vector<uint32_t> vs, ps;
+        if(!ReadShader("shaders/normal_VSMain.vert.spv", vs) || !ReadShader("shaders/normal_PSMain.frag.spv", ps))
+            return false;
+        m_normalVS = std::move(vs);
+        m_normalPS = std::move(ps);
+    }
     const rhi::GraphicsPipelineDesc pipelineDesc{
-        .vertexSpirv      = m_vertexSpirv,
-        .fragmentSpirv    = m_fragmentSpirv,
+        .vertexSpirv      = normals ? m_normalVS : m_vertexSpirv,
+        .fragmentSpirv    = normals ? m_normalPS : m_fragmentSpirv,
         .vertexEntry      = "VSMain",
         .fragmentEntry    = "PSMain",
         .topology         = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,
@@ -140,7 +153,7 @@ bool Renderer::Render(rhi::CommandBuffer& cmd, const rhi::RenderPassInfo& pass, 
         .depthTestEnable  = true,
         .depthWriteEnable = true,
         .vertexBindings   = std::span{&kVertexBinding, 1},
-        .vertexAttributes = kVertexAttributes,
+        .vertexAttributes = normals ? std::span{kNormalAttributes} : std::span{kVertexAttributes},
         .pipelineLayout   = m_pipelineLayout,
     };
     auto pipeline = m_device->RequestGraphicsPipeline(pass, pipelineDesc);
@@ -148,26 +161,17 @@ bool Renderer::Render(rhi::CommandBuffer& cmd, const rhi::RenderPassInfo& pass, 
        || !cmd.BindDescriptorSet(0, *frame.set))
         return false;
 
-    const auto root  = scene.GetRootNode();
-    const auto query = scene.GetWorld().query<const scene::NodeComponent, const MeshComponent>();
-    if(!query)
-        return false;
-
-    // A matching predicate terminates the query at the first recording error.
-    const auto failed = query.find([&](flecs::entity entity, const scene::NodeComponent& node, const MeshComponent& mesh) {
-        if(!node.node || !mesh.mesh || &node.node->GetScene() != &scene)
-        {
-            SPARK_LOG_ERROR("Entity {} has an empty Mesh or Node, or a Node owned by another Scene.", entity.id());
-            return true;
-        }
-
-        const scene::Node* top = node.node.Get();
-        while(top->GetParent())
-            top = top->GetParent();
-        if(top != root.Get())
-            return false;
-        return !DrawMesh(cmd, *mesh.mesh, node.node->GetWorldTransform());
-    });
+    const auto* storage = scene.GetMeshStorage();
+    const auto  failed  = scene.GetMeshQuery().find(
+        [&](flecs::entity entity, const scene::WorldTransformComponent& world, const scene::MeshComponent& component) {
+            const auto id = component.mesh;
+            if(!storage || storage != m_sourceStorage || !storage->IsValid(id) || id.index >= m_meshes.size())
+            {
+                SPARK_LOG_ERROR("Entity {} references an invalid or unprepared Mesh {}", entity.id(), id.index);
+                return true;
+            }
+            return !DrawMesh(cmd, *m_meshes[id.index], world.matrix);
+        });
     return !failed;
 }
 

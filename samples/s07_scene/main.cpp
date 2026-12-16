@@ -4,8 +4,7 @@
 #include <glm/gtc/matrix_transform.hpp>
 
 #include "application/application.h"
-#include "render/render_components.h"
-#include "render/renderer.h"
+#include "render/render_system.h"
 #include "rhi/command_buffer.h"
 #include "rhi/device.h"
 #include "scene/scene.h"
@@ -15,7 +14,7 @@ namespace {
 
 using namespace spark;
 
-render::MeshHandle MakeCube(render::Renderer& renderer)
+scene::MeshData MakeCube()
 {
     constexpr std::array positions{
         glm::vec3{-0.85f, -0.85f, -0.85f}, glm::vec3{0.85f, -0.85f, -0.85f}, glm::vec3{0.85f, 0.85f, -0.85f},
@@ -48,7 +47,7 @@ render::MeshHandle MakeCube(render::Renderer& renderer)
         for(uint32_t index = 0; index < std::size(quad); ++index)
             indices[i * std::size(quad) + index] = base + quad[index];
     }
-    return renderer.CreateMesh({vertices, indices, {}});
+    return {"Cube", {vertices.begin(), vertices.end()}, {indices.begin(), indices.end()}, {}};
 }
 
 class SceneApp final : public application::Application
@@ -71,9 +70,9 @@ protected:
         if(!m_initializedDevice && !InitResources(device))
             return false;
 
-        const auto time                     = static_cast<float>(elapsedSeconds);
-        m_pivot->GetTransform().rotation    = glm::angleAxis(time, glm::vec3(0, 1, 0));
-        m_cubes[1]->GetTransform().rotation = glm::angleAxis(2.f * time, glm::vec3(1, 0, 0));
+        const auto time                                          = static_cast<float>(elapsedSeconds);
+        m_pivot.get_mut<scene::TransformComponent>().rotation    = glm::angleAxis(time, glm::vec3(0, 1, 0));
+        m_cubes[1].get_mut<scene::TransformComponent>().rotation = glm::angleAxis(2.f * time, glm::vec3(1, 0, 0));
         m_scene.UpdateTransforms();
 
         auto       pass   = device.GetBackbufferRenderPassInfo(rhi::BackbufferRenderPassType::ColorDepth);
@@ -101,8 +100,8 @@ private:
         m_initializedDevice = &device;
         if(!m_renderer.Init(device))
             return false;
-        m_cubeMesh = MakeCube(m_renderer);
-        if(!m_cubeMesh)
+        const auto cube = m_storage.AddMesh(MakeCube());
+        if(!cube.IsValid() || !m_renderer.PrepareResources(m_storage))
             return false;
         m_pivot = m_scene.CreateNode();
         if(!m_pivot)
@@ -111,23 +110,21 @@ private:
         for(size_t i = 0; i < m_cubes.size(); ++i)
         {
             auto& node = m_cubes[i];
-            node       = m_scene.CreateNode(m_pivot.Get());
+            node       = m_scene.CreateNode(m_pivot);
             if(!node)
                 return false;
-            node->GetTransform().translation.x = 2.35f * (static_cast<float>(i) - 1.f);
-            auto entity                        = m_scene.CreateEntity();
-            entity.set<scene::NodeComponent>({node});
-            entity.set<render::MeshComponent>({m_cubeMesh});
+            node.get_mut<scene::TransformComponent>().translation.x = 2.35f * (static_cast<float>(i) - 1.f);
+            node.set(scene::MeshComponent{cube});
         }
         return true;
     }
 
-    rhi::Device*                     m_initializedDevice = nullptr;
-    render::Renderer                 m_renderer;
-    scene::Scene                     m_scene;
-    render::MeshHandle               m_cubeMesh;
-    scene::NodeHandle                m_pivot;
-    std::array<scene::NodeHandle, 3> m_cubes;
+    rhi::Device*                 m_initializedDevice = nullptr;
+    scene::MeshStorage           m_storage;
+    scene::Scene                 m_scene{m_storage};
+    render::RenderSystem         m_renderer;
+    flecs::entity                m_pivot;
+    std::array<flecs::entity, 3> m_cubes;
 };
 
 int SparkMain(int, char**)

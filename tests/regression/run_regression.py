@@ -28,6 +28,7 @@ SAMPLES = [
     "s04_render_to_texture",
     "s05_depth_tested_cube",
     "s07_scene",
+    "s08_gltf_scene",
 ]
 WIDTH = 240
 HEIGHT = 180

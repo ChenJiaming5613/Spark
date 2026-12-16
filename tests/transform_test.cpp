@@ -5,18 +5,18 @@
 
 #include "scene/transform.h"
 
-using spark::scene::Transform;
+using spark::scene::TransformComponent;
 
 TEST_CASE("Local transforms use translation, rotation and scale in column-vector order", "[scene]")
 {
     const auto quarterTurn = glm::angleAxis(glm::radians(90.f), glm::vec3(0.f, 0.f, 1.f));
-    CHECK(Transform{}.ToMatrix() == glm::mat4(1.f));
+    CHECK(TransformComponent{}.ToMatrix() == glm::mat4(1.f));
 
     struct Case
     {
-        Transform transform;
-        glm::vec4 point;
-        glm::vec4 expected;
+        TransformComponent transform;
+        glm::vec4          point;
+        glm::vec4          expected;
     };
 
     const std::array cases{
@@ -34,7 +34,8 @@ TEST_CASE("Local transforms use translation, rotation and scale in column-vector
             CHECK(point[i] == Catch::Approx(test.expected[i]).margin(1e-5));
     }
 
-    const auto world = Transform{.rotation = quarterTurn}.ToMatrix() * Transform{.translation = {2, 0, 0}}.ToMatrix();
+    const auto world =
+        TransformComponent{.rotation = quarterTurn}.ToMatrix() * TransformComponent{.translation = {2, 0, 0}}.ToMatrix();
     CHECK(world[3].x == Catch::Approx(0).margin(1e-5));
     CHECK(world[3].y == Catch::Approx(2));
 }

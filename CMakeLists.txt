@@ -61,6 +61,7 @@ if (SPARK_BUILD_APPLICATION)
     add_subdirectory(samples/s05_depth_tested_cube)
     add_subdirectory(samples/s06_uniform_buffer)
     add_subdirectory(samples/s07_scene)
+    add_subdirectory(samples/s08_gltf_scene)
     add_subdirectory(samples/sandbox)
 endif ()
 

@@ -6,8 +6,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
-#include "render/render_components.h"
-#include "render/renderer.h"
+#include "render/render_system.h"
 #include "rhi/command_buffer.h"
 #include "rhi/context.h"
 #include "rhi/device.h"
@@ -78,9 +77,11 @@ struct RenderFixture
         return meshes.emplace_back(std::move(mesh));
     }
 
-    flecs::entity AddEntity(const scene::NodeHandle& node, const render::MeshHandle& mesh)
+    scene::MeshID AddTriangle()
     {
-        return scene.CreateEntity().set<scene::NodeComponent>({node}).set<render::MeshComponent>({mesh});
+        auto id = storage.AddMesh({"triangle", {vertices.begin(), vertices.end()}, {triangle.begin(), triangle.end()}, {}});
+        REQUIRE(id.IsValid());
+        return id;
     }
 
     const std::array<render::Vertex, 3>      vertices{{
@@ -92,8 +93,9 @@ struct RenderFixture
     ShaderFiles                              files;
     rhi::Context                             context;
     rhi::Device                              device;
-    render::Renderer                         renderer;
-    scene::Scene                             scene;
+    render::RenderSystem                     renderer;
+    scene::MeshStorage                       storage;
+    scene::Scene                             scene{storage};
     std::vector<render::MeshHandle>          meshes;
     rhi::RenderPassInfo                      pass;
 };

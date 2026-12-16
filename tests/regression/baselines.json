@@ -54,5 +54,13 @@
     "sha256": "e6bfa92141282a888d782d0fcf2f225b441bc3cd754ca1e14ca2b848e0a1c5f1",
     "tolerance": 0,
     "width": 240
+  },
+  "s08_gltf_scene": {
+    "file": "baselines/s08_gltf_scene.png",
+    "frame": 2,
+    "height": 180,
+    "sha256": "9aea04785d763e7dbce8ec5e941d379bb9af6c0f59bd1c8e892c9c8bbea85407",
+    "tolerance": 1,
+    "width": 240
   }
 }

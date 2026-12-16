@@ -5,7 +5,7 @@
 
 namespace spark::scene {
 
-struct Transform
+struct TransformComponent
 {
     glm::vec3 translation{0.f};
     glm::quat rotation{1.f, 0.f, 0.f, 0.f};

@@ -1,0 +1,519 @@
+#include "gltf_importer.h"
+#include "base/log.h"
+
+#include "utils/file.h"
+
+#include <algorithm>
+#include <climits>
+#include <cmath>
+#include <cstring>
+#include <memory>
+#include <optional>
+#include <string_view>
+#include <utility>
+
+#include <glm/gtc/quaternion.hpp>
+
+#define CGLTF_IMPLEMENTATION
+#include <cgltf.h>
+
+namespace spark::asset {
+namespace {
+
+constexpr std::string_view kBase64Alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+bool                       DecomposeTransform(const cgltf_float* matrix, scene::TransformComponent& out)
+{
+    glm::mat4 transform;
+    for(size_t column = 0; column < 4; ++column)
+        for(size_t row = 0; row < 4; ++row)
+            transform[column][row] = matrix[column * 4 + row];
+
+    const glm::vec3 columns[3] = {glm::vec3(transform[0]), glm::vec3(transform[1]), glm::vec3(transform[2])};
+    glm::vec3       scale{glm::length(columns[0]), glm::length(columns[1]), glm::length(columns[2])};
+    glm::mat3       rotation(1.f);
+    int             present = 0, missing = 0, known = 0;
+    for(int i = 0; i < 3; ++i)
+    {
+        if(!std::isfinite(scale[i]))
+            return false;
+        if(scale[i] > 0)
+        {
+            rotation[i] = columns[i] / scale[i];
+            known       = i;
+            ++present;
+        }
+        else
+            missing = i;
+    }
+    // A collapsed axis has no unique rotation. Complete a right-handed basis,
+    // then verify that it reconstructs the original affine matrix.
+    if(present == 1)
+    {
+        const auto axis           = std::abs(rotation[known].x) < 0.9f ? glm::vec3(1, 0, 0) : glm::vec3(0, 1, 0);
+        rotation[(known + 1) % 3] = glm::normalize(glm::cross(rotation[known], axis));
+        missing                   = (known + 2) % 3;
+    }
+    if(present == 1 || present == 2)
+        rotation[missing] = glm::cross(rotation[(missing + 1) % 3], rotation[(missing + 2) % 3]);
+    if(glm::determinant(rotation) < 0.0F)
+    {
+        scale.x     = -scale.x;
+        rotation[0] = -rotation[0];
+    }
+
+    out.translation    = glm::vec3(transform[3]);
+    out.rotation       = glm::normalize(glm::quat_cast(rotation));
+    out.scale          = scale;
+    const auto rebuilt = out.ToMatrix();
+    for(int col = 0; col < 4; ++col)
+        for(int row = 0; row < 4; ++row)
+            if(!std::isfinite(rebuilt[col][row]) || !std::isfinite(transform[col][row])
+               || std::abs(rebuilt[col][row] - transform[col][row]) > 1e-5f * std::max(1.f, std::abs(transform[col][row])))
+                return false;
+    return true;
+}
+
+int HexValue(char c)
+{
+    if(c >= '0' && c <= '9')
+        return c - '0';
+    if(c >= 'a' && c <= 'f')
+        return c - 'a' + 10;
+    if(c >= 'A' && c <= 'F')
+        return c - 'A' + 10;
+    return -1;
+}
+
+// Percent-decodes a glTF URI. Returns nullopt on malformed escapes or NUL.
+std::optional<std::string> DecodeUri(std::string_view uri)
+{
+    std::string decoded;
+    decoded.reserve(uri.size());
+    for(size_t i = 0; i < uri.size(); ++i)
+    {
+        if(uri[i] != '%')
+        {
+            decoded += uri[i];
+            continue;
+        }
+        if(uri.size() - i < 3)
+            return std::nullopt;
+        const int high = HexValue(uri[i + 1]);
+        const int low  = HexValue(uri[i + 2]);
+        if(high < 0 || low < 0)
+            return std::nullopt;
+        decoded += static_cast<char>(high * 16 + low);
+        i += 2;
+    }
+    if(decoded.find('\0') != std::string::npos)
+        return std::nullopt;
+    return decoded;
+}
+
+// Resolves a decoded, relative URI against the directory of `model`.
+std::optional<std::string> ResolveUri(std::string_view model, std::string_view uri)
+{
+    if(uri.find('\\') != uri.npos || uri == ".." || uri.starts_with("../") || uri.ends_with("/..") || uri.find("/../") != uri.npos)
+        return std::nullopt;
+    if(uri.empty() || uri.front() == '/' || uri.front() == '\\' || uri.find(':') != std::string::npos)
+        return std::nullopt;
+
+    std::vector<std::string_view> segments;
+    const auto                    addSegments = [&segments](std::string_view path) {
+        while(!path.empty())
+        {
+            const auto separator = path.find('/');
+            const auto segment   = path.substr(0, separator);
+            if(!segment.empty() && segment != "." && segment != "..")
+                segments.push_back(segment);
+            if(separator == path.npos)
+                break;
+            path.remove_prefix(separator + 1);
+        }
+    };
+
+    const auto slash = model.rfind('/');
+    if(slash != model.npos)
+        addSegments(model.substr(0, slash));
+    addSegments(uri);
+    if(segments.empty())
+        return std::nullopt;
+
+    std::string result;
+    for(auto segment : segments)
+    {
+        if(!result.empty())
+            result += '/';
+        result += segment;
+    }
+    return result;
+}
+
+std::optional<std::vector<uint8_t>> DecodeBase64(std::string_view input)
+{
+    if(input.empty() || input.size() % 4 != 0)
+        return std::nullopt;
+    const size_t         padding = input.ends_with("==") ? 2 : (input.ends_with('=') ? 1 : 0);
+    const size_t         size    = input.size() / 4 * 3 - padding;
+    std::vector<uint8_t> output;
+    output.reserve(size);
+
+    uint32_t bits    = 0;
+    unsigned pending = 0;
+    for(char c : input.substr(0, input.size() - padding))
+    {
+        const auto digit = kBase64Alphabet.find(c);
+        if(digit == kBase64Alphabet.npos)
+            return std::nullopt;
+        bits = (bits << 6) | static_cast<uint32_t>(digit);
+        pending += 6;
+        if(pending >= 8)
+        {
+            pending -= 8;
+            output.push_back(static_cast<uint8_t>(bits >> pending));
+        }
+    }
+    if(output.size() != size || (bits & ((1u << pending) - 1u)) != 0)
+        return std::nullopt;
+    return output;
+}
+
+std::optional<std::vector<uint8_t>> DataUriBytes(std::string_view uri, std::string_view mime)
+{
+    const std::string prefix = std::string("data:") + std::string(mime) + ";base64,";
+    if(!uri.starts_with(prefix))
+        return std::nullopt;
+    return DecodeBase64(uri.substr(prefix.size()));
+}
+
+bool ReadBuffers(const char* path, cgltf_data& data, std::vector<std::vector<uint8_t>>& buffers)
+{
+    buffers.resize(data.buffers_count);
+    for(size_t i = 0; i < data.buffers_count; ++i)
+    {
+        auto& buffer = data.buffers[i];
+        if(!buffer.uri)
+        {
+            if(i != 0 || data.file_type != cgltf_file_type_glb || !data.bin || data.bin_size < buffer.size || buffer.size == 0)
+                return false;
+            buffer.data             = const_cast<void*>(data.bin);
+            buffer.data_free_method = cgltf_data_free_method_none;
+            continue;
+        }
+
+        const auto uri = DecodeUri(buffer.uri);
+        if(!uri)
+            return false;
+        if(uri->starts_with("data:"))
+        {
+            auto bytes = DataUriBytes(*uri, "application/octet-stream");
+            if(!bytes)
+                bytes = DataUriBytes(*uri, "application/gltf-buffer");
+            if(!bytes)
+                return false;
+            buffers[i] = std::move(*bytes);
+        }
+        else
+        {
+            const auto resolved = ResolveUri(path, *uri);
+            if(!resolved || !utils::ReadFile(resolved->c_str(), buffers[i]))
+                return false;
+        }
+        if(buffer.size == 0 || buffers[i].size() < buffer.size)
+            return false;
+        buffer.data             = buffers[i].data();
+        buffer.data_free_method = cgltf_data_free_method_none;
+    }
+    return true;
+}
+
+const cgltf_attribute* FindAttribute(const cgltf_primitive& primitive, cgltf_attribute_type type)
+{
+    for(size_t i = 0; i < primitive.attributes_count; ++i)
+        if(primitive.attributes[i].type == type && primitive.attributes[i].index == 0)
+            return &primitive.attributes[i];
+    return nullptr;
+}
+
+// Check ranges before cgltf_validate, including arithmetic that could wrap on 32-bit devices.
+bool ValidRanges(const cgltf_data& data)
+{
+    for(size_t i = 0; i < data.buffer_views_count; ++i)
+    {
+        const auto& v = data.buffer_views[i];
+        if(!v.buffer || v.offset > v.buffer->size || v.size > v.buffer->size - v.offset)
+            return false;
+    }
+    auto fits = [](const cgltf_buffer_view* v, size_t offset, size_t count, size_t stride, size_t width, size_t alignment) {
+        return v && count && width && stride >= width && alignment && stride % alignment == 0 && offset <= v->size
+               && (offset + v->offset) % alignment == 0 && width <= v->size - offset
+               && count - 1 <= (v->size - offset - width) / stride;
+    };
+    for(size_t i = 0; i < data.accessors_count; ++i)
+    {
+        const auto&  a     = data.accessors[i];
+        const size_t width = cgltf_calc_size(a.type, a.component_type);
+        const size_t align = cgltf_component_size(a.component_type);
+        if(!a.count || a.count > UINT32_MAX || !width
+           || (a.buffer_view && !fits(a.buffer_view, a.offset, a.count, a.stride, width, align)))
+            return false;
+        if(!a.is_sparse)
+            continue;
+        const auto& s    = a.sparse;
+        const auto  size = cgltf_component_size(s.indices_component_type);
+        if((s.indices_component_type != cgltf_component_type_r_8u && s.indices_component_type != cgltf_component_type_r_16u
+            && s.indices_component_type != cgltf_component_type_r_32u)
+           || s.count > a.count || !fits(s.indices_buffer_view, s.indices_byte_offset, s.count, size, size, size)
+           || !fits(s.values_buffer_view, s.values_byte_offset, s.count, width, width, align))
+            return false;
+        cgltf_accessor indices{};
+        indices.buffer_view    = s.indices_buffer_view;
+        indices.offset         = s.indices_byte_offset;
+        indices.component_type = s.indices_component_type;
+        indices.stride         = size;
+        size_t previous        = 0;
+        for(size_t j = 0; j < s.count; ++j)
+        {
+            size_t index = cgltf_accessor_read_index(&indices, j);
+            if(index >= a.count || (j && index <= previous))
+                return false;
+            previous = index;
+        }
+    }
+    return true;
+}
+
+// Sparse values are tightly packed even when the base view is interleaved.
+template <class F>
+bool ReadElements(cgltf_accessor a, F write)
+{
+    const bool sparse = a.is_sparse;
+    a.is_sparse       = false;
+    for(size_t i = 0; i < a.count; ++i)
+        if(!write(a, i, i))
+            return false;
+    if(!sparse)
+        return true;
+    const auto&    s = a.sparse;
+    cgltf_accessor indices{};
+    indices.buffer_view    = s.indices_buffer_view;
+    indices.component_type = s.indices_component_type;
+    indices.stride         = cgltf_component_size(indices.component_type);
+    indices.offset         = s.indices_byte_offset;
+    a.buffer_view          = s.values_buffer_view;
+    a.offset               = s.values_byte_offset;
+    a.stride               = cgltf_calc_size(a.type, a.component_type);
+    for(size_t i = 0; i < s.count; ++i)
+        if(!write(a, i, cgltf_accessor_read_index(&indices, i)))
+            return false;
+    return true;
+}
+
+bool AppendPrimitive(const cgltf_primitive& p, scene::MeshData& mesh)
+{
+    if(p.type != cgltf_primitive_type_triangles || p.targets_count || p.has_draco_mesh_compression)
+        return false;
+    const auto* position = FindAttribute(p, cgltf_attribute_type_position);
+    if(!position || !position->data || position->data->component_type != cgltf_component_type_r_32f)
+        return false;
+    const auto count      = position->data->count;
+    const auto n          = p.indices ? p.indices->count : count;
+    const bool hasNormals = FindAttribute(p, cgltf_attribute_type_normal) != nullptr;
+    if(!count || !n || n % 3 || mesh.vertices.size() > INT32_MAX || n > UINT32_MAX - mesh.indices.size()
+       || (hasNormals ? count : n) > UINT32_MAX - mesh.vertices.size())
+        return false;
+
+    std::vector<scene::Vertex> vertices(count);
+    auto                       read = [&](cgltf_attribute_type type, auto member, int width) {
+        const auto* attr = FindAttribute(p, type);
+        if(!attr)
+            return true;
+        const auto* a = attr->data;
+        if(!a || a->count != count || (a->type != cgltf_type_vec2 && a->type != cgltf_type_vec3 && a->type != cgltf_type_vec4))
+            return false;
+        const bool normalized =
+            (a->component_type == cgltf_component_type_r_8u || a->component_type == cgltf_component_type_r_16u)
+            && a->normalized && (type == cgltf_attribute_type_color || type == cgltf_attribute_type_texcoord);
+        if(!normalized && (a->component_type != cgltf_component_type_r_32f || a->normalized))
+            return false;
+        const int fields = int(cgltf_num_components(a->type));
+        if(fields != width && !(type == cgltf_attribute_type_color && fields == 3))
+            return false;
+        return ReadElements(*a, [&](const cgltf_accessor& src, size_t from, size_t to) {
+            float values[4]{};
+            if(!cgltf_accessor_read_float(&src, from, values, 4))
+                return false;
+            for(int i = 0; i < fields; ++i)
+            {
+                if(!std::isfinite(values[i]))
+                    return false;
+                (vertices[to].*member)[i] = values[i];
+            }
+            return true;
+        });
+    };
+    using V = scene::Vertex;
+    if(!read(cgltf_attribute_type_position, &V::position, 3) || !read(cgltf_attribute_type_normal, &V::normal, 3)
+       || !read(cgltf_attribute_type_texcoord, &V::texCoord, 2) || !read(cgltf_attribute_type_color, &V::color, 4)
+       || (hasNormals && !read(cgltf_attribute_type_tangent, &V::tangent, 4)))
+        return false;
+
+    std::vector<uint32_t> indices(n);
+    if(p.indices)
+    {
+        const auto t = p.indices->component_type;
+        if(p.indices->type != cgltf_type_scalar
+           || (t != cgltf_component_type_r_8u && t != cgltf_component_type_r_16u && t != cgltf_component_type_r_32u))
+            return false;
+        ReadElements(*p.indices, [&](const cgltf_accessor& src, size_t from, size_t to) {
+            indices[to] = static_cast<uint32_t>(cgltf_accessor_read_index(&src, from));
+            return true;
+        });
+    }
+    else
+        for(size_t i = 0; i < n; ++i)
+            indices[i] = static_cast<uint32_t>(i);
+    for(auto i : indices)
+        if(i >= count)
+            return false;
+    mesh.subMeshes.push_back(
+        {uint32_t(mesh.indices.size()), uint32_t(n), int32_t(mesh.vertices.size()), uint32_t(mesh.subMeshes.size())});
+    if(hasNormals)
+    {
+        for(auto& v : vertices)
+        {
+            const float length = glm::length(v.normal);
+            if(!std::isfinite(length) || length <= 0)
+                return false;
+            v.normal /= length;
+        }
+        mesh.vertices.insert(mesh.vertices.end(), vertices.begin(), vertices.end());
+        mesh.indices.insert(mesh.indices.end(), indices.begin(), indices.end());
+    }
+    else
+    {
+        size_t degenerate = 0;
+        for(size_t i = 0; i < n; i += 3)
+        {
+            const auto a     = vertices[indices[i]].position;
+            const auto cross = glm::cross(vertices[indices[i + 1]].position - a, vertices[indices[i + 2]].position - a);
+            const float length = glm::length(cross);
+            if(!std::isfinite(length))
+                return false;
+            if(!length)
+                ++degenerate;
+            const auto normal = length > 0 ? cross / length : glm::vec3(0, 1, 0);
+            for(size_t j = i; j < i + 3; ++j)
+            {
+                auto& v  = mesh.vertices.emplace_back(vertices[indices[j]]);
+                v.normal = normal;
+                mesh.indices.push_back(uint32_t(j));
+            }
+        }
+        if(degenerate)
+            SPARK_LOG_WARN("{} degenerate triangles in glTF primitive", degenerate);
+    }
+    return true;
+}
+
+bool ReadTransform(const cgltf_node& node, scene::TransformComponent& local)
+{
+    if(node.has_matrix)
+        return DecomposeTransform(node.matrix, local);
+    for(int i = 0; i < 3; ++i)
+    {
+        if(!std::isfinite(node.translation[i]) || !std::isfinite(node.scale[i]))
+            return false;
+        local.translation[i] = node.translation[i];
+        local.scale[i]       = node.scale[i];
+    }
+    const auto* q = node.rotation;
+    glm::quat   rotation(q[3], q[0], q[1], q[2]);
+    const auto  length = glm::length(rotation);
+    if(!std::isfinite(length) || length <= 0)
+        return false;
+    local.rotation = rotation / length;
+    return true;
+}
+
+}  // namespace
+
+bool ImportGLTF(const char* path, scene::PrefabData& output, const GLTFImportOptions& options)
+{
+    auto fail = [&](const char* reason) {
+        SPARK_LOG_ERROR("glTF '{}': {}", path ? path : "", reason);
+        return false;
+    };
+    std::vector<uint8_t>              file;
+    std::vector<std::vector<uint8_t>> buffers;
+    if(!path || !*path || !utils::ReadFile(path, file) || file.empty() || file.size() > INT_MAX)
+        return fail("read failed");
+    cgltf_data*         parsed = nullptr;
+    const cgltf_options config{};
+    if(cgltf_parse(&config, file.data(), file.size(), &parsed) != cgltf_result_success)
+        return fail("parse failed");
+    std::unique_ptr<cgltf_data, decltype(&cgltf_free)> data(parsed, cgltf_free);
+    if(!data->asset.version || std::strcmp(data->asset.version, "2.0") || data->extensions_required_count)
+        return fail("unsupported version or required extension");
+    if(!ReadBuffers(path, *data, buffers) || !ValidRanges(*data) || cgltf_validate(data.get()) != cgltf_result_success)
+        return fail("invalid buffer or glTF structure");
+    if(data->animations_count)
+        SPARK_LOG_WARN("Ignoring animation channels in '{}'", path);
+    if(!data->scenes_count || (options.sceneIndex != scene::InvalidIndex && options.sceneIndex >= data->scenes_count))
+        return fail("invalid scene index");
+    const auto& selected = options.sceneIndex != scene::InvalidIndex ? data->scenes[options.sceneIndex] :
+                                                                       (data->scene ? *data->scene : data->scenes[0]);
+
+    scene::PrefabData                                   result;
+    std::vector<uint32_t>                               remap(data->meshes_count, scene::InvalidIndex);
+    std::vector<bool>                                   seen(data->nodes_count);
+    std::vector<std::pair<const cgltf_node*, uint32_t>> stack;
+    for(size_t i = selected.nodes_count; i > 0; --i)
+        stack.emplace_back(selected.nodes[i - 1], scene::InvalidIndex);
+    while(!stack.empty())
+    {
+        const auto [node, parent] = stack.back();
+        stack.pop_back();
+        const size_t          index = node - data->nodes;
+        scene::PrefabNodeData desc;
+        if(seen[index] || node->skin || node->weights_count || !ReadTransform(*node, desc.local))
+        {
+            SPARK_LOG_ERROR("glTF '{}': invalid or unsupported node {}", path, index);
+            return false;
+        }
+        seen[index] = true;
+        desc.parent = parent;
+        if(node->name)
+            desc.name = node->name;
+        if(node->mesh)
+        {
+            const auto&  mesh   = *node->mesh;
+            const size_t id     = node->mesh - data->meshes;
+            auto&        mapped = remap[id];
+            if(mapped == scene::InvalidIndex)
+            {
+                if(!mesh.primitives_count || mesh.weights_count)
+                    return fail("empty or morph mesh");
+                mapped     = uint32_t(result.meshes.size());
+                auto& dest = result.meshes.emplace_back();
+                if(mesh.name)
+                    dest.name = mesh.name;
+                for(size_t i = 0; i < mesh.primitives_count; ++i)
+                    if(!AppendPrimitive(mesh.primitives[i], dest))
+                    {
+                        SPARK_LOG_ERROR("glTF '{}': invalid node {}, mesh {}, primitive {}", path, index, id, i);
+                        return false;
+                    }
+            }
+            desc.mesh = mapped;
+        }
+        const auto current = uint32_t(result.nodes.size());
+        result.nodes.push_back(std::move(desc));
+        for(size_t i = node->children_count; i > 0; --i)
+            stack.emplace_back(node->children[i - 1], current);
+    }
+    output = std::move(result);
+    return true;
+}
+
+}  // namespace spark::asset

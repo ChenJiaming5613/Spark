@@ -141,6 +141,18 @@ android {
 
             buildConfigField("String", "NATIVE_LIB_NAME", "\"spark_s07_scene\"")
         }
+        create("spark_s08_gltf_scene") {
+            dimension = "sample"
+
+            externalNativeBuild {
+                cmake {
+                    targets += "spark_s08_gltf_scene"
+                    arguments += "-DSPARK_ANDROID_FLAVOR=spark_s08_gltf_scene"
+                }
+            }
+
+            buildConfigField("String", "NATIVE_LIB_NAME", "\"spark_s08_gltf_scene\"")
+        }
     }
 
     buildFeatures {
@@ -168,6 +180,9 @@ android {
         }
         getByName("spark_s07_scene") {
             assets.directories.add("build/generated/spark_s07_scene_assets")
+        }
+        getByName("spark_s08_gltf_scene") {
+            assets.directories.add("build/generated/spark_s08_gltf_scene_assets")
         }
     }
 }
@@ -218,6 +233,14 @@ tasks.matching { task ->
 }.configureEach {
     val buildType = if (name.contains("Release")) "Release" else "Debug"
     dependsOn("externalNativeBuildSpark_s07_scene$buildType")
+}
+
+tasks.matching { task ->
+    task.name.startsWith("mergeSpark_s08_gltf_scene") && task.name.endsWith("Assets")
+        && !task.name.contains("AndroidTest")
+}.configureEach {
+    val buildType = if (name.contains("Release")) "Release" else "Debug"
+    dependsOn("externalNativeBuildSpark_s08_gltf_scene$buildType")
 }
 
 dependencies {

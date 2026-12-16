@@ -29,7 +29,6 @@ if (SPARK_BUILD_APPLICATION)
     target_link_libraries(spark_engine INTERFACE
         spark_application
         spark_utils
-        spark_asset
     )
 endif ()
 

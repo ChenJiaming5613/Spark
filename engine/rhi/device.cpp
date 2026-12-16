@@ -902,6 +902,19 @@ bool Device::EndOffscreenFrame(CapturedFrame* capture)
     if(!cmd->CopyImageToBuffer(image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, *readback, region))
         return false;
 
+    // BeginOffscreenFrame reuses initialized slots in color attachment layout.
+    const ImageBarrierInfo toColor{
+        .srcStageMask     = VK_PIPELINE_STAGE_TRANSFER_BIT,
+        .srcAccessMask    = VK_ACCESS_TRANSFER_READ_BIT,
+        .dstStageMask     = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+        .dstAccessMask    = VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+        .oldLayout        = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+        .newLayout        = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+        .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1},
+    };
+    if(!cmd->ImageBarrier(image, toColor))
+        return false;
+
     FenceHandle done;
     if(!Submit(cmd, &done) || !done || !done->WaitFence())
         return false;

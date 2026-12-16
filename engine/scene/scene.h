@@ -2,39 +2,50 @@
 
 #include <flecs.h>
 
-#include "node.h"
+#include "mesh_storage.h"
+#include "prefab.h"
+#include "scene_components.h"
 
 namespace spark::scene {
 
-// Single-threaded. External node handles, entities and queries must be released before the Scene.
+// Entity and query handles borrow this world. Perform structural edits outside traversal.
 class Scene
 {
 public:
     Scene();
-    ~Scene();
+    explicit Scene(const MeshStorage& storage);
+    ~Scene()                       = default;
     Scene(const Scene&)            = delete;
     Scene& operator=(const Scene&) = delete;
-    Scene(Scene&&)                 = delete;
-    Scene& operator=(Scene&&)      = delete;
 
-    [[nodiscard]] NodeHandle GetRootNode() const { return m_rootNode; }
-    [[nodiscard]] NodeHandle CreateNode();
-    [[nodiscard]] NodeHandle CreateNode(Node* parent);
+    [[nodiscard]] flecs::entity GetRoot() const { return m_root; }
+    [[nodiscard]] flecs::entity CreateEntity() { return m_world.entity(); }
+    [[nodiscard]] flecs::entity CreateNode() { return CreateNode(m_root); }
+    [[nodiscard]] flecs::entity CreateNode(flecs::entity parent);
+    [[nodiscard]] flecs::entity Instantiate(const Prefab& prefab) { return Instantiate(prefab, m_root); }
+    [[nodiscard]] flecs::entity Instantiate(const Prefab& prefab, flecs::entity parent);
+    // Preserves local TRS. World matrices are refreshed by UpdateTransforms.
+    [[nodiscard]] bool SetParent(flecs::entity node, flecs::entity parent);
+    [[nodiscard]] bool DestroyNode(flecs::entity node);
+    void               UpdateTransforms();
 
-    void                                  UpdateTransforms();
-    [[nodiscard]] const TransformStorage& GetTransformStorage() const { return m_transformStorage; }
-
-    [[nodiscard]] flecs::entity       CreateEntity() { return m_world.entity(); }
     [[nodiscard]] flecs::world&       GetWorld() { return m_world; }
     [[nodiscard]] const flecs::world& GetWorld() const { return m_world; }
+    [[nodiscard]] const MeshStorage*  GetMeshStorage() const { return m_storage; }
+    [[nodiscard]] const auto&         GetMeshQuery() const { return m_meshQuery; }
 
 private:
-    friend class Node;
-    NodeHandle AllocateNode();
+    bool          IsNode(flecs::entity e) const;
+    bool          ValidPath(flecs::entity parent, flecs::entity_t excluded = 0) const;
+    void          Attach(flecs::entity node, flecs::entity parent);
+    flecs::entity Append(flecs::entity parent, const TransformComponent& local);
 
-    TransformStorage m_transformStorage;
-    NodeHandle       m_rootNode;
-    flecs::world     m_world;
+    const MeshStorage* m_storage = nullptr;
+    flecs::world       m_world;
+    flecs::entity      m_root;
+
+    flecs::query<const TransformComponent, const WorldTransformComponent*, WorldTransformComponent> m_transformQuery;
+    flecs::query<const WorldTransformComponent, const MeshComponent>                                m_meshQuery;
 };
 
 }  // namespace spark::scene

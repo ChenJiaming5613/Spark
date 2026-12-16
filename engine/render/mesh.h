@@ -8,13 +8,6 @@
 
 namespace spark::render {
 
-struct SubMesh
-{
-    uint32_t firstIndex   = 0;
-    uint32_t indexCount   = 0;
-    int32_t  vertexOffset = 0;
-    uint32_t materialSlot = 0;
-};
 
 struct MeshCreateInfo
 {
@@ -33,7 +26,7 @@ public:
     [[nodiscard]] std::span<const SubMesh> GetSubMeshes() const { return m_subMeshes; }
 
 private:
-    friend class Renderer;
+    friend class RenderSystem;
     Mesh() = default;
 
     rhi::BufferHandle    m_vertexBuffer;
