@@ -4,13 +4,18 @@
 
 namespace spark::scene {
 
+bool MaterialData::IsValid() const
+{
+    for(int i = 0; i < 4; ++i)
+        if(!std::isfinite(baseColorFactor[i]))
+            return false;
+    return true;
+}
+
 MaterialID MaterialStorage::AddMaterial(MaterialData&& data)
 {
-    if(m_materials.size() >= InvalidIndex)
+    if(m_materials.size() >= InvalidIndex || !data.IsValid())
         return {};
-    for(int i = 0; i < 4; ++i)
-        if(!std::isfinite(data.baseColorFactor[i]))
-            return {};
     const MaterialID id{GetMaterialCount()};
     m_materials.push_back(std::move(data));
     return id;

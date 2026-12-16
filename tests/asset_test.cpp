@@ -167,7 +167,6 @@ TEST_CASE("Multiple imports remap resources and keep existing entities on failur
         CHECK(m->baseColorTexture.index == 1);
         REQUIRE(world.GetTextureStorage().GetTextureCount() == 2);
         CHECK_FALSE(world.GetTextureStorage().GetTexture({1})->pixels.empty());
-        return;
     }
     SECTION("unused metallic channel does not open missing image")
     {
@@ -176,28 +175,41 @@ TEST_CASE("Multiple imports remap resources and keep existing entities on failur
         files.bytes.erase("models/grid a.png");
         REQUIRE(asset::ImportGLTF(world, "models/pair.gltf"));
         CHECK(world.GetTextureStorage().GetTextureCount() == 1);
-        return;
     }
-    SECTION("missing image")
+    SECTION("failed imports leave existing resource addresses intact")
     {
-        files.bytes.erase("models/grid a.png");
+        SECTION("missing image")
+        {
+            files.bytes.erase("models/grid a.png");
+        }
+        SECTION("corrupt image")
+        {
+            files.bytes["models/grid a.png"] = {1, 2, 3};
+        }
+        SECTION("unsupported UV set")
+        {
+            replace(R"("baseColorTexture":{"index":0})", R"("baseColorTexture":{"index":0,"texCoord":1})");
+        }
+        SECTION("non-finite factor in the second material after decoding the shared texture")
+        {
+            replace(R"("baseColorTexture":{"index":0})", R"("baseColorFactor":[1e100,1,1,1],"baseColorTexture":{"index":0})");
+        }
+        SECTION("bad image index")
+        {
+            replace(R"("source":0)", R"("source":42)");
+        }
+        // Rolling back counts after growing a storage would still invalidate these borrows.
+        const auto* texture  = world.GetTextureStorage().GetTexture({0});
+        const auto* material = world.GetMaterialStorage().GetMaterial({0});
+        const auto* mesh     = &world.GetMeshStorage().GetMesh({0});
+        CHECK_FALSE(asset::ImportGLTF(world, "models/pair.gltf"));
+        CHECK(texture == world.GetTextureStorage().GetTexture({0}));
+        CHECK(material == world.GetMaterialStorage().GetMaterial({0}));
+        CHECK(mesh == &world.GetMeshStorage().GetMesh({0}));
+        CHECK(original.is_alive());
+        CHECK(world.GetWorld().count<scene::TransformComponent>() == 4);
+        CHECK(world.GetMeshStorage().GetMeshCount() == 1);
+        CHECK(world.GetMaterialStorage().GetMaterialCount() == 2);
+        CHECK(world.GetTextureStorage().GetTextureCount() == 1);
     }
-    SECTION("corrupt image")
-    {
-        files.bytes["models/grid a.png"] = {1, 2, 3};
-    }
-    SECTION("unsupported UV set")
-    {
-        replace(R"("baseColorTexture":{"index":0})", R"("baseColorTexture":{"index":0,"texCoord":1})");
-    }
-    SECTION("bad image index")
-    {
-        replace(R"("source":0)", R"("source":42)");
-    }
-    CHECK_FALSE(asset::ImportGLTF(world, "models/pair.gltf"));
-    CHECK(original.is_alive());
-    CHECK(world.GetWorld().count<scene::TransformComponent>() == 4);
-    CHECK(world.GetMeshStorage().GetMeshCount() == 1);
-    CHECK(world.GetMaterialStorage().GetMaterialCount() == 2);
-    CHECK(world.GetTextureStorage().GetTextureCount() == 1);
 }

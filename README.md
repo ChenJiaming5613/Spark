@@ -50,7 +50,7 @@ python tests/regression/run_regression.py --exe-dir build/debug/samples --config
 ## Scene 与 Render 的调用约定
 
 1. `SceneSystem::CreateScene()` 返回独立的 Scene，第一个自动激活。每个 Scene 拥有 Flecs World、MeshStorage、MaterialStorage 和 TextureStorage。ID 只在本场景内有效。
-2. `asset::ImportGLTF(scene, path)` 可多次调用。成功返回合成根，失败返回空实体并保留原场景。支持外部、data URI 和 GLB 内嵌 PNG/JPEG，只读 Base Color 与 TEXCOORD_0，统一 Linear + Repeat，单级纹理，不透明输出。其他材质通道暂缓。
+2. `asset::ImportGLTF(scene, path)` 可多次调用。先构建临时数据并完成校验，再写入 Scene。成功返回合成根，引用的图片损坏、缺失等导入错误返回空实体，保留原场景。合法省略的可选属性仍使用默认语义。支持外部、data URI 和 GLB 内嵌 PNG/JPEG，只读 Base Color 与 TEXCOORD_0，统一 Linear + Repeat，单级纹理，不透明输出。其他材质通道暂缓。
 3. `CreateEntity(parent)` 创建空间实体，`CloneEntity(entity, recursive = true)` 在根下复制局部变换和 Mesh 引用。`SetParent` 保留局部变换，`DestroyEntity` 递归删除当前子树。纯 ECS 对象用 `GetWorld().entity()`。层级结构变动在遍历外完成。每帧修改变换后执行 `UpdateTransforms()`。
 4. 在主线程调用 `RenderSystem::Init(device)`。首帧开始后、录制绘制前调用 `LoadScene(scene)`。同步上传全部几何、纹理和材质。加载期间保持资源表不变。成功后可显式 `scene.ReleaseCpuData()` 释放几何数组与像素。若之后卸载，此场景需从源数据重建。频繁切换的场景可保留 CPU 数据。
 5. 调用方打开 ColorDepth Pass，调用 `Render(cmd, pass, view)` 一次，再结束 Pass 并提交。默认 Unlit，支持 VertexColor 和 WorldNormal。没有加载场景时不产生场景绘制。

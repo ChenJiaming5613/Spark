@@ -3,13 +3,16 @@
 
 namespace spark::scene {
 
+bool TextureData::IsValid() const
+{
+    if(!width || !height || width > SIZE_MAX / 4 / height || pixels.size() != size_t(width) * height * 4)
+        return false;
+    return true;
+}
+
 TextureID TextureStorage::AddTexture(TextureData&& data)
 {
-    if(m_textures.size() >= InvalidIndex)
-        return {};
-
-    if(!data.width || !data.height || data.width > SIZE_MAX / 4 / data.height
-       || data.pixels.size() != size_t(data.width) * data.height * 4)
+    if(m_textures.size() >= InvalidIndex || !data.IsValid())
         return {};
     const TextureID id{GetTextureCount()};
     m_textures.push_back(std::move(data));

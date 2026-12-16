@@ -1,3 +1,4 @@
+#include <limits>
 #include <catch2/catch_test_macros.hpp>
 
 #include "scene/scene_system.h"
@@ -88,4 +89,27 @@ TEST_CASE("CPU data release preserves slots and metadata", "[scene]")
     CHECK(s.GetMaterialStorage().GetMaterial(mat)->baseColorTexture == tex);
     CHECK(textures.GetTexture(tex)->pixels.capacity() == 0);
     CHECK(textures.GetTexture(tex)->width == 1);
+}
+
+TEST_CASE("Storage insertion uses the CPU payload validation rules", "[scene]")
+{
+    Scene scene;
+    auto  mesh = Triangle();
+    REQUIRE(mesh.IsValid());
+    mesh.materials.push_back({});
+    mesh.subMeshes.push_back({0, 3, 0, 1});
+    CHECK_FALSE(mesh.IsValid());
+    CHECK_FALSE(scene.GetMeshStorage().AddMesh(std::move(mesh)).IsValid());
+
+    MaterialData material;
+    REQUIRE(material.IsValid());
+    material.baseColorFactor.x = std::numeric_limits<float>::infinity();
+    CHECK_FALSE(material.IsValid());
+    CHECK_FALSE(scene.GetMaterialStorage().AddMaterial(std::move(material)).IsValid());
+
+    TextureData texture{"pixel", 1, 1, {0, 0, 0, 255}};
+    REQUIRE(texture.IsValid());
+    texture.pixels.pop_back();
+    CHECK_FALSE(texture.IsValid());
+    CHECK_FALSE(scene.GetTextureStorage().AddTexture(std::move(texture)).IsValid());
 }

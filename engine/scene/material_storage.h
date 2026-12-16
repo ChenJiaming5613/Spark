@@ -10,7 +10,6 @@ public:
     [[nodiscard]] uint32_t            GetMaterialCount() const;
 
 private:
-    friend class ResourceAppend;
     std::vector<MaterialData> m_materials;
 };
 }  // namespace spark::scene

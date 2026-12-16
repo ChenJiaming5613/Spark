@@ -10,5 +10,8 @@ struct TextureData
     uint32_t             width  = 0;
     uint32_t             height = 0;
     std::vector<uint8_t> pixels;
+
+    // Checks the CPU payload. Cross-resource references are validated in context.
+    [[nodiscard]] bool IsValid() const;
 };
 }  // namespace spark::scene

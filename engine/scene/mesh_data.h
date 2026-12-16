@@ -36,5 +36,8 @@ struct MeshData
     std::vector<MaterialID> materials;
     uint32_t                vertexCount = 0;
     uint32_t                indexCount  = 0;
+
+    // Checks the CPU payload. Cross-resource references are validated in context.
+    [[nodiscard]] bool IsValid() const;
 };
 }  // namespace spark::scene

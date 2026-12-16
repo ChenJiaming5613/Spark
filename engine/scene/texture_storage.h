@@ -10,7 +10,6 @@ public:
     void                             ReleaseCpuData();
 
 private:
-    friend class ResourceAppend;
     std::vector<TextureData> m_textures;
 };
 }  // namespace spark::scene

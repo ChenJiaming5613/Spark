@@ -46,7 +46,7 @@
 
 ## 5. S08 阶段约定
 
-1. **导入。** 通过 Spark 文件系统读取选中场景的静态三角形、局部变换与 Base Color。仅解码可达的 Base Color 图片。asset::ImportGLTF 直接向 Scene 追加资源与实体，返回合成根，失败保持原场景不变。
+1. **导入。** 通过 Spark 文件系统读取选中场景的静态三角形、局部变换与 Base Color。仅解码可达的 Base Color 图片。asset::ImportGLTF 先在临时 ImportData 中构建并校验所有数据、局部引用、父子顺序及目标容量。通过后一次性写入 Scene 并返回合成根。导入错误返回空实体，保持原场景不变，不生成错误占位资源。
 2. **场景。** SceneSystem 管理多个独立 Scene 和活动指针。每个 Scene 拥有自己的 World 和 Mesh、Material、Texture 三个 Storage。CreateEntity 创建空间实体，纯 ECS 对象使用 GetWorld().entity()。CloneEntity 默认递归，复制局部变换和 MeshID。SetParent 保留局部变换，DestroyEntity 递归销毁当前子树。
 3. **资源。** SubMesh 通过 Mesh 内槽表引用 MaterialID，材质可引用 TextureID。上传时统一使用线性过滤和 Repeat。缺省材质使用白色因子，缺省纹理使用全局白纹理。所有资源 ID 都是当前 Scene 内的下标。
 4. **绘制。** 首帧开始后、录制绘制前调用 RenderSystem::LoadScene，全量同步上传。成功后可显式调用 Scene::ReleaseCpuData。切换时先加载目标再更新活动指针。RenderScene 绑定当前 World 的查询与 GPU 资源。单线程、单视图、不流式加载。
@@ -77,6 +77,6 @@
 - 遵循 C++20、现有命名和格式、CMake targets、presets 与 Android 构建入口。优先复用已有依赖。引入新依赖、升级第三方或提高最低版本前，须经用户确认。
 - 检查 Vulkan 创建、分配、提交、等待和其他关键操作的返回值，使用项目已有的日志和错误处理。用 RAII 管理拥有的句柄，明确移动时如何转移销毁权。
 - 按变更范围运行现有测试或最小 Sample，环境允许时执行适用的 Windows 或 Android 构建。Vulkan 运行验证优先使用 Validation Layer，重点检查创建、失败清理、提交、回收与相关的交换链行为。
-- S08 分层验收。先在无 Device 条件下测试导入、材质映射、克隆、变换与回滚。再验证资源复用、提交次数、绘制计数和失败清理。最后检查 S07 原基准、S08 Headless 头盔贴图和 Android 资源打包。禁止用更新既有基准掩盖回归。
+- S08 分层验收。先在无 Device 条件下测试导入、材质映射、克隆、变换与失败前后的场景一致性。再验证资源复用、提交次数、绘制计数和失败清理。最后检查 S07 原基准、S08 Headless 头盔贴图和 Android 资源打包。禁止用更新既有基准掩盖回归。
 - 使用 `tests/fixtures/asset/models/pair.gltf` 验证共享行为时显式选择场景 0。导入一次、递归克隆一次，预期一份 CPU 几何、一份 GPU Mesh、四个可绘制实体和八次索引绘制。文件默认场景为 1，单实例只产生两次绘制。
 - 只修改用户确认的范围，保留无关的用户改动。交付时说明改动、实际完成的验证和仍未验证的内容。变更本文的核心约束须由用户确认。

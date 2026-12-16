@@ -20,8 +20,6 @@ public:
     void ReleaseCpuData();
 
 private:
-    friend class ResourceAppend;
-    static bool           Validate(const MeshData& data);
     std::vector<MeshData> m_meshes;
 };
 

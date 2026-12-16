@@ -2,7 +2,6 @@
 #include "base/log.h"
 
 #include "utils/file.h"
-#include "scene/resource_append.h"
 
 #define STBI_ONLY_PNG
 #define STBI_ONLY_JPEG
@@ -12,6 +11,7 @@
 #include <stb_image.h>
 
 #include <algorithm>
+#include <cassert>
 #include <climits>
 #include <cmath>
 #include <cstring>
@@ -564,64 +564,101 @@ struct ImportData
         return true;
     }
 
-    flecs::entity Publish(scene::Scene& dest)
+    bool Validate(const scene::Scene& dest) const
     {
-        auto& textureStorage  = dest.GetTextureStorage();
-        auto& materialStorage = dest.GetMaterialStorage();
-        auto& meshStorage     = dest.GetMeshStorage();
-        if(textures.size() > scene::InvalidIndex - textureStorage.GetTextureCount()
-           || materials.size() > scene::InvalidIndex - materialStorage.GetMaterialCount()
-           || meshes.size() > scene::InvalidIndex - meshStorage.GetMeshCount())
-            return {};
-        scene::ResourceAppend          append(dest);
+        if(textures.size() > scene::InvalidIndex - dest.GetTextureStorage().GetTextureCount()
+           || materials.size() > scene::InvalidIndex - dest.GetMaterialStorage().GetMaterialCount()
+           || meshes.size() > scene::InvalidIndex - dest.GetMeshStorage().GetMeshCount())
+            return false;
+
+        for(const auto& texture : textures)
+            if(!texture.IsValid())
+                return false;
+        for(const auto& material : materials)
+        {
+            const auto id = material.baseColorTexture;
+            if(!material.IsValid() || (id.IsValid() && id.index >= textures.size()))
+                return false;
+        }
+        for(const auto& mesh : meshes)
+        {
+            if(!mesh.IsValid())
+                return false;
+            for(auto id : mesh.materials)
+                if(id.IsValid() && id.index >= materials.size())
+                    return false;
+        }
+
+        // Parent-first order guarantees all parent handles exist and excludes cycles.
+        for(size_t i = 0; i < nodes.size(); ++i)
+        {
+            const auto& node = nodes[i];
+            if((node.parent != scene::InvalidIndex && node.parent >= i)
+               || (node.mesh != scene::InvalidIndex && node.mesh >= meshes.size()))
+                return false;
+        }
+        return true;
+    }
+
+    // Validated IDs are local until remapped. No concurrent writes to Scene are allowed.
+    flecs::entity Publish(scene::Scene& dest) &&
+    {
+        auto&                          textureStorage  = dest.GetTextureStorage();
+        auto&                          materialStorage = dest.GetMaterialStorage();
+        auto&                          meshStorage     = dest.GetMeshStorage();
         std::vector<scene::TextureID>  textureIDs;
         std::vector<scene::MaterialID> materialIDs;
         std::vector<scene::MeshID>     meshIDs;
-        for(auto& t : textures)
-            if(!textureIDs.emplace_back(textureStorage.AddTexture(std::move(t))).IsValid())
-                return {};
-        for(auto& m : materials)
+        std::vector<flecs::entity>     entities;
+        textureIDs.reserve(textures.size());
+        materialIDs.reserve(materials.size());
+        meshIDs.reserve(meshes.size());
+        entities.reserve(nodes.size());
+
+        // Check the destination root through Scene before publishing any resource.
+        auto root = dest.CreateEntity();
+        if(!root)
+            return {};
+
+        for(auto& texture : textures)
         {
-            if(m.baseColorTexture.IsValid())
-                m.baseColorTexture = textureIDs[m.baseColorTexture.index];
-            if(!materialIDs.emplace_back(materialStorage.AddMaterial(std::move(m))).IsValid())
-                return {};
+            textureIDs.push_back(textureStorage.AddTexture(std::move(texture)));
+            assert(textureIDs.back().IsValid());
+        }
+        for(auto& material : materials)
+        {
+            auto& texture = material.baseColorTexture;
+            if(texture.IsValid())
+                texture = textureIDs[texture.index];
+            materialIDs.push_back(materialStorage.AddMaterial(std::move(material)));
+            assert(materialIDs.back().IsValid());
         }
         for(auto& mesh : meshes)
         {
             for(auto& id : mesh.materials)
                 if(id.IsValid())
                     id = materialIDs[id.index];
-            if(!meshIDs.emplace_back(meshStorage.AddMesh(std::move(mesh))).IsValid())
-                return {};
+            meshIDs.push_back(meshStorage.AddMesh(std::move(mesh)));
+            assert(meshIDs.back().IsValid());
         }
-        std::vector<flecs::entity> entities;
-        entities.reserve(nodes.size());
-        auto root = append.CreateRoot();
-        if(!root)
-            return {};
         for(const auto& node : nodes)
         {
             auto e = dest.CreateEntity(node.parent == scene::InvalidIndex ? root : entities[node.parent]);
-            if(!e)
-                return {};
+            assert(e);
             e.set(node.local);
             if(node.mesh != scene::InvalidIndex)
                 e.set(scene::MeshComponent{meshIDs[node.mesh]});
             entities.push_back(e);
         }
-        append.Commit();
         return root;
     }
 };
 
-}  // namespace
-
-flecs::entity ImportGLTF(scene::Scene& destination, const char* path, const GLTFImportOptions& options)
+bool LoadGLTF(const char* path, const GLTFImportOptions& options, ImportData& result)
 {
-    auto fail = [&](const char* reason) -> flecs::entity {
+    auto fail = [&](const char* reason) {
         SPARK_LOG_ERROR("glTF '{}': {}", path ? path : "", reason);
-        return {};
+        return false;
     };
     std::vector<uint8_t>              file;
     std::vector<std::vector<uint8_t>> buffers;
@@ -646,7 +683,6 @@ flecs::entity ImportGLTF(scene::Scene& destination, const char* path, const GLTF
     if(data->nodes_count > scene::InvalidIndex || data->meshes_count > scene::InvalidIndex
        || data->materials_count > scene::InvalidIndex || data->images_count > scene::InvalidIndex)
         return fail("resource count overflow");
-    ImportData                                          result;
     std::vector<uint32_t>                               remap(data->meshes_count, scene::InvalidIndex);
     std::vector<bool>                                   seen(data->nodes_count);
     std::vector<std::pair<const cgltf_node*, uint32_t>> stack;
@@ -661,7 +697,7 @@ flecs::entity ImportGLTF(scene::Scene& destination, const char* path, const GLTF
         if(seen[index] || node->skin || node->weights_count || !ReadTransform(*node, desc.local))
         {
             SPARK_LOG_ERROR("glTF '{}': invalid or unsupported node {}", path, index);
-            return {};
+            return false;
         }
         seen[index] = true;
         desc.parent = parent;
@@ -683,7 +719,7 @@ flecs::entity ImportGLTF(scene::Scene& destination, const char* path, const GLTF
                     if(!AppendPrimitive(mesh.primitives[i], dest) || !result.ReadMaterial(path, mesh.primitives[i].material, dest))
                     {
                         SPARK_LOG_ERROR("glTF '{}': invalid node {}, mesh {}, primitive {}", path, index, id, i);
-                        return {};
+                        return false;
                     }
             }
             desc.mesh = mapped;
@@ -693,10 +729,25 @@ flecs::entity ImportGLTF(scene::Scene& destination, const char* path, const GLTF
         for(size_t i = node->children_count; i > 0; --i)
             stack.emplace_back(node->children[i - 1], current);
     }
-    auto root = result.Publish(destination);
-    if(!root)
-        return fail("failed to commit resources");
-    return root;
+    // The deduplication keys borrow cgltf objects. Nothing in the payload needs the parser.
+    result.images.clear();
+    result.mappedMaterials.clear();
+    return true;
+}
+
+}  // namespace
+
+flecs::entity ImportGLTF(scene::Scene& destination, const char* path, const GLTFImportOptions& options)
+{
+    ImportData data;
+    if(!LoadGLTF(path, options, data))
+        return {};
+    if(!data.Validate(destination))
+    {
+        SPARK_LOG_ERROR("glTF '{}': invalid scene resources, hierarchy or storage capacity", path);
+        return {};
+    }
+    return std::move(data).Publish(destination);
 }
 
 }  // namespace spark::asset
