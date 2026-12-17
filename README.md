@@ -50,7 +50,7 @@ python tests/regression/run_regression.py --exe-dir build/debug/samples --config
 ## Scene 与 Render 的调用约定
 
 1. `SceneSystem::CreateScene()` 返回独立的 Scene，第一个自动激活。每个 Scene 拥有独立的 Flecs World 和 `ResourceStorage`。通过 `scene.GetResourceStorage()` 访问四类资源。手动构建时先 AddGeometry 再 AddMesh，先 AddTexture 再 AddMaterial。用 `StaticMeshComponent{meshID, materialID}` 配对网格与材质。ID 只在本场景内有效，查询无效 ID 返回 `nullptr`。
-2. `asset::ImportGLTF(scene, path)` 可多次调用。先构建临时数据并完成校验，再写入 Scene。每个源 mesh 共享一组 VB/IB，每个 primitive 对应一个独立 Mesh。单 primitive 直接挂在原节点，多 primitive 各自挂在新增的子实体上。成功返回合成根，引用的图片损坏、缺失等导入错误返回空实体，保留原场景。合法省略的可选属性仍使用默认语义。支持外部、data URI 和 GLB 内嵌 PNG/JPEG，读取五类核心贴图和 TEXCOORD_0，按色域创建 GPU 纹理，统一 Linear + Repeat、单级纹理和不透明输出。缺失切线由 MikkTSpace 生成。
+2. `asset::ImportGLTF(scene, path)` 可多次调用。先构建临时数据并完成校验，再写入 Scene。每个源 mesh 共享一组 VB/IB，每个 primitive 对应一个独立 Mesh。单 primitive 直接挂在原节点，多 primitive 各自挂在新增的子实体上。成功返回合成根，引用的图片损坏、缺失等导入错误返回空实体，保留原场景。合法省略的可选属性仍使用默认语义。支持外部、data URI 和 GLB 内嵌 PNG/JPEG，读取五类核心贴图和 TEXCOORD_0，按色域创建 GPU 纹理，统一 Linear + Repeat、单级纹理和不透明输出。有 UV0 时，缺失或退化的切线由 MikkTSpace 生成。
 3. `CreateEntity(parent)` 创建空间实体，`CloneEntity(entity, recursive = true)` 在根下复制局部变换和网格、材质引用。`SetParent` 保留局部变换，`DestroyEntity` 递归删除当前子树。纯 ECS 对象用 `GetWorld().entity()`。层级结构变动在遍历外完成。每帧修改变换后执行 `UpdateTransforms()`。
 4. 在主线程调用 `RenderSystem::Init(device)`。首帧开始后、录制绘制前调用 `LoadScene(scene)`。同步上传全部几何、纹理和材质。加载期间保持资源表不变。成功后可显式 `scene.ReleaseCpuData()` 释放几何数组与像素。若之后卸载，此场景需从源数据重建。频繁切换的场景可保留 CPU 数据。
 5. 调用方打开 ColorDepth Pass，调用 `Render(cmd, pass, view)` 一次，再结束 Pass 并提交。S08 从场景收集 DirectionalLightComponent，使用动态 SSBO 绑定当前材质，执行前向 BRDF、发光和 Khronos PBR Neutral 色调映射。S07 在样例侧使用顶点色管线。没有加载场景时不产生场景绘制。

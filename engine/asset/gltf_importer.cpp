@@ -490,13 +490,28 @@ bool AppendPrimitive(const cgltf_primitive& p, scene::GeometryData& geometry, sc
            || material->pbr_metallic_roughness.metallic_roughness_texture.texture || material->normal_texture.texture
            || material->occlusion_texture.texture || material->emissive_texture.texture))
         return false;
-    if(hasNormals && FindAttribute(p, cgltf_attribute_type_tangent))
+    const bool hasTangents        = hasNormals && FindAttribute(p, cgltf_attribute_type_tangent);
+    size_t     degenerateTangents = 0;
+    if(hasTangents)
     {
-        for(auto& v : vertices)
-            if((v.tangent.w != 1.F && v.tangent.w != -1.F) || glm::length(glm::cross(v.normal, glm::vec3(v.tangent))) <= 1e-8F)
+        for(const auto& v : vertices)
+        {
+            if(v.tangent.w != 1.F && v.tangent.w != -1.F)
                 return false;
+            const float crossLength = glm::length(glm::cross(v.normal, glm::vec3(v.tangent)));
+            if(!std::isfinite(crossLength))
+                return false;
+            if(crossLength <= 1e-8F)
+                ++degenerateTangents;
+        }
+        if(degenerateTangents)
+        {
+            if(!hasUV)
+                return false;
+            SPARK_LOG_WARN("Regenerating glTF primitive tangents with MikkTSpace ({} degenerate source tangents)", degenerateTangents);
+        }
     }
-    else if(hasUV && !GenerateTangents(vertices, indices))
+    if(hasUV && (!hasTangents || degenerateTangents) && !GenerateTangents(vertices, indices))
         return false;
 
     if(vertices.size() > UINT32_MAX - geometry.vertices.size())

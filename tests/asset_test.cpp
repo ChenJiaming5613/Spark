@@ -1,3 +1,6 @@
+#include <array>
+#include <cstring>
+
 #include "asset_test_files.h"
 #include "asset/gltf_importer.h"
 #include "scene/scene_components.h"
@@ -297,4 +300,66 @@ TEST_CASE("glTF imports all core texture slots and shares linear ORM image data"
     CHECK_FALSE(asset::ImportGLTF(world, "models/pair.gltf"));
     CHECK(storage.GetMaterial({0}) == blue);
     CHECK(storage.GetTextureCount() == 2);
+}
+
+TEST_CASE("glTF rebuilds a primitive with a tangent parallel to its normal", "[asset]")
+{
+    Files            files;
+    ScopedFileSystem scope(&files);
+    files.AddPair();
+    const std::string json = R"({
+      "asset":{"version":"2.0"},"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0}],
+      "meshes":[{"primitives":[{"attributes":{"POSITION":0,"NORMAL":1,"TEXCOORD_0":2,"TANGENT":3},"material":0}]}],
+      "materials":[{"normalTexture":{"index":0}}],"textures":[{"source":0}],
+      "images":[{"uri":"grid%20a.png"}],
+      "buffers":[{"uri":"parallel.bin","byteLength":144}],
+      "bufferViews":[{"buffer":0,"byteLength":36},{"buffer":0,"byteOffset":36,"byteLength":36},
+                     {"buffer":0,"byteOffset":72,"byteLength":24},{"buffer":0,"byteOffset":96,"byteLength":48}],
+      "accessors":[
+          {"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","min":[0,0,0],"max":[0,1,1]},
+          {"bufferView":1,"componentType":5126,"count":3,"type":"VEC3"},
+          {"bufferView":2,"componentType":5126,"count":3,"type":"VEC2"},
+          {"bufferView":3,"componentType":5126,"count":3,"type":"VEC4"}]
+    })";
+    // The source tangents at the first two corners reproduce Sponza's parallel frame.
+    std::array<float, 36> source{0, 0, 0, 0, 1, 0, 0, 0, 1, 1, 0, 0, 1, 0, 0, 1, 0, 0,
+                                 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 0, 0, 1, 1};
+    bool                  shouldImport = true;
+    SECTION("regenerate the whole primitive") {}
+    SECTION("preserve valid source tangents")
+    {
+        source[25] = source[29] = 1.F;
+        source[24] = source[28] = 0.F;
+    }
+    SECTION("invalid handedness remains an error")
+    {
+        source[35]   = 0.F;
+        shouldImport = false;
+    }
+    files.bytes["models/parallel.gltf"] = {json.begin(), json.end()};
+    auto& binary                        = files.bytes["models/parallel.bin"];
+    binary.resize(sizeof(source));
+    std::memcpy(binary.data(), source.data(), binary.size());
+
+    scene::Scene world;
+    const auto   root = asset::ImportGLTF(world, "models/parallel.gltf");
+    REQUIRE(bool(root) == shouldImport);
+    const auto& storage = world.GetResourceStorage();
+    if(!shouldImport)
+    {
+        CHECK(storage.GetGeometryCount() == 0);
+        CHECK(storage.GetTextureCount() == 0);
+        return;
+    }
+    const auto* geometry = storage.GetGeometry({0});
+    REQUIRE(geometry);
+    REQUIRE(geometry->vertices.size() == 3);
+    CHECK(geometry->indices == std::vector<uint32_t>{0, 1, 2});
+    REQUIRE(storage.GetMaterial({0}));
+    CHECK(storage.GetMaterial({0})->normalTexture.IsValid());
+    for(const auto& vertex : geometry->vertices)
+        CHECK(glm::dot(vertex.normal, glm::vec3(vertex.tangent)) == 0.F);
+    CHECK(geometry->vertices[0].tangent == glm::vec4(0, 1, 0, 1));
+    CHECK(geometry->vertices[1].tangent == glm::vec4(0, 1, 0, 1));
+    CHECK(geometry->vertices[2].tangent == (source[24] == 0.F ? glm::vec4(0, 0, 1, 1) : glm::vec4(0, 1, 0, 1)));
 }
