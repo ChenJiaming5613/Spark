@@ -21,6 +21,20 @@ std::unique_ptr<utils::IFileSystem> Application::CreateFileSystem()
     return std::make_unique<FileSystemSDL3>();
 }
 
+WindowInput Application::GetWindowInput() const
+{
+    if(const auto* sdl3 = dynamic_cast<const WSIPlatformSDL3*>(m_wsiPlatform.get()))
+        return sdl3->GetWindowInput();
+    return {};
+}
+
+bool Application::SetRelativeMouseMode(bool enabled)
+{
+    if(auto* sdl3 = dynamic_cast<WSIPlatformSDL3*>(m_wsiPlatform.get()))
+        return sdl3->SetRelativeMouseMode(enabled);
+    return !enabled;
+}
+
 bool Application::Run()
 {
     if(m_runStarted)

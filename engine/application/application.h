@@ -2,6 +2,7 @@
 
 #include <memory>
 #include <string>
+#include "application/window_input.h"
 #include "base/log.h"
 #include "rhi/wsi.h"
 #include "run_config.h"
@@ -25,6 +26,9 @@ public:
 protected:
     virtual std::unique_ptr<rhi::WSIPlatform>   CreateWSIPlatform(const RunConfig& config);
     virtual std::unique_ptr<utils::IFileSystem> CreateFileSystem();
+
+    [[nodiscard]] WindowInput GetWindowInput() const;
+    bool                      SetRelativeMouseMode(bool enabled);
 
     virtual bool RenderFrame(double deltaTime, double elapsedTime) = 0;
 

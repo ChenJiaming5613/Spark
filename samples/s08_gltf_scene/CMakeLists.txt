@@ -1,5 +1,5 @@
 add_spark_application(spark_s08_gltf_scene main.cpp)
-target_link_libraries(spark_s08_gltf_scene PRIVATE spark_render spark_asset)
+target_link_libraries(spark_s08_gltf_scene PRIVATE spark_render spark_asset spark_camera)
 
 set(shader_dir "${PROJECT_SOURCE_DIR}/engine/render/shaders")
 add_spark_shaders(spark_s08_gltf_scene
@@ -16,4 +16,4 @@ if (WIN32 AND TARGET SDL3::SDL3-shared)
         VERBATIM)
 endif ()
 
-add_spark_assets(spark_s08_gltf_scene glTF-Sample-Assets/Models/DamagedHelmet)
+add_spark_assets(spark_s08_gltf_scene glTF-Sample-Assets/Models/Sponza)

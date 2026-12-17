@@ -13,6 +13,10 @@ add_executable(spark_scene_tests transform_test.cpp scene_test.cpp scene_ecs_tes
 target_link_libraries(spark_scene_tests PRIVATE spark_scene Catch2::Catch2WithMain)
 add_test(NAME spark_scene_tests COMMAND spark_scene_tests)
 
+add_executable(spark_camera_tests camera_test.cpp fly_camera_test.cpp)
+target_link_libraries(spark_camera_tests PRIVATE spark_camera Catch2::Catch2WithMain)
+add_test(NAME spark_camera_tests COMMAND spark_camera_tests)
+
 if (NOT SPARK_BUILD_APPLICATION)
     return()
 endif ()

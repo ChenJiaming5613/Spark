@@ -6,11 +6,41 @@
 #include <SDL3/SDL_vulkan.h>
 
 namespace spark::application {
+namespace {
+
+Key MapScancode(SDL_Scancode scancode)
+{
+    switch(scancode)
+    {
+        case SDL_SCANCODE_W:
+            return Key::W;
+        case SDL_SCANCODE_A:
+            return Key::A;
+        case SDL_SCANCODE_S:
+            return Key::S;
+        case SDL_SCANCODE_D:
+            return Key::D;
+        case SDL_SCANCODE_Q:
+            return Key::Q;
+        case SDL_SCANCODE_E:
+            return Key::E;
+        case SDL_SCANCODE_LSHIFT:
+            return Key::LeftShift;
+        case SDL_SCANCODE_RSHIFT:
+            return Key::RightShift;
+        default:
+            return Key::Count;
+    }
+}
+
+}  // namespace
 
 WSIPlatformSDL3::~WSIPlatformSDL3()
 {
     if(m_window != nullptr)
     {
+        if(m_input.relativeMouseEnabled)
+            SDL_SetWindowRelativeMouseMode(m_window, false);
         SDL_DestroyWindow(m_window);
     }
 
@@ -41,37 +71,147 @@ bool WSIPlatformSDL3::Init(const std::string& title, uint32_t width, uint32_t he
         return false;
     }
 
-    m_width           = width;
-    m_height          = height;
-    m_resizeRequested = false;
+    m_width                 = width;
+    m_height                = height;
+    m_resizeRequested       = false;
+    m_input                 = WindowInput{};
+    m_input.keyboardFocused = true;
     return true;
+}
+
+bool WSIPlatformSDL3::IsOurWindow(uint32_t windowId) const
+{
+    return m_window != nullptr && windowId == SDL_GetWindowID(m_window);
+}
+
+void WSIPlatformSDL3::ClearMouseDeltas()
+{
+    m_input.mouseDeltaX = 0.F;
+    m_input.mouseDeltaY = 0.F;
+    m_input.wheelDeltaY = 0.F;
 }
 
 bool WSIPlatformSDL3::PollEvents()
 {
+    m_input.rightMousePressed = false;
+    ClearMouseDeltas();
+
     SDL_Event event;
     while(SDL_PollEvent(&event))
     {
-        if(event.type == SDL_EVENT_QUIT || event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED)
+        if(event.type == SDL_EVENT_QUIT)
+            return false;
+
+        if(event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED)
         {
+            SetRelativeMouseMode(false);
             return false;
         }
 
-        const bool isResizeEvent = event.type == SDL_EVENT_WINDOW_RESIZED;
-        if(isResizeEvent && m_window != nullptr && event.window.windowID == SDL_GetWindowID(m_window))
+        if(event.type == SDL_EVENT_WINDOW_FOCUS_GAINED)
         {
-            const uint32_t width  = static_cast<uint32_t>(event.window.data1);
-            const uint32_t height = static_cast<uint32_t>(event.window.data2);
-            if(width != m_width || height != m_height)
+            if(IsOurWindow(event.window.windowID))
+                m_input.keyboardFocused = true;
+            continue;
+        }
+
+        if(event.type == SDL_EVENT_WINDOW_FOCUS_LOST)
+        {
+            if(IsOurWindow(event.window.windowID))
             {
-                m_width           = width;
-                m_height          = height;
-                m_resizeRequested = true;
+                m_input.keyboardFocused = false;
+                m_input.keysDown.reset();
+                m_input.rightMouseDown    = false;
+                m_input.rightMousePressed = false;
+                SetRelativeMouseMode(false);
             }
+            continue;
+        }
+
+        if(event.type == SDL_EVENT_WINDOW_RESIZED)
+        {
+            if(IsOurWindow(event.window.windowID))
+            {
+                const uint32_t width  = static_cast<uint32_t>(event.window.data1);
+                const uint32_t height = static_cast<uint32_t>(event.window.data2);
+                if(width != m_width || height != m_height)
+                {
+                    m_width           = width;
+                    m_height          = height;
+                    m_resizeRequested = true;
+                }
+            }
+            continue;
+        }
+
+        if(event.type == SDL_EVENT_KEY_DOWN || event.type == SDL_EVENT_KEY_UP)
+        {
+            if(!IsOurWindow(event.key.windowID))
+                continue;
+            const Key key = MapScancode(event.key.scancode);
+            if(key != Key::Count)
+            {
+                const auto index = static_cast<size_t>(key);
+                if(event.type == SDL_EVENT_KEY_DOWN)
+                    m_input.keysDown.set(index);
+                else
+                    m_input.keysDown.reset(index);
+            }
+            continue;
+        }
+
+        if(event.type == SDL_EVENT_MOUSE_BUTTON_DOWN || event.type == SDL_EVENT_MOUSE_BUTTON_UP)
+        {
+            if(!IsOurWindow(event.button.windowID) || event.button.button != SDL_BUTTON_RIGHT)
+                continue;
+            const bool down           = event.type == SDL_EVENT_MOUSE_BUTTON_DOWN;
+            m_input.rightMouseDown    = down;
+            m_input.rightMousePressed = down;
+            if(!down && m_input.relativeMouseEnabled)
+                SetRelativeMouseMode(false);
+            continue;
+        }
+
+        if(event.type == SDL_EVENT_MOUSE_MOTION)
+        {
+            if(m_input.relativeMouseEnabled && IsOurWindow(event.motion.windowID))
+            {
+                m_input.mouseDeltaX += event.motion.xrel;
+                m_input.mouseDeltaY += event.motion.yrel;
+            }
+            continue;
+        }
+
+        if(event.type == SDL_EVENT_MOUSE_WHEEL)
+        {
+            if(m_input.relativeMouseEnabled && IsOurWindow(event.wheel.windowID))
+            {
+                const float direction = event.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -1.F : 1.F;
+                m_input.wheelDeltaY += event.wheel.y * direction;
+            }
+            continue;
         }
     }
 
     return true;
+}
+
+bool WSIPlatformSDL3::SetRelativeMouseMode(bool enabled)
+{
+    if(m_window == nullptr)
+        return !enabled;
+
+    if(enabled == m_input.relativeMouseEnabled)
+        return true;
+
+    const bool result = SDL_SetWindowRelativeMouseMode(m_window, enabled);
+    if(!result)
+        SPARK_LOG_ERROR("Failed to {} relative mouse mode.", enabled ? "enable" : "disable");
+
+    m_input.relativeMouseEnabled = result ? enabled : false;
+    ClearMouseDeltas();
+    m_input.rightMousePressed = false;
+    return result;
 }
 
 bool WSIPlatformSDL3::ConsumeResizeRequest()

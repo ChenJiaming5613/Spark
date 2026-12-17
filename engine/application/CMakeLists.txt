@@ -1,6 +1,7 @@
 add_library(spark_application STATIC
         application.h
         application.cpp
+        window_input.h
         wsi_platform_sdl3.h
         wsi_platform_sdl3.cpp
         wsi_platform_headless.h
