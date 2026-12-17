@@ -6,7 +6,7 @@
 #include <variant>
 #include <vector>
 
-#include <glm/glm.hpp>
+#include "math/math.h"
 
 #include "event_manager.h"
 #include "input_events.h"
@@ -47,7 +47,7 @@ public:
 
     // Seeds focus/window size directly (not staged) so WSI-init polling cannot
     // drop them in the first BeginFrame.
-    void SeedWindowState(bool focused, glm::vec2 windowSize);
+    void SeedWindowState(bool focused, math::vec2 windowSize);
 
     // Replace stale gestures during repeated zero-extent surface polls.
     void ResetPendingWindowState(bool focused, uint32_t width, uint32_t height);
@@ -82,7 +82,7 @@ private:
 
     [[nodiscard]] bool CaptureKeyboard() const;
     [[nodiscard]] bool CaptureMouse() const;
-    [[nodiscard]] bool CaptureTouch(uint64_t id, glm::vec2 position) const;
+    [[nodiscard]] bool CaptureTouch(uint64_t id, math::vec2 position) const;
 
     [[nodiscard]] InputOwner CurrentMouseOwner() const;
 

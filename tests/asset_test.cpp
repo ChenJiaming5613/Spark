@@ -3,6 +3,7 @@
 
 #include "asset_test_files.h"
 #include "asset/gltf_importer.h"
+#include "math/math.h"
 #include "scene/scene_components.h"
 #include "scene/scene_system.h"
 
@@ -38,7 +39,7 @@ TEST_CASE("External, data URI and GLB images share one decoded texture", "[asset
         REQUIRE(geometry->vertices.size() == 6);
         CHECK(geometry->indices == std::vector<uint32_t>{0, 1, 2, 0, 1, 2});
         CHECK(geometry->vertices[1].texCoord.x == 1.f);
-        CHECK(geometry->vertices[0].normal == glm::vec3(0, 0, 1));
+        CHECK(geometry->vertices[0].normal == math::vec3(0, 0, 1));
         unsigned seen = 0;
         data.GetWorld().each([&](const scene::StaticMeshComponent& binding) {
             const auto* mesh     = storage.GetMesh(binding.mesh);
@@ -82,11 +83,11 @@ TEST_CASE("A selected multi-root scene shares geometry but not entity lifetimes"
     int translated = 0, original = 0, other = 0, movedOther = 0;
     query.each([&](const scene::WorldTransformComponent& world, const scene::StaticMeshComponent& mesh) {
         CHECK(mesh.mesh.index < 2);
-        auto t = glm::vec3(world.matrix[3]);
-        translated += t == glm::vec3(13, 2, 0);
-        original += t == glm::vec3(3, 2, 0);
-        other += t == glm::vec3(0);
-        movedOther += t == glm::vec3(10, 0, 0);
+        auto t = math::vec3(world.matrix[3]);
+        translated += t == math::vec3(13, 2, 0);
+        original += t == math::vec3(3, 2, 0);
+        other += t == math::vec3(0);
+        movedOther += t == math::vec3(10, 0, 0);
     });
     CHECK(translated == 2);
     CHECK(original == 2);
@@ -150,12 +151,12 @@ TEST_CASE("Sparse overrides are packed independently of the base stride", "[asse
     REQUIRE(data.GetResourceStorage().GetMeshCount() == 1);
     const auto& v = data.GetResourceStorage().GetGeometry({0})->vertices;
     REQUIRE(v.size() == 3);
-    CHECK(v[0].normal == glm::vec3(0, 0, 1));
-    CHECK(v[2].position == glm::vec3(0, 1, 0));
+    CHECK(v[0].normal == math::vec3(0, 0, 1));
+    CHECK(v[2].position == math::vec3(0, 1, 0));
     CHECK(data.GetWorld().count<scene::TransformComponent>() == 3);
     data.GetWorld().each([](flecs::entity e, const scene::StaticMeshComponent& binding) {
         CHECK_FALSE(binding.material.IsValid());
-        CHECK(scene::CalcTRSMatrix(e.get<scene::TransformComponent>()) * glm::vec4(1, 0, 0, 1) == glm::vec4(1, 0, 0, 1));
+        CHECK(scene::CalcTRSMatrix(e.get<scene::TransformComponent>()) * math::vec4(1, 0, 0, 1) == math::vec4(1, 0, 0, 1));
     });
     bytes[49] = 1;
     CHECK_FALSE(asset::ImportGLTF(data, "a.gltf"));
@@ -207,7 +208,7 @@ TEST_CASE("Multiple imports remap resources and keep existing entities on failur
         });
         REQUIRE(added == 2);
         REQUIRE(m);
-        CHECK(m->baseColorFactor == glm::vec4(.5f, .25f, 0, 1));
+        CHECK(m->baseColorFactor == math::vec4(.5f, .25f, 0, 1));
         CHECK(m->baseColorTexture.index == 2);
         REQUIRE(world.GetResourceStorage().GetTextureCount() == 4);
         CHECK_FALSE(world.GetResourceStorage().GetTexture({2})->pixels.empty());
@@ -292,7 +293,7 @@ TEST_CASE("glTF imports all core texture slots and shares linear ORM image data"
     CHECK(blue->baseColorTexture != blue->normalTexture);
     CHECK(blue->normalScale == 0.8F);
     CHECK(blue->occlusionStrength == 0.4F);
-    CHECK(blue->emissiveFactor == glm::vec3(0.2F, 0.3F, 0.4F));
+    CHECK(blue->emissiveFactor == math::vec3(0.2F, 0.3F, 0.4F));
     auto missingUV = json;
     for(size_t pos = 0; (pos = missingUV.find(R"(,"TEXCOORD_0":1)", pos)) != std::string::npos;)
         missingUV.erase(pos, std::string_view(R"(,"TEXCOORD_0":1)").size());
@@ -358,8 +359,8 @@ TEST_CASE("glTF rebuilds a primitive with a tangent parallel to its normal", "[a
     REQUIRE(storage.GetMaterial({0}));
     CHECK(storage.GetMaterial({0})->normalTexture.IsValid());
     for(const auto& vertex : geometry->vertices)
-        CHECK(glm::dot(vertex.normal, glm::vec3(vertex.tangent)) == 0.F);
-    CHECK(geometry->vertices[0].tangent == glm::vec4(0, 1, 0, 1));
-    CHECK(geometry->vertices[1].tangent == glm::vec4(0, 1, 0, 1));
-    CHECK(geometry->vertices[2].tangent == (source[24] == 0.F ? glm::vec4(0, 0, 1, 1) : glm::vec4(0, 1, 0, 1)));
+        CHECK(math::dot(vertex.normal, math::vec3(vertex.tangent)) == 0.F);
+    CHECK(geometry->vertices[0].tangent == math::vec4(0, 1, 0, 1));
+    CHECK(geometry->vertices[1].tangent == math::vec4(0, 1, 0, 1));
+    CHECK(geometry->vertices[2].tangent == (source[24] == 0.F ? math::vec4(0, 0, 1, 1) : math::vec4(0, 1, 0, 1)));
 }

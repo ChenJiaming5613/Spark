@@ -1,7 +1,7 @@
 #include "resource_storage.h"
 
 #include <cmath>
-#include <glm/common.hpp>
+#include "math/math.h"
 #include <utility>
 
 namespace spark::scene {
@@ -33,8 +33,8 @@ bool CheckRange(const MeshData& mesh, const GeometryData& source, AABB* bounds)
         if(bounds)
         {
             const auto& p = source.vertices[size_t(vertex)].position;
-            bounds->min   = i ? glm::min(bounds->min, p) : p;
-            bounds->max   = i ? glm::max(bounds->max, p) : p;
+            bounds->min   = i ? math::min(bounds->min, p) : p;
+            bounds->max   = i ? math::max(bounds->max, p) : p;
         }
     }
     return true;

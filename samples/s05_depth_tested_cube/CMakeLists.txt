@@ -11,4 +11,3 @@ if (WIN32 AND TARGET SDL3::SDL3-shared)
             $<TARGET_FILE:SDL3::SDL3-shared> $<TARGET_FILE_DIR:spark_s05_depth_tested_cube>
         VERBATIM)
 endif ()
-target_include_directories(spark_s05_depth_tested_cube PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../third_party/glm")

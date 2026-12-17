@@ -3,7 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 
-#include <glm/glm.hpp>
+#include "math/math.h"
 
 namespace spark::event {
 
@@ -47,11 +47,11 @@ inline constexpr size_t MouseButtonCount = static_cast<size_t>(MouseButton::Coun
 // coordinates (top-left origin, right/down positive); id is never truncated.
 struct TouchPoint
 {
-    uint64_t  id = 0;
-    glm::vec2 startPosition{0.F};
-    glm::vec2 position{0.F};
-    glm::vec2 delta{0.F};
-    bool      pressed = false;
+    uint64_t   id = 0;
+    math::vec2 startPosition{0.F};
+    math::vec2 position{0.F};
+    math::vec2 delta{0.F};
+    bool       pressed = false;
 };
 
 }  // namespace spark::event

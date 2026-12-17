@@ -1,8 +1,10 @@
 #include <limits>
 #include <catch2/catch_test_macros.hpp>
 
+#include "math/math.h"
 #include "scene/scene_system.h"
 
+using namespace spark;
 using namespace spark::scene;
 
 namespace {
@@ -167,7 +169,7 @@ TEST_CASE("Mesh ranges use signed base vertices and bound only referenced positi
     auto            data = Triangle();
     data.vertices.resize(7);
     for(size_t i = 0; i < data.vertices.size(); ++i)
-        data.vertices[i].position = glm::vec3(float(i + 1), -float(i + 1), 2.f);
+        data.vertices[i].position = math::vec3(float(i + 1), -float(i + 1), 2.f);
     data.indices = {0, 1, 2, 1, 2, 3, UINT32_MAX};
     auto g       = storage.AddGeometry(std::move(data));
     REQUIRE(g.IsValid());
@@ -176,10 +178,10 @@ TEST_CASE("Mesh ranges use signed base vertices and bound only referenced positi
     REQUIRE(a.IsValid());
     REQUIRE(b.IsValid());
     storage.ReleaseCpuData();
-    CHECK(storage.GetMesh(a)->bounds.min == glm::vec3(4, -6, 2));
-    CHECK(storage.GetMesh(a)->bounds.max == glm::vec3(6, -4, 2));
-    CHECK(storage.GetMesh(b)->bounds.min == glm::vec3(1, -3, 2));
-    CHECK(storage.GetMesh(b)->bounds.max == glm::vec3(3, -1, 2));
+    CHECK(storage.GetMesh(a)->bounds.min == math::vec3(4, -6, 2));
+    CHECK(storage.GetMesh(a)->bounds.max == math::vec3(6, -4, 2));
+    CHECK(storage.GetMesh(b)->bounds.min == math::vec3(1, -3, 2));
+    CHECK(storage.GetMesh(b)->bounds.max == math::vec3(3, -1, 2));
 }
 
 TEST_CASE("Invalid draw ranges never enter the mesh table", "[scene]")
@@ -215,7 +217,7 @@ TEST_CASE("Cloning a light preserves its parameters and creates an independent c
     uint32_t children = 0;
     tree.children([&](flecs::entity child) {
         ++children;
-        CHECK(child.get<DirectionalLightComponent>().color == glm::vec3(0.2F, 0.4F, 0.8F));
+        CHECK(child.get<DirectionalLightComponent>().color == math::vec3(0.2F, 0.4F, 0.8F));
     });
     CHECK(children == 1);
 }

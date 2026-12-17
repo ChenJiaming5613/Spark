@@ -33,7 +33,7 @@ CameraControlInput FlyCameraInput::Update(const InputState& state)
 void FlyCameraInput::UpdateTouches(const InputState& state, CameraControlInput& input)
 {
     const std::span<const TouchPoint> touches    = state.GetTouches();
-    const glm::vec2                   windowSize = state.GetWindowSize();
+    const math::vec2                  windowSize = state.GetWindowSize();
 
     const auto find = [&touches](uint64_t id) -> const TouchPoint* {
         for(const TouchPoint& touch : touches)
@@ -76,7 +76,7 @@ void FlyCameraInput::UpdateTouches(const InputState& state, CameraControlInput& 
     }
 
     m_joystick.Update(stick, windowSize);
-    const glm::vec2 stickValue = m_joystick.GetValue();
+    const math::vec2 stickValue = m_joystick.GetValue();
     // x strafes right, y (screen-up remapped) moves forward.
     input.move.x += stickValue.x;
     input.move.z += stickValue.y;

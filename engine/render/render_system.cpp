@@ -17,13 +17,13 @@
 namespace spark::render {
 namespace {
 
-static_assert(sizeof(glm::mat4) == 64);
+static_assert(sizeof(math::mat4) == 64);
 constexpr VkDescriptorSetLayoutBinding kViewBindings[]{
     {0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
     {1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
     {2, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
 };
-constexpr VkPushConstantRange               kModelRange{VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(glm::mat4)};
+constexpr VkPushConstantRange               kModelRange{VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(math::mat4)};
 constexpr VkVertexInputBindingDescription   kVertexBinding{0, sizeof(Vertex), VK_VERTEX_INPUT_RATE_VERTEX};
 constexpr VkVertexInputAttributeDescription kVertexAttributes[]{
     {0, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(Vertex, position)},
@@ -137,7 +137,7 @@ bool RenderSystem::Render(rhi::CommandBuffer& cmd, const rhi::RenderPassInfo& pa
     if(!m_renderScene || m_renderScene->m_meshes.empty())
         return true;
     if(!std::isfinite(view.exposure) || view.exposure < 0.F || !pass.colorAttachments[0]
-       || !std::isfinite(glm::dot(view.cameraPosition, view.cameraPosition)))
+       || !std::isfinite(math::dot(view.cameraPosition, view.cameraPosition)))
         return false;
 
     const auto                                            slot  = frameId % m_frames.size();
@@ -146,14 +146,14 @@ bool RenderSystem::Render(rhi::CommandBuffer& cmd, const rhi::RenderPassInfo& pa
     uint32_t                                              count   = 0;
     const auto                                            invalid = m_renderScene->m_lightQuery.find(
         [&](const scene::WorldTransformComponent& world, const scene::DirectionalLightComponent& light) {
-            const auto  direction = -glm::vec3(world.matrix[2]);
-            const float length    = glm::length(direction);
+            const auto  direction = -math::vec3(world.matrix[2]);
+            const float length    = math::length(direction);
             const auto  radiance  = light.color * light.intensity;
             if(count == lights.size() || !(length > 0.F) || !std::isfinite(length) || !std::isfinite(light.intensity)
-               || light.intensity < 0.F || glm::any(glm::lessThan(light.color, glm::vec3(0.F)))
+               || light.intensity < 0.F || math::any(math::lessThan(light.color, math::vec3(0.F)))
                || !std::isfinite(radiance.x) || !std::isfinite(radiance.y) || !std::isfinite(radiance.z))
                 return true;
-            lights[count++] = {glm::vec4(direction / length, 0.F), glm::vec4(radiance, 0.F)};
+            lights[count++] = {math::vec4(direction / length, 0.F), math::vec4(radiance, 0.F)};
             return false;
         });
     if(invalid)
@@ -161,7 +161,7 @@ bool RenderSystem::Render(rhi::CommandBuffer& cmd, const rhi::RenderPassInfo& pa
         SPARK_LOG_ERROR("Invalid directional light or light count exceeds {}.", MaxDirectionalLights);
         return false;
     }
-    const ViewUniform uniform{view.viewProjection, glm::vec4(view.cameraPosition, 0.F), count, view.exposure};
+    const ViewUniform uniform{view.viewProjection, math::vec4(view.cameraPosition, 0.F), count, view.exposure};
     if(!frame.view->WriteHostData(0, std::as_bytes(std::span{&uniform, 1}))
        || (count && !frame.lights->WriteHostData(0, std::as_bytes(std::span{lights.data(), count}))))
         return false;

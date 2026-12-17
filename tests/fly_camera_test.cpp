@@ -3,18 +3,18 @@
 
 #include <cmath>
 
-#include <glm/glm.hpp>
-#include <glm/gtc/quaternion.hpp>
+#include "math/math.h"
 
 #include "camera/fly_camera_controller.h"
 #include "camera/perspective_camera.h"
 
+using namespace spark;
 using namespace spark::camera;
 using Catch::Approx;
 
 namespace {
 
-glm::vec3 MoveFromOrigin(glm::vec3 move, float deltaSeconds = 1.F)
+math::vec3 MoveFromOrigin(math::vec3 move, float deltaSeconds = 1.F)
 {
     PerspectiveCamera   camera;
     FlyCameraController controller;
@@ -24,7 +24,7 @@ glm::vec3 MoveFromOrigin(glm::vec3 move, float deltaSeconds = 1.F)
     return camera.GetPosition();
 }
 
-void CheckQuaternionNear(const glm::quat& actual, const glm::quat& expected)
+void CheckQuaternionNear(const math::quat& actual, const math::quat& expected)
 {
     CHECK(actual.w == Approx(expected.w).margin(1e-5F));
     CHECK(actual.x == Approx(expected.x).margin(1e-5F));
@@ -40,8 +40,8 @@ TEST_CASE("Fly controller ignores zero input frames", "[camera][fly]")
     FlyCameraController controller;
     camera.LookAt({0.F, 0.F, 0.F}, {0.F, 0.F, -1.F});
 
-    const glm::vec3 position = camera.GetPosition();
-    const glm::quat rotation = camera.GetRotation();
+    const math::vec3 position = camera.GetPosition();
+    const math::quat rotation = camera.GetRotation();
     controller.Update(camera, CameraControlInput{}, 1.F);
 
     CHECK(camera.GetPosition() == position);
@@ -61,7 +61,7 @@ TEST_CASE("Fly controller moves along view, right and world up axes", "[camera][
 
 TEST_CASE("Fly displacement is additive over equal total time", "[camera][fly]")
 {
-    const glm::vec3 singleStep = MoveFromOrigin({0.F, 0.F, 1.F}, 1.F);
+    const math::vec3 singleStep = MoveFromOrigin({0.F, 0.F, 1.F}, 1.F);
 
     PerspectiveCamera   camera;
     FlyCameraController controller;
@@ -81,16 +81,16 @@ TEST_CASE("Fly look delta is in radians: right yaws right and down pitches down"
     PerspectiveCamera   camera;
     FlyCameraController controller;
     CameraControlInput  input;
-    input.lookDelta = {glm::radians(30.F), 0.F};
+    input.lookDelta = {math::radians(30.F), 0.F};
     controller.Update(camera, input, 0.F);
-    const glm::vec3 yawed = camera.GetRotation() * glm::vec3{0.F, 0.F, -1.F};
+    const math::vec3 yawed = camera.GetRotation() * math::vec3{0.F, 0.F, -1.F};
     CHECK(yawed.x > 0.F);
 
     PerspectiveCamera   other;
     FlyCameraController otherController;
-    input.lookDelta = {0.F, glm::radians(30.F)};
+    input.lookDelta = {0.F, math::radians(30.F)};
     otherController.Update(other, input, 0.F);
-    const glm::vec3 pitched = other.GetRotation() * glm::vec3{0.F, 0.F, -1.F};
+    const math::vec3 pitched = other.GetRotation() * math::vec3{0.F, 0.F, -1.F};
     CHECK(pitched.y < 0.F);
 }
 
@@ -100,7 +100,7 @@ TEST_CASE("Fly look is independent of the time step", "[camera][fly]")
         PerspectiveCamera   camera;
         FlyCameraController controller;
         CameraControlInput  input;
-        input.lookDelta = {glm::radians(45.F), 0.F};
+        input.lookDelta = {math::radians(45.F), 0.F};
         controller.Update(camera, input, deltaSeconds);
         return camera.GetRotation();
     };
@@ -118,22 +118,22 @@ TEST_CASE("Fly pitch is clamped and diagonal input is capped", "[camera][fly]")
         input.lookDelta = {0.F, 100.F};
         controller.Update(camera, input, 1.F);
 
-        const glm::vec3 forward = camera.GetRotation() * glm::vec3{0.F, 0.F, -1.F};
-        CHECK(forward.y == Approx(std::sin(-glm::radians(89.F))).margin(1e-5F));
+        const math::vec3 forward = camera.GetRotation() * math::vec3{0.F, 0.F, -1.F};
+        CHECK(forward.y == Approx(std::sin(-math::radians(89.F))).margin(1e-5F));
 
         controller.Update(camera, input, 1.F);
-        const glm::vec3 again = camera.GetRotation() * glm::vec3{0.F, 0.F, -1.F};
+        const math::vec3 again = camera.GetRotation() * math::vec3{0.F, 0.F, -1.F};
         CHECK(again.y == Approx(forward.y).margin(1e-5F));
     }
 
     SECTION("diagonal input cannot exceed the configured speed")
     {
-        CHECK(glm::length(MoveFromOrigin({1.F, 1.F, 1.F})) == Approx(5.F).margin(1e-4F));
+        CHECK(math::length(MoveFromOrigin({1.F, 1.F, 1.F})) == Approx(5.F).margin(1e-4F));
     }
 
     SECTION("analog stick magnitude below 1 scales speed")
     {
-        const float partial = glm::length(MoveFromOrigin({0.F, 0.F, 0.5F}));
+        const float partial = math::length(MoveFromOrigin({0.F, 0.F, 0.5F}));
         CHECK(partial > 0.F);
         CHECK(partial < 5.F);
     }
@@ -178,13 +178,13 @@ TEST_CASE("Fly stays continuous after LookAt and on zero time steps", "[camera][
     {
         PerspectiveCamera camera;
         camera.LookAt({0.F, 0.F, 0.F}, {0.F, 0.5F, -1.F});
-        const glm::quat before = camera.GetRotation();
+        const math::quat before = camera.GetRotation();
 
         FlyCameraController controller;
         CameraControlInput  input;
-        input.lookDelta = {glm::radians(5.F), 0.F};
+        input.lookDelta = {math::radians(5.F), 0.F};
         controller.Update(camera, input, 0.F);
-        CHECK(glm::abs(glm::dot(before, camera.GetRotation())) > 0.999F);
+        CHECK(math::abs(math::dot(before, camera.GetRotation())) > 0.999F);
     }
 
     SECTION("zero time step still applies look and wheel")
@@ -193,12 +193,12 @@ TEST_CASE("Fly stays continuous after LookAt and on zero time steps", "[camera][
         FlyCameraController controller;
         CameraControlInput  input;
         input.move       = {0.F, 0.F, 1.F};
-        input.lookDelta  = {glm::radians(30.F), 0.F};
+        input.lookDelta  = {math::radians(30.F), 0.F};
         input.speedDelta = 1.F;
         controller.Update(camera, input, 0.F);
 
-        CHECK(camera.GetPosition() == glm::vec3{0.F});
-        CHECK(camera.GetRotation() != glm::quat{1.F, 0.F, 0.F, 0.F});
+        CHECK(camera.GetPosition() == math::vec3{0.F});
+        CHECK(camera.GetRotation() != math::quat{1.F, 0.F, 0.F, 0.F});
         CHECK(controller.GetMoveSpeed() == Approx(6.25F));
     }
 }
@@ -207,8 +207,8 @@ TEST_CASE("Fly reset restores the configured home view", "[camera][fly]")
 {
     PerspectiveCamera   camera;
     FlyCameraController controller;
-    const glm::vec3     homePosition{1.F, 2.F, 3.F};
-    const glm::quat     homeRotation = glm::angleAxis(0.5F, glm::vec3{0.F, 1.F, 0.F});
+    const math::vec3    homePosition{1.F, 2.F, 3.F};
+    const math::quat    homeRotation = math::angleAxis(0.5F, math::vec3{0.F, 1.F, 0.F});
     controller.SetHomeView(homePosition, homeRotation);
     camera.SetPosition(homePosition);
     camera.SetRotation(homeRotation);

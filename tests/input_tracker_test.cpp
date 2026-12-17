@@ -3,7 +3,7 @@
 #include <unordered_map>
 #include <vector>
 
-#include <glm/glm.hpp>
+#include "math/math.h"
 
 #include "event/event_manager.h"
 #include "event/input_events.h"
@@ -11,6 +11,7 @@
 #include "event/input_tracker.h"
 #include "event/virtual_joystick.h"
 
+using namespace spark;
 using namespace spark::event;
 
 namespace {
@@ -25,7 +26,7 @@ public:
 
     [[nodiscard]] bool CaptureKeyboard() const override { return keyboard; }
     [[nodiscard]] bool CaptureMouse() const override { return mouse; }
-    [[nodiscard]] bool CaptureTouch(uint64_t id, glm::vec2) const override
+    [[nodiscard]] bool CaptureTouch(uint64_t id, math::vec2) const override
     {
         auto it = touchOwners.find(id);
         return it != touchOwners.end() && it->second;
@@ -71,11 +72,11 @@ TEST_CASE("InputTracker accumulates mouse deltas within a frame only", "[input]"
     tracker.Process(MouseMoveEvent{{16.F, 14.F}, {4.F, 1.F}});
     tracker.DispatchCurrentState(0.016F);
 
-    REQUIRE(tracker.GetState().GetMouseDelta() == glm::vec2{6.F, 4.F});
+    REQUIRE(tracker.GetState().GetMouseDelta() == math::vec2{6.F, 4.F});
 
     tracker.BeginFrame();
     tracker.DispatchCurrentState(0.016F);
-    REQUIRE(tracker.GetState().GetMouseDelta() == glm::vec2{0.F});
+    REQUIRE(tracker.GetState().GetMouseDelta() == math::vec2{0.F});
 }
 
 TEST_CASE("R03 Keyboard capture suppresses keys and keeps suppression until re-press", "[input]")
@@ -169,7 +170,7 @@ TEST_CASE("Mouse capture blocks UI clicks but preserves an app-owned drag across
     tracker.DispatchCurrentState(0.F);
     REQUIRE(mouseDown == 0);
     REQUIRE(moves == 0);
-    REQUIRE(tracker.GetState().GetMouseDelta() == glm::vec2{0.F});
+    REQUIRE(tracker.GetState().GetMouseDelta() == math::vec2{0.F});
 
     // Release the UI click.
     tracker.BeginFrame();
@@ -189,7 +190,7 @@ TEST_CASE("Mouse capture blocks UI clicks but preserves an app-owned drag across
     tracker.Process(MouseMoveEvent{{240.F, 200.F}, {40.F, 0.F}});
     tracker.DispatchCurrentState(0.F);
     REQUIRE(moves == 1);
-    REQUIRE(tracker.GetState().GetMouseDelta() == glm::vec2{40.F, 0.F});
+    REQUIRE(tracker.GetState().GetMouseDelta() == math::vec2{40.F, 0.F});
 }
 
 TEST_CASE("Touch ownership is per id and never truncated", "[input]")
@@ -257,7 +258,7 @@ TEST_CASE("Focus loss releases held input and clears accumulated state", "[input
     REQUIRE_FALSE(tracker.GetState().IsKeyDown(Key::W));
     REQUIRE_FALSE(tracker.GetState().IsMouseButtonDown(MouseButton::Right));
     REQUIRE_FALSE(tracker.GetState().IsFocused());
-    REQUIRE(tracker.GetState().GetMouseDelta() == glm::vec2{0.F});
+    REQUIRE(tracker.GetState().GetMouseDelta() == math::vec2{0.F});
     REQUIRE_FALSE(tracker.GetState().IsRelativeMouseEnabled());
 
     // Repeated/move events after focus loss are ignored until focus is regained.
@@ -274,8 +275,8 @@ TEST_CASE("Focus loss releases held input and clears accumulated state", "[input
 
 TEST_CASE("VirtualJoystick maps screen directions, dead zone and rim, resets on idle", "[input]")
 {
-    VirtualJoystick joystick;
-    const glm::vec2 window{800.F, 600.F};  // radius = clamp(0.15*600, 40, 120) = 90
+    VirtualJoystick  joystick;
+    const math::vec2 window{800.F, 600.F};  // radius = clamp(0.15*600, 40, 120) = 90
 
     TouchPoint touch;
     touch.id            = 1;
@@ -284,7 +285,7 @@ TEST_CASE("VirtualJoystick maps screen directions, dead zone and rim, resets on 
     touch.pressed       = true;
 
     joystick.Update(&touch, window);
-    REQUIRE(joystick.GetValue() == glm::vec2{0.F});
+    REQUIRE(joystick.GetValue() == math::vec2{0.F});
     REQUIRE(joystick.GetState().active);
 
     // Full deflections: x strafes right, screen-up (-y) becomes forward (+y value).
@@ -304,13 +305,13 @@ TEST_CASE("VirtualJoystick maps screen directions, dead zone and rim, resets on 
     touch.startPosition = {100.F, 300.F};
     touch.position      = {100.F, 295.F};
     joystick.Update(&touch, window);
-    REQUIRE(joystick.GetValue() == glm::vec2{0.F});
+    REQUIRE(joystick.GetValue() == math::vec2{0.F});
 
     // Past the rim clamps to 1 and pulls the center along.
     joystick.Reset();
     touch.position = {100.F, -200.F};
     joystick.Update(&touch, window);
-    REQUIRE(glm::length(joystick.GetValue()) <= 1.0001F);
+    REQUIRE(math::length(joystick.GetValue()) <= 1.0001F);
 
     // Partial deflection is between 0 and 1.
     joystick.Reset();
@@ -322,6 +323,6 @@ TEST_CASE("VirtualJoystick maps screen directions, dead zone and rim, resets on 
     // Idle resets value and restores the center hint at {2r, height - 2r}.
     joystick.Update(nullptr, window);
     REQUIRE_FALSE(joystick.GetState().active);
-    REQUIRE(joystick.GetValue() == glm::vec2{0.F});
-    REQUIRE(joystick.GetState().center == glm::vec2{180.F, 420.F});
+    REQUIRE(joystick.GetValue() == math::vec2{0.F});
+    REQUIRE(joystick.GetState().center == math::vec2{180.F, 420.F});
 }

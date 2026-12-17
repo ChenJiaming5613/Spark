@@ -9,9 +9,7 @@
 #define STB_IMAGE_IMPLEMENTATION
 #include <stb_image.h>
 #include "base/log.h"
-#include <glm/ext/matrix_clip_space.hpp>
-#include <glm/ext/matrix_transform.hpp>
-#include <glm/glm.hpp>
+#include "math/math.h"
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -31,6 +29,8 @@
 
 namespace {
 
+using namespace spark;
+
 namespace rhi = spark::rhi;
 
 struct Vertex
@@ -42,7 +42,7 @@ struct Vertex
 constexpr uint32_t kTextureSet     = 0;
 constexpr uint32_t kTextureBinding = 1;
 
-static_assert(sizeof(glm::mat4) == 64);
+static_assert(sizeof(math::mat4) == 64);
 
 struct CubeMesh
 {
@@ -153,10 +153,10 @@ protected:
         if(!extent.width || !extent.height)
             return false;
         const float t = static_cast<float>(elapsedSeconds);
-        auto projection = glm::perspectiveRH_ZO(glm::radians(50.f), float(extent.width) / float(extent.height), 0.1f, 100.f);
+        auto projection = math::perspectiveRH_ZO(math::radians(50.f), float(extent.width) / float(extent.height), 0.1f, 100.f);
         projection[1][1] *= -1.f;
-        const glm::vec3 eye{2.f * std::sin(t * 0.5f), 2.4f, 10.f};
-        const glm::mat4 viewProjection = projection * glm::lookAtRH(eye, glm::vec3(0.f), glm::vec3(0, 1, 0));
+        const math::vec3 eye{2.f * std::sin(t * 0.5f), 2.4f, 10.f};
+        const math::mat4 viewProjection = projection * math::lookAtRH(eye, math::vec3(0.f), math::vec3(0, 1, 0));
         // NextFrameContext advances the frame id and frame slot together and waits before reuse.
         auto& frame = m_frames[device.GetFrameId() % m_frames.size()];
         if(!frame.camera->WriteHostData(0, std::as_bytes(std::span{&viewProjection, 1})))
@@ -191,9 +191,9 @@ protected:
                         && cmd->BindIndexBuffer(*m_geometryBuffer, kIndexOffset, VK_INDEX_TYPE_UINT16);
         for(int i = 0; recorded && i < 3; ++i)
         {
-            const glm::vec3 center{2.35f * float(i - 1), 0.f, i == 1 ? 0.8f : 0.f};
-            auto            model = glm::translate(glm::mat4(1.f), center);
-            model                 = glm::rotate(model, i == 1 ? t : 0.35f, glm::vec3(0, 1, 0));
+            const math::vec3 center{2.35f * float(i - 1), 0.f, i == 1 ? 0.8f : 0.f};
+            auto             model = math::translate(math::mat4(1.f), center);
+            model                  = math::rotate(model, i == 1 ? t : 0.35f, math::vec3(0, 1, 0));
             recorded = cmd->PushConstants(VK_SHADER_STAGE_VERTEX_BIT, 0, std::as_bytes(std::span{&model, 1}))
                        && cmd->DrawIndexed(kIndexCount);
         }
@@ -318,7 +318,7 @@ private:
             return false;
 
         const std::array<const rhi::DescriptorSetLayout*, 1> setLayouts{textureSetLayout};
-        constexpr VkPushConstantRange ranges[] = {{VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(glm::mat4)}};
+        constexpr VkPushConstantRange ranges[] = {{VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(math::mat4)}};
         m_pipelineLayout                       = device.RequestPipelineLayout(setLayouts, ranges);
         if(!m_pipelineLayout)
             return false;
@@ -327,9 +327,9 @@ private:
         for(auto& frame : frames)
         {
             frame.camera =
-                device.CreateBuffer({sizeof(glm::mat4), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, rhi::BufferMemoryType::HostVisible});
+                device.CreateBuffer({sizeof(math::mat4), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, rhi::BufferMemoryType::HostVisible});
             frame.set = device.AllocateDescriptorSet(*textureSetLayout);
-            if(!frame.camera || !frame.set || !frame.set->WriteUniformBuffer(0, *frame.camera, 0, sizeof(glm::mat4))
+            if(!frame.camera || !frame.set || !frame.set->WriteUniformBuffer(0, *frame.camera, 0, sizeof(math::mat4))
                || !frame.set->WriteCombinedImageSampler(kTextureBinding, m_texture->GetView(), *m_sampler,
                                                         VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL))
                 return false;

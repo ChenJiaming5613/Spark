@@ -2,7 +2,7 @@
 
 #include <cstdint>
 
-#include <glm/glm.hpp>
+#include "math/math.h"
 
 namespace spark::event {
 
@@ -14,8 +14,8 @@ public:
 
     [[nodiscard]] virtual bool CaptureKeyboard() const = 0;
     [[nodiscard]] virtual bool CaptureMouse() const    = 0;
-    [[nodiscard]] virtual bool CaptureMouseAt(glm::vec2) const { return CaptureMouse(); }
-    [[nodiscard]] virtual bool CaptureTouch(uint64_t id, glm::vec2 position) const = 0;
+    [[nodiscard]] virtual bool CaptureMouseAt(math::vec2) const { return CaptureMouse(); }
+    [[nodiscard]] virtual bool CaptureTouch(uint64_t id, math::vec2 position) const = 0;
 };
 
 }  // namespace spark::event

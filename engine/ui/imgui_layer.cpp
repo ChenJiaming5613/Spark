@@ -33,7 +33,7 @@ struct ImGuiLayer::Backend
     {
     }
 
-    bool Hit(glm::vec2 p) const
+    bool Hit(math::vec2 p) const
     {
         return std::any_of(regions.begin(), regions.end(), [p](const Region& region) {
             const auto& [origin, size] = region;
@@ -133,7 +133,7 @@ bool ImGuiLayer::CaptureMouse() const
     return m_backend && ImGui::GetIO().WantCaptureMouse;
 }
 
-bool ImGuiLayer::CaptureMouseAt(glm::vec2 position) const
+bool ImGuiLayer::CaptureMouseAt(math::vec2 position) const
 {
     if(!m_backend)
         return false;
@@ -145,7 +145,7 @@ bool ImGuiLayer::CaptureMouseAt(glm::vec2 position) const
     return CaptureMouse() && (ImGui::IsAnyItemActive() || !m_backend->Hit({cursor.x, cursor.y}));
 }
 
-bool ImGuiLayer::CaptureTouch(uint64_t, glm::vec2 position) const
+bool ImGuiLayer::CaptureTouch(uint64_t, math::vec2 position) const
 {
     return m_backend && (m_backend->Hit(position) || ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup));
 }

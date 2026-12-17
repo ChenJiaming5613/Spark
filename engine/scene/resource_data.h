@@ -5,9 +5,7 @@
 #include <string>
 #include <vector>
 
-#include <glm/vec2.hpp>
-#include <glm/vec3.hpp>
-#include <glm/vec4.hpp>
+#include "math/math.h"
 
 namespace spark::scene {
 
@@ -43,17 +41,17 @@ struct MaterialID
 
 struct Vertex
 {
-    glm::vec3 position{0.F};
-    glm::vec3 normal{0.F, 1.F, 0.F};
-    glm::vec4 tangent{1.F, 0.F, 0.F, 1.F};
-    glm::vec2 texCoord{0.F};
-    glm::vec4 color{1.F};
+    math::vec3 position{0.F};
+    math::vec3 normal{0.F, 1.F, 0.F};
+    math::vec4 tangent{1.F, 0.F, 0.F, 1.F};
+    math::vec2 texCoord{0.F};
+    math::vec4 color{1.F};
 };
 
 struct AABB
 {
-    glm::vec3 min{0.F};
-    glm::vec3 max{0.F};
+    math::vec3 min{0.F};
+    math::vec3 max{0.F};
 };
 
 struct GeometryData
@@ -89,9 +87,9 @@ enum class TextureColorSpace : uint8_t
 struct MaterialData
 {
     std::string name;
-    glm::vec4   baseColorFactor{1.F};
+    math::vec4  baseColorFactor{1.F};
     TextureID   baseColorTexture;
-    glm::vec3   emissiveFactor{0.F};
+    math::vec3  emissiveFactor{0.F};
     float       metallicFactor    = 1.F;
     float       roughnessFactor   = 1.F;
     float       normalScale       = 1.F;

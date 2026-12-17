@@ -1,6 +1,6 @@
 #pragma once
 
-#include <glm/glm.hpp>
+#include "math/math.h"
 
 #include "input_types.h"
 
@@ -8,10 +8,10 @@ namespace spark::event {
 
 struct JoystickState
 {
-    bool      active = false;
-    glm::vec2 center{0.F};
-    glm::vec2 knob{0.F};
-    float     radius = 0.F;
+    bool       active = false;
+    math::vec2 center{0.F};
+    math::vec2 knob{0.F};
+    float      radius = 0.F;
 };
 
 // Left-half virtual joystick. Consumes one application-owned touch and maps it
@@ -23,16 +23,16 @@ public:
 
     // Rebuilds the value for this frame. touch == nullptr means idle:
     // clears active state, resets the center and zeroes the value.
-    void Update(const TouchPoint* touch, glm::vec2 windowSize);
+    void Update(const TouchPoint* touch, math::vec2 windowSize);
 
     void Reset();
 
-    [[nodiscard]] glm::vec2            GetValue() const;
+    [[nodiscard]] math::vec2           GetValue() const;
     [[nodiscard]] const JoystickState& GetState() const;
 
 private:
     JoystickState m_state;
-    glm::vec2     m_value{0.F};
+    math::vec2    m_value{0.F};
     uint64_t      m_touchId = 0;
 };
 

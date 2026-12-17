@@ -36,8 +36,8 @@ public:
 
     [[nodiscard]] bool CaptureKeyboard() const override;
     [[nodiscard]] bool CaptureMouse() const override;
-    [[nodiscard]] bool CaptureMouseAt(glm::vec2 position) const override;
-    [[nodiscard]] bool CaptureTouch(uint64_t id, glm::vec2 position) const override;
+    [[nodiscard]] bool CaptureMouseAt(math::vec2 position) const override;
+    [[nodiscard]] bool CaptureTouch(uint64_t id, math::vec2 position) const override;
 
 private:
     struct Backend;

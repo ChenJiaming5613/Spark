@@ -5,7 +5,7 @@
 #include <span>
 #include <vector>
 
-#include <glm/glm.hpp>
+#include "math/math.h"
 
 #include "input_types.h"
 
@@ -28,11 +28,11 @@ public:
     [[nodiscard]] bool IsMouseButtonPressed(MouseButton button) const;
     [[nodiscard]] bool IsMouseButtonReleased(MouseButton button) const;
 
-    [[nodiscard]] glm::vec2                   GetMousePosition() const;
-    [[nodiscard]] glm::vec2                   GetMouseDelta() const;
-    [[nodiscard]] glm::vec2                   GetMouseWheelDelta() const;
+    [[nodiscard]] math::vec2                  GetMousePosition() const;
+    [[nodiscard]] math::vec2                  GetMouseDelta() const;
+    [[nodiscard]] math::vec2                  GetMouseWheelDelta() const;
     [[nodiscard]] std::span<const TouchPoint> GetTouches() const;
-    [[nodiscard]] glm::vec2                   GetWindowSize() const;
+    [[nodiscard]] math::vec2                  GetWindowSize() const;
     [[nodiscard]] bool                        IsFocused() const;
     [[nodiscard]] bool                        IsRelativeMouseEnabled() const;
 
@@ -49,10 +49,10 @@ private:
     std::bitset<MouseButtonCount> m_mousePressed{};
     std::bitset<MouseButtonCount> m_mouseReleased{};
 
-    glm::vec2 m_mousePosition{0.F};
-    glm::vec2 m_mouseDelta{0.F};
-    glm::vec2 m_mouseWheelDelta{0.F};
-    glm::vec2 m_windowSize{0.F};
+    math::vec2 m_mousePosition{0.F};
+    math::vec2 m_mouseDelta{0.F};
+    math::vec2 m_mouseWheelDelta{0.F};
+    math::vec2 m_windowSize{0.F};
 
     std::vector<TouchPoint> m_touches;
 

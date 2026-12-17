@@ -5,9 +5,7 @@
 #include <string>
 #include <vector>
 
-#include <glm/ext/matrix_clip_space.hpp>
-#include <glm/ext/matrix_transform.hpp>
-#include <glm/glm.hpp>
+#include "math/math.h"
 
 #include "application/application.h"
 #include "rhi/command_buffer.h"
@@ -16,6 +14,9 @@
 #include "utils/file.h"
 
 namespace {
+
+using namespace spark;
+
 namespace rhi = spark::rhi;
 
 struct Vertex
@@ -63,7 +64,7 @@ constexpr VkVertexInputAttributeDescription kAttributes[] = {
     {0, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(Vertex, position)},
     {1, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(Vertex, color)},
 };
-static_assert(sizeof(glm::mat4) == 64);
+static_assert(sizeof(math::mat4) == 64);
 
 class CubeApp final : public spark::application::Application
 {
@@ -136,12 +137,12 @@ private:
             return false;
 
         const float aspect     = static_cast<float>(extent.width) / static_cast<float>(extent.height);
-        auto        projection = glm::perspectiveRH_ZO(glm::radians(50.f), aspect, 0.1f, 100.f);
+        auto        projection = math::perspectiveRH_ZO(math::radians(50.f), aspect, 0.1f, 100.f);
         projection[1][1] *= -1.f;  // Spark uses positive-height Vulkan viewports.
-        const auto view     = glm::lookAtRH(glm::vec3(0, 0, 5), glm::vec3(0), glm::vec3(0, 1, 0));
-        auto       model    = glm::rotate(glm::mat4(1.f), float(elapsedSeconds * 0.65), glm::vec3(0, 1, 0));
-        model               = glm::rotate(model, glm::radians(24.f), glm::vec3(1, 0, 0));
-        const glm::mat4 mvp = projection * view * model;
+        const auto view      = math::lookAtRH(math::vec3(0, 0, 5), math::vec3(0), math::vec3(0, 1, 0));
+        auto       model     = math::rotate(math::mat4(1.f), float(elapsedSeconds * 0.65), math::vec3(0, 1, 0));
+        model                = math::rotate(model, math::radians(24.f), math::vec3(1, 0, 0));
+        const math::mat4 mvp = projection * view * model;
 
         auto cmd = device.AllocateCommandBuffer();
         if(!cmd || !cmd->BeginRenderPass(pass))

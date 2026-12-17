@@ -3,7 +3,7 @@
 #include <cassert>
 #include <cmath>
 
-#include <glm/gtc/matrix_transform.hpp>
+#include "math/math.h"
 
 namespace spark::camera {
 namespace {
@@ -11,21 +11,11 @@ namespace {
 constexpr float kParallelThreshold = 0.9999F;
 constexpr float kZeroLengthSquared = 1e-12F;
 
-bool IsFinite(const glm::vec3& value)
-{
-    return std::isfinite(value.x) && std::isfinite(value.y) && std::isfinite(value.z);
-}
-
-bool IsFinite(const glm::quat& value)
-{
-    return std::isfinite(value.w) && std::isfinite(value.x) && std::isfinite(value.y) && std::isfinite(value.z);
-}
-
 }  // namespace
 
-void Camera::SetPosition(const glm::vec3& position)
+void Camera::SetPosition(const math::vec3& position)
 {
-    if(!IsFinite(position))
+    if(!math::IsFinite(position))
     {
         assert(false && "Camera::SetPosition received a non-finite position.");
         return;
@@ -33,59 +23,59 @@ void Camera::SetPosition(const glm::vec3& position)
     m_position = position;
 }
 
-void Camera::SetRotation(const glm::quat& rotation)
+void Camera::SetRotation(const math::quat& rotation)
 {
-    if(!IsFinite(rotation) || glm::dot(rotation, rotation) < kZeroLengthSquared)
+    if(!math::IsFinite(rotation) || math::dot(rotation, rotation) < kZeroLengthSquared)
     {
         assert(false && "Camera::SetRotation received an invalid rotation.");
         return;
     }
-    m_rotation = glm::normalize(rotation);
+    m_rotation = math::normalize(rotation);
 }
 
-void Camera::LookAt(const glm::vec3& eye, const glm::vec3& target)
+void Camera::LookAt(const math::vec3& eye, const math::vec3& target)
 {
-    if(!IsFinite(eye) || !IsFinite(target))
+    if(!math::IsFinite(eye) || !math::IsFinite(target))
     {
         assert(false && "Camera::LookAt received non-finite points.");
         return;
     }
 
-    const glm::vec3 toTarget        = target - eye;
-    const float     distanceSquared = glm::dot(toTarget, toTarget);
+    const math::vec3 toTarget        = target - eye;
+    const float      distanceSquared = math::dot(toTarget, toTarget);
     if(distanceSquared < kZeroLengthSquared)
         return;
 
-    const glm::vec3 forward = toTarget / std::sqrt(distanceSquared);
-    glm::vec3       up{0.F, 1.F, 0.F};
-    if(std::abs(glm::dot(forward, up)) > kParallelThreshold)
-        up = glm::vec3{0.F, 0.F, 1.F};
+    const math::vec3 forward = toTarget / std::sqrt(distanceSquared);
+    math::vec3       up{0.F, 1.F, 0.F};
+    if(std::abs(math::dot(forward, up)) > kParallelThreshold)
+        up = math::vec3{0.F, 0.F, 1.F};
 
-    const glm::quat rotation = glm::quatLookAtRH(forward, up);
-    if(!IsFinite(rotation))
+    const math::quat rotation = math::quatLookAtRH(forward, up);
+    if(!math::IsFinite(rotation))
     {
         assert(false && "Camera::LookAt failed to build a rotation.");
         return;
     }
 
     m_position = eye;
-    m_rotation = glm::normalize(rotation);
+    m_rotation = math::normalize(rotation);
 }
 
-glm::vec3 Camera::GetPosition() const
+math::vec3 Camera::GetPosition() const
 {
     return m_position;
 }
 
-glm::quat Camera::GetRotation() const
+math::quat Camera::GetRotation() const
 {
     return m_rotation;
 }
 
-glm::mat4 Camera::GetViewMatrix() const
+math::mat4 Camera::GetViewMatrix() const
 {
-    const glm::quat inverseRotation = glm::conjugate(glm::normalize(m_rotation));
-    return glm::mat4_cast(inverseRotation) * glm::translate(glm::mat4{1.F}, -m_position);
+    const math::quat inverseRotation = math::conjugate(math::normalize(m_rotation));
+    return math::mat4_cast(inverseRotation) * math::translate(math::mat4{1.F}, -m_position);
 }
 
 }  // namespace spark::camera

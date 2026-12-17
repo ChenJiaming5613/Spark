@@ -4,6 +4,7 @@
 #include <utility>
 
 #include "render_test_fixture.h"
+#include "math/math.h"
 #include "rhi/graphics_pipeline.h"
 #include "asset/gltf_importer.h"
 #include "asset_test_files.h"
@@ -17,12 +18,12 @@ struct DrawTrace
 {
     struct Draw
     {
-        VkBuffer  vertices;
-        VkBuffer  indices;
-        glm::mat4 model;
-        uint32_t  count;
-        uint32_t  firstIndex;
-        int32_t   offset;
+        VkBuffer   vertices;
+        VkBuffer   indices;
+        math::mat4 model;
+        uint32_t   count;
+        uint32_t   firstIndex;
+        int32_t    offset;
     };
 
     DrawTrace()
@@ -70,7 +71,7 @@ struct DrawTrace
     static VKAPI_ATTR void VKAPI_CALL
     RecordModel(VkCommandBuffer cmd, VkPipelineLayout layout, VkShaderStageFlags stages, uint32_t offset, uint32_t size, const void* bytes)
     {
-        if(offset == 0 && size == sizeof(glm::mat4))
+        if(offset == 0 && size == sizeof(math::mat4))
             std::memcpy(&active->model, bytes, size);
         active->previousPush(cmd, layout, stages, offset, size, bytes);
     }
@@ -119,7 +120,7 @@ struct DrawTrace
     PFN_vkCmdBindDescriptorSets  previousSet;
     VkBuffer                     vertices = VK_NULL_HANDLE;
     VkBuffer                     indices  = VK_NULL_HANDLE;
-    glm::mat4                    model{1.f};
+    math::mat4                   model{1.f};
     std::vector<Draw>            draws;
     std::vector<VkDescriptorSet> cameraSets;
     std::vector<uint32_t>        materialOffsets;
@@ -225,7 +226,7 @@ TEST_CASE("RenderSystem records the scene query directly with frame-local descri
     {
         CHECK(draw.indices == sharedBuffer);
         CHECK(draw.count == 3);
-        atOrigin += draw.model == glm::mat4(1.f);
+        atOrigin += draw.model == math::mat4(1.f);
         translated += draw.model == second.get<scene::WorldTransformComponent>().matrix;
     }
     CHECK(atOrigin == 2);
@@ -483,7 +484,7 @@ TEST_CASE("PBR uses transformed normals and inherited directional light orientat
     auto pivot = f.scene.CreateEntity();
     auto light = f.scene.CreateEntity(pivot);
     light.set(scene::DirectionalLightComponent{});
-    auto capture = [&](glm::vec3 scale, glm::quat rotation) {
+    auto capture = [&](math::vec3 scale, math::quat rotation) {
         f.BeginFrame();
         REQUIRE(f.renderSystem.LoadScene(f.scene));
         node.get_mut<scene::TransformComponent>().scale     = scale;
@@ -497,8 +498,8 @@ TEST_CASE("PBR uses transformed normals and inherited directional light orientat
         REQUIRE(f.device.EndOffscreenFrame(&frame));
         return std::to_integer<int>(frame.bytes.at(frame.height / 2 * frame.rowPitch + frame.width / 2 * 4));
     };
-    const auto toward = glm::angleAxis(-glm::half_pi<float>(), glm::vec3(1, 0, 0));
-    const auto away   = glm::conjugate(toward);
+    const auto toward = math::angleAxis(-math::half_pi<float>(), math::vec3(1, 0, 0));
+    const auto away   = math::conjugate(toward);
     const int  lit    = capture({1, 1, 1}, toward);
     CHECK(lit > 20);
     CHECK(capture({-1, 2, 1}, toward) == lit);
@@ -542,7 +543,7 @@ TEST_CASE("Dynamic material ranges select per-draw emissive factors before displ
     scene::GeometryData data;
     data.vertices.assign(f.vertices.begin(), f.vertices.end());
     for(auto& v : data.vertices)
-        v.color = glm::vec4(.5f);
+        v.color = math::vec4(.5f);
     data.indices = {0, 1, 2};
     auto id      = f.resourceStorage.AddMesh({"triangle", f.resourceStorage.AddGeometry(std::move(data)), 0, 3});
     REQUIRE(id.IsValid());
@@ -624,7 +625,7 @@ TEST_CASE("Production PBR shader matches glTF BRDF and neutral tone mapping refe
     const auto  ps     = read("pbr_probe_PSMain.frag.spv");
     const auto* layout = f.device.RequestPipelineLayout({});
     REQUIRE(layout);
-    constexpr VkVertexInputBindingDescription   binding{0, sizeof(glm::vec2), VK_VERTEX_INPUT_RATE_VERTEX};
+    constexpr VkVertexInputBindingDescription   binding{0, sizeof(math::vec2), VK_VERTEX_INPUT_RATE_VERTEX};
     constexpr VkVertexInputAttributeDescription attribute{0, 0, VK_FORMAT_R32G32_SFLOAT, 0};
     const auto pipeline = f.device.RequestGraphicsPipeline(f.pass, {.vertexSpirv      = vs,
                                                                     .fragmentSpirv    = ps,
@@ -635,7 +636,7 @@ TEST_CASE("Production PBR shader matches glTF BRDF and neutral tone mapping refe
                                                                     .vertexAttributes = std::span{&attribute, 1},
                                                                     .pipelineLayout   = layout});
     REQUIRE(pipeline);
-    constexpr std::array vertices{glm::vec2(-1, -1), glm::vec2(3, -1), glm::vec2(-1, 3)};
+    constexpr std::array vertices{math::vec2(-1, -1), math::vec2(3, -1), math::vec2(-1, 3)};
     const auto           vertexBuffer =
         f.device.CreateBuffer({sizeof(vertices), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, rhi::BufferMemoryType::HostVisible});
     REQUIRE(vertexBuffer);

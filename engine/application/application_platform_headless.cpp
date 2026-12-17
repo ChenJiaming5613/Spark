@@ -22,7 +22,7 @@ void ApplicationPlatformHeadless::SyncInitialState()
     {
         return;
     }
-    m_inputTracker->SeedWindowState(true, glm::vec2{static_cast<float>(m_width), static_cast<float>(m_height)});
+    m_inputTracker->SeedWindowState(true, math::vec2{static_cast<float>(m_width), static_cast<float>(m_height)});
 }
 
 }  // namespace spark::application

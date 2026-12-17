@@ -73,7 +73,7 @@ void ApplicationPlatformSDL3::SyncInitialState()
         m_height = static_cast<uint32_t>(height);
     }
     m_inputTracker->SeedWindowState(SDL_GetKeyboardFocus() == m_window,
-                                    glm::vec2{static_cast<float>(m_width), static_cast<float>(m_height)});
+                                    math::vec2{static_cast<float>(m_width), static_cast<float>(m_height)});
 }
 
 bool ApplicationPlatformSDL3::IsOurWindow(uint32_t windowId) const

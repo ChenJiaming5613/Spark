@@ -6,44 +6,25 @@
 #include <cassert>
 #include <cmath>
 
-#include <glm/gtc/quaternion.hpp>
+#include "math/math.h"
 
 namespace spark::camera {
 namespace {
 
-bool IsFinite(float value)
-{
-    return std::isfinite(value);
-}
-
-bool IsFinite(const glm::vec2& value)
-{
-    return std::isfinite(value.x) && std::isfinite(value.y);
-}
-
-bool IsFinite(const glm::vec3& value)
-{
-    return std::isfinite(value.x) && std::isfinite(value.y) && std::isfinite(value.z);
-}
-
-bool IsFinite(const glm::quat& value)
-{
-    return std::isfinite(value.w) && std::isfinite(value.x) && std::isfinite(value.y) && std::isfinite(value.z);
-}
-
 bool IsValid(const FlyCameraSettings& settings)
 {
-    return IsFinite(settings.moveSpeed) && settings.moveSpeed >= settings.minMoveSpeed && settings.moveSpeed <= settings.maxMoveSpeed
-           && IsFinite(settings.boostMultiplier) && settings.boostMultiplier > 0.F && IsFinite(settings.minMoveSpeed)
-           && settings.minMoveSpeed > 0.F && IsFinite(settings.maxMoveSpeed) && settings.maxMoveSpeed >= settings.minMoveSpeed
-           && IsFinite(settings.wheelSpeedMultiplier) && settings.wheelSpeedMultiplier > 0.F;
+    return math::IsFinite(settings.moveSpeed) && settings.moveSpeed >= settings.minMoveSpeed
+           && settings.moveSpeed <= settings.maxMoveSpeed && math::IsFinite(settings.boostMultiplier)
+           && settings.boostMultiplier > 0.F && math::IsFinite(settings.minMoveSpeed) && settings.minMoveSpeed > 0.F
+           && math::IsFinite(settings.maxMoveSpeed) && settings.maxMoveSpeed >= settings.minMoveSpeed
+           && math::IsFinite(settings.wheelSpeedMultiplier) && settings.wheelSpeedMultiplier > 0.F;
 }
 
-glm::quat BuildOrientation(float yaw, float pitch)
+math::quat BuildOrientation(float yaw, float pitch)
 {
-    const glm::quat yawRotation   = glm::angleAxis(yaw, glm::vec3{0.F, 1.F, 0.F});
-    const glm::quat pitchRotation = glm::angleAxis(pitch, glm::vec3{1.F, 0.F, 0.F});
-    return glm::normalize(yawRotation * pitchRotation);
+    const math::quat yawRotation   = math::angleAxis(yaw, math::vec3{0.F, 1.F, 0.F});
+    const math::quat pitchRotation = math::angleAxis(pitch, math::vec3{1.F, 0.F, 0.F});
+    return math::normalize(yawRotation * pitchRotation);
 }
 
 }  // namespace
@@ -67,18 +48,18 @@ float FlyCameraController::GetMoveSpeed() const
 
 void FlyCameraController::SetMoveSpeed(float speed)
 {
-    if(IsFinite(speed) && speed >= m_settings.minMoveSpeed && speed <= m_settings.maxMoveSpeed)
+    if(math::IsFinite(speed) && speed >= m_settings.minMoveSpeed && speed <= m_settings.maxMoveSpeed)
     {
         m_moveSpeed = speed;
     }
 }
 
-void FlyCameraController::SetHomeView(const glm::vec3& position, const glm::quat& rotation)
+void FlyCameraController::SetHomeView(const math::vec3& position, const math::quat& rotation)
 {
-    if(IsFinite(position) && IsFinite(rotation) && glm::dot(rotation, rotation) > 0.F)
+    if(math::IsFinite(position) && math::IsFinite(rotation) && math::dot(rotation, rotation) > 0.F)
     {
         m_homePosition = position;
-        m_homeRotation = glm::normalize(rotation);
+        m_homeRotation = math::normalize(rotation);
     }
 }
 
@@ -88,24 +69,25 @@ void FlyCameraController::ResetView(Camera& camera)
     camera.SetRotation(m_homeRotation);
 }
 
-void FlyCameraController::ApplyLook(Camera& camera, glm::vec2 delta)
+void FlyCameraController::ApplyLook(Camera& camera, math::vec2 delta)
 {
     // delta is already in radians; +X yaws right, +Y pitches down.
-    const glm::quat orientation = glm::normalize(camera.GetRotation());
-    const glm::vec3 forward     = orientation * glm::vec3{0.F, 0.F, -1.F};
-    const glm::vec3 right       = orientation * glm::vec3{1.F, 0.F, 0.F};
+    const math::quat orientation = math::normalize(camera.GetRotation());
+    const math::vec3 forward     = orientation * math::vec3{0.F, 0.F, -1.F};
+    const math::vec3 right       = orientation * math::vec3{1.F, 0.F, 0.F};
 
     float yaw   = std::atan2(-right.z, right.x);
-    float pitch = std::asin(glm::clamp(forward.y, -1.F, 1.F));
+    float pitch = std::asin(math::clamp(forward.y, -1.F, 1.F));
 
     yaw -= delta.x;
-    pitch = glm::clamp(pitch - delta.y, -glm::radians(89.F), glm::radians(89.F));
+    pitch = math::clamp(pitch - delta.y, -math::radians(89.F), math::radians(89.F));
     camera.SetRotation(BuildOrientation(yaw, pitch));
 }
 
 void FlyCameraController::Update(Camera& camera, const CameraControlInput& input, float deltaSeconds)
 {
-    if(!IsFinite(input.move) || !IsFinite(input.lookDelta) || !IsFinite(input.speedDelta) || !IsFinite(deltaSeconds))
+    if(!math::IsFinite(input.move) || !math::IsFinite(input.lookDelta) || !math::IsFinite(input.speedDelta)
+       || !math::IsFinite(deltaSeconds))
     {
         return;
     }
@@ -115,8 +97,8 @@ void FlyCameraController::Update(Camera& camera, const CameraControlInput& input
         ApplyLook(camera, input.lookDelta);
     }
 
-    m_moveSpeed       = glm::clamp(m_moveSpeed * std::pow(m_settings.wheelSpeedMultiplier, input.speedDelta),
-                                   m_settings.minMoveSpeed, m_settings.maxMoveSpeed);
+    m_moveSpeed       = math::clamp(m_moveSpeed * std::pow(m_settings.wheelSpeedMultiplier, input.speedDelta),
+                                    m_settings.minMoveSpeed, m_settings.maxMoveSpeed);
     const float speed = m_moveSpeed * (input.boost ? m_settings.boostMultiplier : 1.F);
 
     if(deltaSeconds <= 0.F)
@@ -124,19 +106,19 @@ void FlyCameraController::Update(Camera& camera, const CameraControlInput& input
         return;
     }
 
-    glm::vec3   move       = input.move;
-    const float moveLength = glm::length(move);
+    math::vec3  move       = input.move;
+    const float moveLength = math::length(move);
     if(moveLength > 1.F)
     {
         move /= moveLength;
     }
 
-    const glm::quat orientation = glm::normalize(camera.GetRotation());
-    const glm::vec3 forward     = orientation * glm::vec3{0.F, 0.F, -1.F};
-    const glm::vec3 right       = orientation * glm::vec3{1.F, 0.F, 0.F};
-    glm::vec3       direction   = forward * move.z + right * move.x + glm::vec3{0.F, 1.F, 0.F} * move.y;
+    const math::quat orientation = math::normalize(camera.GetRotation());
+    const math::vec3 forward     = orientation * math::vec3{0.F, 0.F, -1.F};
+    const math::vec3 right       = orientation * math::vec3{1.F, 0.F, 0.F};
+    math::vec3       direction   = forward * move.z + right * move.x + math::vec3{0.F, 1.F, 0.F} * move.y;
 
-    const float directionLength = glm::length(direction);
+    const float directionLength = math::length(direction);
     if(directionLength > 1.F)
     {
         direction /= directionLength;

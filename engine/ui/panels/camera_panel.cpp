@@ -1,7 +1,7 @@
 #include "camera_panel.h"
 #include <cmath>
 #include <imgui.h>
-#include <glm/gtc/quaternion.hpp>
+#include "math/math.h"
 #include "camera/camera.h"
 #include "camera/fly_camera_controller.h"
 #include "ui/imgui_layer.h"
@@ -23,12 +23,12 @@ void DrawCameraPanel(camera::Camera& camera, camera::FlyCameraController& contro
         if(ImGui::Button("Reset"))
             controller.ResetView(camera);
 
-        const glm::quat orientation = glm::normalize(camera.GetRotation());
-        const glm::vec3 forward     = orientation * glm::vec3{0.F, 0.F, -1.F};
-        const glm::vec3 right       = orientation * glm::vec3{1.F, 0.F, 0.F};
-        const float     yaw         = glm::degrees(std::atan2(-right.z, right.x));
-        const float     pitch       = glm::degrees(std::asin(glm::clamp(forward.y, -1.F, 1.F)));
-        const glm::vec3 position    = camera.GetPosition();
+        const math::quat orientation = math::normalize(camera.GetRotation());
+        const math::vec3 forward     = orientation * math::vec3{0.F, 0.F, -1.F};
+        const math::vec3 right       = orientation * math::vec3{1.F, 0.F, 0.F};
+        const float      yaw         = math::degrees(std::atan2(-right.z, right.x));
+        const float      pitch       = math::degrees(std::asin(math::clamp(forward.y, -1.F, 1.F)));
+        const math::vec3 position    = camera.GetPosition();
         ImGui::Text("Position: %.2f %.2f %.2f", position.x, position.y, position.z);
         ImGui::Text("Yaw %.1f  Pitch %.1f", yaw, pitch);
         ImGui::TextDisabled("%s", kFlyHelp);

@@ -119,7 +119,7 @@ bool TranslateSdlEvent(const SDL_Event& event, event::InputTracker& tracker, uin
             if(ours && event.tfinger.windowID != ourWindowId)
                 return true;
             const uint64_t id = static_cast<uint64_t>(event.tfinger.fingerID);
-            const glm::vec2 position{event.tfinger.x * static_cast<float>(width), event.tfinger.y * static_cast<float>(height)};
+            const math::vec2 position{event.tfinger.x * static_cast<float>(width), event.tfinger.y * static_cast<float>(height)};
             switch(event.type)
             {
                 case SDL_EVENT_FINGER_DOWN:
@@ -127,8 +127,8 @@ bool TranslateSdlEvent(const SDL_Event& event, event::InputTracker& tracker, uin
                     break;
                 case SDL_EVENT_FINGER_MOTION:
                     tracker.Process(TouchMoveEvent{id, position,
-                                                   glm::vec2{event.tfinger.dx * static_cast<float>(width),
-                                                             event.tfinger.dy * static_cast<float>(height)}});
+                                                   math::vec2{event.tfinger.dx * static_cast<float>(width),
+                                                              event.tfinger.dy * static_cast<float>(height)}});
                     break;
                 case SDL_EVENT_FINGER_UP:
                     tracker.Process(TouchUpEvent{id, position});
@@ -152,22 +152,22 @@ bool TranslateSdlEvent(const SDL_Event& event, event::InputTracker& tracker, uin
             if(button == MouseButton::Count)
                 return true;
             tracker.Process(MouseButtonEvent{button, event.type == SDL_EVENT_MOUSE_BUTTON_DOWN,
-                                             glm::vec2{event.button.x, event.button.y}});
+                                             math::vec2{event.button.x, event.button.y}});
             return true;
         }
 
         case SDL_EVENT_MOUSE_MOTION:
             if(event.motion.which == SDL_TOUCH_MOUSEID || (ours && event.motion.windowID != ourWindowId))
                 return true;
-            tracker.Process(MouseMoveEvent{glm::vec2{event.motion.x, event.motion.y},
-                                           glm::vec2{event.motion.xrel, event.motion.yrel}});
+            tracker.Process(MouseMoveEvent{math::vec2{event.motion.x, event.motion.y},
+                                           math::vec2{event.motion.xrel, event.motion.yrel}});
             return true;
 
         case SDL_EVENT_MOUSE_WHEEL: {
             if(event.wheel.which == SDL_TOUCH_MOUSEID || (ours && event.wheel.windowID != ourWindowId))
                 return true;
             const float direction = event.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -1.F : 1.F;
-            tracker.Process(MouseWheelEvent{glm::vec2{event.wheel.x * direction, event.wheel.y * direction}});
+            tracker.Process(MouseWheelEvent{math::vec2{event.wheel.x * direction, event.wheel.y * direction}});
             return true;
         }
 

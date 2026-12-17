@@ -1,7 +1,9 @@
 #include <catch2/catch_test_macros.hpp>
+#include "math/math.h"
 #include "event/input_tracker.h"
 #include "camera/fly_camera_input.h"
 
+using namespace spark;
 using namespace spark::event;
 namespace {
 struct InputFixture : InputFilter
@@ -26,8 +28,8 @@ struct InputFixture : InputFilter
 
     bool CaptureKeyboard() const override { return keyboard; }
     bool CaptureMouse() const override { return mouse; }
-    bool CaptureMouseAt(glm::vec2 p) const override { return useRegions ? p.x < 100.F : mouse; }
-    bool CaptureTouch(uint64_t, glm::vec2) const override { return false; }
+    bool CaptureMouseAt(math::vec2 p) const override { return useRegions ? p.x < 100.F : mouse; }
+    bool CaptureTouch(uint64_t, math::vec2) const override { return false; }
     bool SetMode(bool enabled)
     {
         requests.push_back(enabled);
@@ -90,14 +92,14 @@ TEST_CASE_METHOD(InputFixture, "R06 Touch pressed is an edge", "[input]")
     Frame();
     REQUIRE(state.GetTouches().size() == 1);
     REQUIRE_FALSE(state.GetTouches()[0].pressed);
-    REQUIRE(state.GetTouches()[0].delta == glm::vec2(0));
+    REQUIRE(state.GetTouches()[0].delta == math::vec2(0));
 }
 
 TEST_CASE_METHOD(InputFixture, "R07 New finger resets the joystick without an idle frame", "[input]")
 {
     Frame(TouchDownEvent{1, {50, 50}});
     auto input = Frame(TouchUpEvent{1, {50, 50}}, TouchDownEvent{2, {240, 50}});
-    REQUIRE(input.move == glm::vec3(0));
+    REQUIRE(input.move == math::vec3(0));
 }
 
 TEST_CASE_METHOD(InputFixture, "R08 Wheel before release retains drag ownership", "[input]")
@@ -139,7 +141,7 @@ TEST_CASE_METHOD(InputFixture, "Same-frame presses use their own coordinates", "
     });
     Frame(down, MouseMoveEvent{{110, 10}, {110, 10}}, up, MouseButtonEvent{MouseButton::Right, true, {110, 10}});
     REQUIRE(count == 1);
-    REQUIRE(state.GetMouseDelta() == glm::vec2(0));
+    REQUIRE(state.GetMouseDelta() == math::vec2(0));
     Frame(up);
     REQUIRE(count == 2);
 }
@@ -148,14 +150,14 @@ TEST_CASE_METHOD(InputFixture, "Mouse request failures do not enable movement or
 {
     allowChange = false;
     Frame(down, KeyEvent{Key::W, KeyAction::Pressed});
-    REQUIRE(Frame().move == glm::vec3(0));
+    REQUIRE(Frame().move == math::vec3(0));
     REQUIRE(requests.size() == 1);
     Frame(up);
     allowChange = true;
     Frame(down);
     REQUIRE(Frame().move.z == 1);
     allowChange = false;
-    REQUIRE(Frame(up).move == glm::vec3(0));
+    REQUIRE(Frame(up).move == math::vec3(0));
     REQUIRE(state.IsRelativeMouseEnabled());
     allowChange = true;
     Frame();
@@ -166,9 +168,9 @@ TEST_CASE_METHOD(InputFixture, "Touch roles use origin and reset on reused IDs",
 {
     auto input = Frame(TouchDownEvent{1, {390, 300}}, TouchMoveEvent{1, {500, 300}, {110, 0}});
     REQUIRE(input.move.x > 0.F);
-    REQUIRE(input.lookDelta == glm::vec2(0));
+    REQUIRE(input.lookDelta == math::vec2(0));
     Frame(TouchCancelEvent{1}, TouchDownEvent{1, {110, 300}});
-    REQUIRE(fly.GetVirtualJoystick().GetState().center == glm::vec2{110, 300});
+    REQUIRE(fly.GetVirtualJoystick().GetState().center == math::vec2{110, 300});
     input = Frame(TouchUpEvent{1, {110, 300}}, TouchDownEvent{1, {500, 300}}, TouchMoveEvent{1, {495, 300}, {-5, 0}});
     REQUIRE(input.lookDelta.x < 0.F);
     REQUIRE_FALSE(fly.GetVirtualJoystick().GetState().active);
@@ -192,10 +194,10 @@ TEST_CASE_METHOD(InputFixture, "Suspension drops stale gestures and close has no
     tracker.DispatchCurrentState(0.F);
     REQUIRE(cancels == 1);
     REQUIRE(state.IsFocused());
-    REQUIRE(state.GetWindowSize() == glm::vec2{1024, 768});
+    REQUIRE(state.GetWindowSize() == math::vec2{1024, 768});
     REQUIRE_FALSE(state.IsKeyDown(Key::W));
     REQUIRE_FALSE(state.IsMouseButtonDown(MouseButton::Right));
-    REQUIRE(state.GetMouseWheelDelta() == glm::vec2(0));
+    REQUIRE(state.GetMouseWheelDelta() == math::vec2(0));
     Frame(WindowCloseEvent{});
     REQUIRE(states == 1);
     REQUIRE(closes == 1);

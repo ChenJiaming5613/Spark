@@ -42,17 +42,17 @@ bool InputState::IsMouseButtonReleased(MouseButton button) const
     return m_mouseReleased.test(ButtonIndex(button));
 }
 
-glm::vec2 InputState::GetMousePosition() const
+math::vec2 InputState::GetMousePosition() const
 {
     return m_mousePosition;
 }
 
-glm::vec2 InputState::GetMouseDelta() const
+math::vec2 InputState::GetMouseDelta() const
 {
     return m_mouseDelta;
 }
 
-glm::vec2 InputState::GetMouseWheelDelta() const
+math::vec2 InputState::GetMouseWheelDelta() const
 {
     return m_mouseWheelDelta;
 }
@@ -62,7 +62,7 @@ std::span<const TouchPoint> InputState::GetTouches() const
     return m_touches;
 }
 
-glm::vec2 InputState::GetWindowSize() const
+math::vec2 InputState::GetWindowSize() const
 {
     return m_windowSize;
 }

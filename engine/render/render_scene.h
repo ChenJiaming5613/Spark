@@ -17,28 +17,28 @@ inline constexpr uint32_t MaxDirectionalLights = 16;
 
 struct alignas(16) MaterialGpu
 {
-    glm::vec4 baseColorFactor;
-    glm::vec3 emissiveFactor;
-    float     metallicFactor;
-    float     roughnessFactor;
-    float     normalScale;
-    float     occlusionStrength;
-    uint32_t  flags;
+    math::vec4 baseColorFactor;
+    math::vec3 emissiveFactor;
+    float      metallicFactor;
+    float      roughnessFactor;
+    float      normalScale;
+    float      occlusionStrength;
+    uint32_t   flags;
 };
 
 struct alignas(16) ViewUniform
 {
-    glm::mat4 viewProjection;
-    glm::vec4 cameraPosition;
-    uint32_t  directionalLightCount;
-    float     exposure;
-    uint32_t  padding[2]{};
+    math::mat4 viewProjection;
+    math::vec4 cameraPosition;
+    uint32_t   directionalLightCount;
+    float      exposure;
+    uint32_t   padding[2]{};
 };
 
 struct alignas(16) DirectionalLightGpu
 {
-    glm::vec4 direction;
-    glm::vec4 radiance;
+    math::vec4 direction;
+    math::vec4 radiance;
 };
 
 static_assert(sizeof(MaterialGpu) == 48 && offsetof(MaterialGpu, emissiveFactor) == 16

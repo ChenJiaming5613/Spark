@@ -29,11 +29,12 @@
 |---|---|
 | `engine/base` · `spark_base` | 日志、哈希、侵入式引用计数。保持基础层独立。 |
 | `engine/utils` · `spark_utils` | 文件系统、帧时钟、JSON 与 PNG 工具。可使用 Base，不依赖 RHI 或 Application。 |
-| `engine/event` · `spark_event` | 通用事件、键鼠与触摸事件、输入状态、输入过滤、InputTracker 与虚拟摇杆。具体事件为公开继承 IEvent 的 final 类型，使用 RTTI 和 std::type_index 精确分桶。公开依赖 `spark_glm`，不依赖 SDL3、ImGui、Vulkan 或 Application。 |
+| `engine/math` · `spark_math` | 基于 `third_party/glm` 的第一方数学门面，公开 `spark::math` 类型、函数与 `IsFinite` 等工具。仅提供头文件和 include 路径，不依赖上层模块。 |
+| `engine/event` · `spark_event` | 通用事件、键鼠与触摸事件、输入状态、输入过滤、InputTracker 与虚拟摇杆。具体事件为公开继承 IEvent 的 final 类型，使用 RTTI 和 std::type_index 精确分桶。公开依赖 `spark_math`，不依赖 SDL3、ImGui、Vulkan 或 Application。 |
 | `engine/rhi` · `spark_rhi` | Vulkan Context、Device、队列、命令录制、同步、资源和 WSI。不依赖上层场景、渲染策略或应用。 |
 | `engine/application` | 窗口、平台适配（`ApplicationPlatform` / SDL3 / Headless）、文件系统注册、应用生命周期和帧循环。拥有 `EventManager` 与 `InputTracker`，公开依赖 `spark_event`，不含 ImGui。 |
 | `engine/scene` · `spark_scene` | CPU 逻辑世界、场景独立资源、Flecs 层级、变换与实体克隆。可独立于图形设备运行。 |
-| `engine/camera` · `spark_camera` | 相机位姿、投影与平台无关的输入意图和控制逻辑。仅依赖 `spark_glm`，可脱离 Application 单独构建。 |
+| `engine/camera` · `spark_camera` | 相机位姿、投影与平台无关的输入意图和控制逻辑。仅依赖 `spark_math`，可脱离 Application 单独构建。 |
 | `engine/camera` · `spark_camera_input` | 可选输入映射，依赖 spark_camera 和 spark_event。FlyCameraInput 消费过滤后的状态，平台负责执行鼠标锁定请求。 |
 | `engine/asset` · `spark_asset` | 读取文件并转换为 Scene 定义的 CPU 数据。解析器是私有实现。通过 Scene 接口创建实体，不创建 GPU 资源。 |
 | `engine/render` · `spark_render` | 从 Scene 读取逻辑数据，通过 RHI 管理 GPU 资源、准备绘制数据并录制命令。不依赖 Asset 或具体文件格式。 |

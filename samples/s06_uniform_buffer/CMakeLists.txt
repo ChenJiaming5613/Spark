@@ -11,8 +11,6 @@ if (WIN32 AND TARGET SDL3::SDL3-shared)
             $<TARGET_FILE:SDL3::SDL3-shared> $<TARGET_FILE_DIR:spark_s06_uniform_buffer>
         VERBATIM)
 endif ()
-target_include_directories(spark_s06_uniform_buffer PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../third_party/glm")
-
 target_include_directories(spark_s06_uniform_buffer PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../third_party/stb")
 
 if (ANDROID)

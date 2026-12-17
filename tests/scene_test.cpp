@@ -1,7 +1,9 @@
 #include <catch2/catch_test_macros.hpp>
 
+#include "math/math.h"
 #include "scene/scene_system.h"
 
+using namespace spark;
 using namespace spark::scene;
 
 TEST_CASE("The world owns entities and mixed hierarchy depth follows reparenting", "[scene]")
@@ -68,8 +70,8 @@ TEST_CASE("Hierarchy edits reject invalid paths without changing existing links"
     CHECK(s.SetParent(a, root));
     CHECK(a.parent() == root);
     CHECK(b.parent() == a);
-    a.set(TransformComponent{.rotation = glm::angleAxis(glm::radians(90.f), glm::vec3(0, 0, 1)), .scale = {2, 1, 1}});
+    a.set(TransformComponent{.rotation = math::angleAxis(math::radians(90.f), math::vec3(0, 0, 1)), .scale = {2, 1, 1}});
     b.get_mut<TransformComponent>().translation.x = 3.f;
     s.UpdateTransforms();
-    CHECK(glm::length(glm::vec3(b.get<WorldTransformComponent>().matrix[3]) - glm::vec3(0, 6, 0)) < 1e-5f);
+    CHECK(math::length(math::vec3(b.get<WorldTransformComponent>().matrix[3]) - math::vec3(0, 6, 0)) < 1e-5f);
 }

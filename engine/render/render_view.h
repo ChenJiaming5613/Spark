@@ -1,14 +1,14 @@
 #pragma once
 #include <cstdint>
 
-#include <glm/mat4x4.hpp>
+#include "math/math.h"
 
 namespace spark::render {
 
 struct RenderView
 {
-    glm::mat4 viewProjection{1.F};
-    glm::vec3 cameraPosition{0.F};
-    float     exposure = 1.F;
+    math::mat4 viewProjection{1.F};
+    math::vec3 cameraPosition{0.F};
+    float      exposure = 1.F;
 };
 }  // namespace spark::render

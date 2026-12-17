@@ -15,4 +15,4 @@ add_library(spark_event STATIC
 )
 
 target_include_directories(spark_event PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/..")
-target_link_libraries(spark_event PUBLIC spark_glm)
+target_link_libraries(spark_event PUBLIC spark_math)

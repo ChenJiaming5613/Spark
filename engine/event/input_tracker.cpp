@@ -20,13 +20,13 @@ void InputTracker::BeginFrame()
     m_state.m_keysReleased.reset();
     m_state.m_mousePressed.reset();
     m_state.m_mouseReleased.reset();
-    m_state.m_mouseDelta      = glm::vec2{0.F};
-    m_state.m_mouseWheelDelta = glm::vec2{0.F};
+    m_state.m_mouseDelta      = math::vec2{0.F};
+    m_state.m_mouseWheelDelta = math::vec2{0.F};
 
     for(TouchPoint& touch : m_state.m_touches)
     {
         touch.pressed = false;
-        touch.delta   = glm::vec2{0.F};
+        touch.delta   = math::vec2{0.F};
     }
 
     m_pending.clear();
@@ -42,7 +42,7 @@ bool InputTracker::CaptureMouse() const
     return m_filter && m_filter->CaptureMouse();
 }
 
-bool InputTracker::CaptureTouch(uint64_t id, glm::vec2 position) const
+bool InputTracker::CaptureTouch(uint64_t id, math::vec2 position) const
 {
     return m_filter && m_filter->CaptureTouch(id, position);
 }
@@ -120,7 +120,7 @@ void InputTracker::SetRelativeMouseEnabled(bool enabled)
     }
 }
 
-void InputTracker::SeedWindowState(bool focused, glm::vec2 windowSize)
+void InputTracker::SeedWindowState(bool focused, math::vec2 windowSize)
 {
     m_state.m_focused    = focused;
     m_state.m_windowSize = windowSize;
@@ -357,7 +357,7 @@ void InputTracker::DispatchOne(const WindowFocusEvent& event)
 
 void InputTracker::DispatchOne(const WindowResizeEvent& event)
 {
-    m_state.m_windowSize = glm::vec2{static_cast<float>(event.width), static_cast<float>(event.height)};
+    m_state.m_windowSize = math::vec2{static_cast<float>(event.width), static_cast<float>(event.height)};
     m_eventManager.Dispatch(event);
 }
 

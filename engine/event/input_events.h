@@ -3,7 +3,7 @@
 #include <cstdint>
 #include <type_traits>
 
-#include <glm/glm.hpp>
+#include "math/math.h"
 
 #include "event.h"
 #include "input_types.h"
@@ -25,19 +25,19 @@ struct KeyEvent final : public IEvent
 
 struct MouseMoveEvent final : public IEvent
 {
-    MouseMoveEvent(glm::vec2 position, glm::vec2 delta)
+    MouseMoveEvent(math::vec2 position, math::vec2 delta)
         : position(position)
         , delta(delta)
     {
     }
 
-    glm::vec2 position;
-    glm::vec2 delta;
+    math::vec2 position;
+    math::vec2 delta;
 };
 
 struct MouseButtonEvent final : public IEvent
 {
-    MouseButtonEvent(MouseButton button, bool pressed, glm::vec2 position)
+    MouseButtonEvent(MouseButton button, bool pressed, math::vec2 position)
         : button(button)
         , pressed(pressed)
         , position(position)
@@ -46,55 +46,55 @@ struct MouseButtonEvent final : public IEvent
 
     MouseButton button;
     bool        pressed;
-    glm::vec2   position;
+    math::vec2  position;
 };
 
 struct MouseWheelEvent final : public IEvent
 {
-    MouseWheelEvent(glm::vec2 delta)
+    MouseWheelEvent(math::vec2 delta)
         : delta(delta)
     {
     }
 
-    glm::vec2 delta;
+    math::vec2 delta;
 };
 
 struct TouchDownEvent final : public IEvent
 {
-    TouchDownEvent(uint64_t id, glm::vec2 position)
+    TouchDownEvent(uint64_t id, math::vec2 position)
         : id(id)
         , position(position)
     {
     }
 
-    uint64_t  id;
-    glm::vec2 position;
+    uint64_t   id;
+    math::vec2 position;
 };
 
 struct TouchMoveEvent final : public IEvent
 {
-    TouchMoveEvent(uint64_t id, glm::vec2 position, glm::vec2 delta)
+    TouchMoveEvent(uint64_t id, math::vec2 position, math::vec2 delta)
         : id(id)
         , position(position)
         , delta(delta)
     {
     }
 
-    uint64_t  id;
-    glm::vec2 position;
-    glm::vec2 delta;
+    uint64_t   id;
+    math::vec2 position;
+    math::vec2 delta;
 };
 
 struct TouchUpEvent final : public IEvent
 {
-    TouchUpEvent(uint64_t id, glm::vec2 position)
+    TouchUpEvent(uint64_t id, math::vec2 position)
         : id(id)
         , position(position)
     {
     }
 
-    uint64_t  id;
-    glm::vec2 position;
+    uint64_t   id;
+    math::vec2 position;
 };
 
 struct TouchCancelEvent final : public IEvent

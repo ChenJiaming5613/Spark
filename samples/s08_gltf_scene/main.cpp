@@ -1,6 +1,6 @@
 #include <algorithm>
 
-#include <glm/gtc/quaternion.hpp>
+#include "math/math.h"
 
 #include "application/application.h"
 #include "asset/gltf_importer.h"
@@ -26,7 +26,7 @@ public:
     SceneApp()
     {
         m_camera.LookAt({1.12F, -1.08F, 2.85F}, {0.14F, -0.10F, 0.F});
-        m_camera.SetPerspective({glm::radians(39.F), 0.1F, 100.F});
+        m_camera.SetPerspective({math::radians(39.F), 0.1F, 100.F});
         m_flyCameraController.SetHomeView(m_camera.GetPosition(), m_camera.GetRotation());
     }
 
@@ -104,14 +104,14 @@ private:
         auto*          scene = m_sceneSystem.CreateScene();
         if(!scene || !asset::ImportGLTF(*scene, path))
             return false;
-        for(const auto& direction : {glm::vec3(-0.7F, -0.4F, -1.F), glm::vec3(0.8F, 0.5F, -0.4F)})
+        for(const auto& direction : {math::vec3(-0.7F, -0.4F, -1.F), math::vec3(0.8F, 0.5F, -0.4F)})
         {
             auto light = scene->CreateEntity();
             if(!light)
                 return false;
             light.set(scene::DirectionalLightComponent{{1.F, 1.F, 1.F}, direction.x < 0 ? 4.F : 1.5F});
             light.get_mut<scene::TransformComponent>().rotation =
-                glm::quatLookAtRH(glm::normalize(direction), glm::vec3(0, 1, 0));
+                math::quatLookAtRH(math::normalize(direction), math::vec3(0, 1, 0));
         }
         scene->UpdateTransforms();
         if(!m_renderSystem.Init(device) || !m_renderSystem.LoadScene(*scene))

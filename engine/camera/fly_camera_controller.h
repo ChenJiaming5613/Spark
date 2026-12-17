@@ -2,7 +2,7 @@
 
 #include "camera/camera_controller.h"
 
-#include <glm/gtc/quaternion.hpp>
+#include "math/math.h"
 
 namespace spark::camera {
 
@@ -25,16 +25,16 @@ public:
     void                SetMoveSpeed(float speed);
 
     // Home pose used by ResetView. The sample supplies the initial composed view.
-    void SetHomeView(const glm::vec3& position, const glm::quat& rotation);
+    void SetHomeView(const math::vec3& position, const math::quat& rotation);
     void ResetView(Camera& camera);
 
 private:
-    void ApplyLook(Camera& camera, glm::vec2 delta);
+    void ApplyLook(Camera& camera, math::vec2 delta);
 
     FlyCameraSettings m_settings;
     float             m_moveSpeed;
-    glm::vec3         m_homePosition = {0.F, 0.F, 0.F};
-    glm::quat         m_homeRotation = {1.F, 0.F, 0.F, 0.F};
+    math::vec3        m_homePosition = {0.F, 0.F, 0.F};
+    math::quat        m_homeRotation = {1.F, 0.F, 0.F, 0.F};
 };
 
 }  // namespace spark::camera

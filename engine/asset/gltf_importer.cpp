@@ -24,7 +24,7 @@
 #include <unordered_map>
 #include <utility>
 
-#include <glm/gtc/quaternion.hpp>
+#include "math/math.h"
 
 #define CGLTF_IMPLEMENTATION
 #include <cgltf.h>
@@ -35,15 +35,15 @@ namespace {
 constexpr std::string_view kBase64Alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 bool                       DecomposeTransform(const cgltf_float* matrix, scene::TransformComponent& out)
 {
-    glm::mat4 transform;
+    math::mat4 transform;
     for(size_t column = 0; column < 4; ++column)
         for(size_t row = 0; row < 4; ++row)
             transform[column][row] = matrix[column * 4 + row];
 
-    const glm::vec3 columns[3] = {glm::vec3(transform[0]), glm::vec3(transform[1]), glm::vec3(transform[2])};
-    glm::vec3       scale{glm::length(columns[0]), glm::length(columns[1]), glm::length(columns[2])};
-    glm::mat3       rotation(1.f);
-    int             present = 0, missing = 0, known = 0;
+    const math::vec3 columns[3] = {math::vec3(transform[0]), math::vec3(transform[1]), math::vec3(transform[2])};
+    math::vec3       scale{math::length(columns[0]), math::length(columns[1]), math::length(columns[2])};
+    math::mat3       rotation(1.f);
+    int              present = 0, missing = 0, known = 0;
     for(int i = 0; i < 3; ++i)
     {
         if(!std::isfinite(scale[i]))
@@ -61,20 +61,20 @@ bool                       DecomposeTransform(const cgltf_float* matrix, scene::
     // then verify that it reconstructs the original affine matrix.
     if(present == 1)
     {
-        const auto axis           = std::abs(rotation[known].x) < 0.9f ? glm::vec3(1, 0, 0) : glm::vec3(0, 1, 0);
-        rotation[(known + 1) % 3] = glm::normalize(glm::cross(rotation[known], axis));
+        const auto axis           = std::abs(rotation[known].x) < 0.9f ? math::vec3(1, 0, 0) : math::vec3(0, 1, 0);
+        rotation[(known + 1) % 3] = math::normalize(math::cross(rotation[known], axis));
         missing                   = (known + 2) % 3;
     }
     if(present == 1 || present == 2)
-        rotation[missing] = glm::cross(rotation[(missing + 1) % 3], rotation[(missing + 2) % 3]);
-    if(glm::determinant(rotation) < 0.0F)
+        rotation[missing] = math::cross(rotation[(missing + 1) % 3], rotation[(missing + 2) % 3]);
+    if(math::determinant(rotation) < 0.0F)
     {
         scale.x     = -scale.x;
         rotation[0] = -rotation[0];
     }
 
-    out.translation    = glm::vec3(transform[3]);
-    out.rotation       = glm::normalize(glm::quat_cast(rotation));
+    out.translation    = math::vec3(transform[3]);
+    out.rotation       = math::normalize(math::quat_cast(rotation));
     out.scale          = scale;
     const auto rebuilt = scene::CalcTRSMatrix(out);
     for(int col = 0; col < 4; ++col)
@@ -369,12 +369,12 @@ bool GenerateTangents(std::vector<scene::Vertex>& vertices, std::vector<uint32_t
     size_t             fallback  = 0;
     for(auto& v : corners)
     {
-        const auto  t      = glm::vec3(v.tangent);
-        const float length = glm::length(glm::cross(v.normal, t));
+        const auto  t      = math::vec3(v.tangent);
+        const float length = math::length(math::cross(v.normal, t));
         if(!generated || !std::isfinite(length) || length <= 1e-8F)
         {
-            const auto axis = std::abs(v.normal.x) < 0.9F ? glm::vec3(1, 0, 0) : glm::vec3(0, 1, 0);
-            v.tangent       = glm::vec4(glm::normalize(glm::cross(axis, v.normal)), 1.F);
+            const auto axis = std::abs(v.normal.x) < 0.9F ? math::vec3(1, 0, 0) : math::vec3(0, 1, 0);
+            v.tangent       = math::vec4(math::normalize(math::cross(axis, v.normal)), 1.F);
             ++fallback;
         }
     }
@@ -456,7 +456,7 @@ bool AppendPrimitive(const cgltf_primitive& p, scene::GeometryData& geometry, sc
     {
         for(auto& v : vertices)
         {
-            const float length = glm::length(v.normal);
+            const float length = math::length(v.normal);
             if(!std::isfinite(length) || length <= 0)
                 return false;
             v.normal /= length;
@@ -468,12 +468,12 @@ bool AppendPrimitive(const cgltf_primitive& p, scene::GeometryData& geometry, sc
         flat.reserve(n);
         for(size_t i = 0; i < n; i += 3)
         {
-            const auto& a    = vertices[indices[i]].position;
-            const auto cross = glm::cross(vertices[indices[i + 1]].position - a, vertices[indices[i + 2]].position - a);
-            const auto length = glm::length(cross);
+            const auto& a = vertices[indices[i]].position;
+            const auto cross = math::cross(vertices[indices[i + 1]].position - a, vertices[indices[i + 2]].position - a);
+            const auto length = math::length(cross);
             if(!std::isfinite(length))
                 return false;
-            const auto normal = length > 0.F ? cross / length : glm::vec3(0, 1, 0);
+            const auto normal = length > 0.F ? cross / length : math::vec3(0, 1, 0);
             for(size_t j = i; j < i + 3; ++j)
             {
                 auto& v  = flat.emplace_back(vertices[indices[j]]);
@@ -498,7 +498,7 @@ bool AppendPrimitive(const cgltf_primitive& p, scene::GeometryData& geometry, sc
         {
             if(v.tangent.w != 1.F && v.tangent.w != -1.F)
                 return false;
-            const float crossLength = glm::length(glm::cross(v.normal, glm::vec3(v.tangent)));
+            const float crossLength = math::length(math::cross(v.normal, math::vec3(v.tangent)));
             if(!std::isfinite(crossLength))
                 return false;
             if(crossLength <= 1e-8F)
@@ -536,8 +536,8 @@ bool ReadTransform(const cgltf_node& node, scene::TransformComponent& local)
         local.scale[i]       = node.scale[i];
     }
     const auto* q = node.rotation;
-    glm::quat   rotation(q[3], q[0], q[1], q[2]);
-    const auto  length = glm::length(rotation);
+    math::quat  rotation(q[3], q[0], q[1], q[2]);
+    const auto  length = math::length(rotation);
     if(!std::isfinite(length) || length <= 0)
         return false;
     local.rotation = rotation / length;
