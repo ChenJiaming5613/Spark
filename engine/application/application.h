@@ -2,8 +2,12 @@
 
 #include <memory>
 #include <string>
-#include "application/window_input.h"
+
+#include "application/application_platform.h"
 #include "base/log.h"
+#include "event/event_manager.h"
+#include "event/input_state.h"
+#include "event/input_tracker.h"
 #include "rhi/wsi.h"
 #include "run_config.h"
 #include "utils/file.h"
@@ -19,25 +23,35 @@ public:
 
     rhi::WSI& GetWSI() { return m_wsi; }
 
+    [[nodiscard]] event::EventManager&     GetEventManager() { return m_eventManager; }
+    [[nodiscard]] const event::InputState& GetInputState() const { return m_inputTracker.GetState(); }
+    void SetInputFilter(const event::InputFilter* filter) { m_inputTracker.SetInputFilter(filter); }
+    bool SetRelativeMouseMode(bool enabled);
+
     virtual std::string GetName() { return "SparkApp"; }
     virtual uint32_t    GetDefaultWidth() { return 1280; }
     virtual uint32_t    GetDefaultHeight() { return 720; }
 
 protected:
-    virtual std::unique_ptr<rhi::WSIPlatform>   CreateWSIPlatform(const RunConfig& config);
-    virtual std::unique_ptr<utils::IFileSystem> CreateFileSystem();
+    virtual std::unique_ptr<ApplicationPlatform> CreateApplicationPlatform(const RunConfig& config);
+    virtual std::unique_ptr<utils::IFileSystem>  CreateFileSystem();
 
-    [[nodiscard]] WindowInput GetWindowInput() const;
-    bool                      SetRelativeMouseMode(bool enabled);
+    // Called after PollEvents but before input dispatch. UI samples override
+    // this to run ImGui NewFrame and register hit regions.
+    virtual bool PrepareFrame() { return true; }
 
     virtual bool RenderFrame(double deltaTime, double elapsedTime) = 0;
 
 private:
-    RunConfig                           m_config;
-    std::unique_ptr<rhi::WSIPlatform>   m_wsiPlatform;
-    std::unique_ptr<utils::IFileSystem> m_fileSystem;
-    rhi::WSI                            m_wsi;
-    bool                                m_runStarted = false;
+    // Declaration order is construction order: event system outlives the
+    // platform and WSI (which borrow the tracker/platform).
+    event::EventManager                  m_eventManager;
+    event::InputTracker                  m_inputTracker{m_eventManager};
+    RunConfig                            m_config;
+    std::unique_ptr<ApplicationPlatform> m_platform;
+    std::unique_ptr<utils::IFileSystem>  m_fileSystem;
+    rhi::WSI                             m_wsi;
+    bool                                 m_runStarted = false;
 };
 
 }  // namespace spark::application

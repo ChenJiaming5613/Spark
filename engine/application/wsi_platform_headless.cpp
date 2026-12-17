@@ -1,9 +1,10 @@
 #include "wsi_platform_headless.h"
+
 #include "base/log.h"
 
 namespace spark::application {
 
-bool WSIPlatformHeadless::Init(const std::string& /*title*/, uint32_t width, uint32_t height)
+bool ApplicationPlatformHeadless::Init(const std::string& /*title*/, uint32_t width, uint32_t height)
 {
     if(width == 0 || height == 0)
     {
@@ -13,6 +14,15 @@ bool WSIPlatformHeadless::Init(const std::string& /*title*/, uint32_t width, uin
     m_width  = width;
     m_height = height;
     return true;
+}
+
+void ApplicationPlatformHeadless::SyncInitialState()
+{
+    if(!m_inputTracker)
+    {
+        return;
+    }
+    m_inputTracker->SeedWindowState(true, glm::vec2{static_cast<float>(m_width), static_cast<float>(m_height)});
 }
 
 }  // namespace spark::application

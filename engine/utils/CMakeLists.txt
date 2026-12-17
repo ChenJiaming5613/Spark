@@ -13,8 +13,6 @@ endif ()
 add_subdirectory("${SDL_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/SDL" EXCLUDE_FROM_ALL)
 
 add_library(spark_utils STATIC
-        event.h
-        event.cpp
         file.h
         file.cpp
         json_helpers.h

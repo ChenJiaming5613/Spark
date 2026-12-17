@@ -6,28 +6,14 @@ namespace spark::camera {
 
 class Camera;
 
-// Left-half virtual joystick state, in window points with the origin at the top-left.
-struct TouchJoystickInput
-{
-    bool      active       = false;
-    glm::vec2 downPosition = {0.F, 0.F};  // where the finger landed
-    glm::vec2 position     = {0.F, 0.F};  // current finger position
-};
-
+// Platform-agnostic control intent. Samples map filtered input into this struct;
+// the camera module never sees UI, devices or window coordinates.
 struct CameraControlInput
 {
-    glm::vec3 move{0.F};       // +X right, +Y world up, +Z forward along view
-    glm::vec2 lookDelta{0.F};  // relative mouse delta, right and down are positive
-    float     wheelDelta = 0.F;
-    bool      active     = false;
+    glm::vec3 move{0.F};         // +X right, +Y world up, +Z forward along view; length in [0, 1]
+    glm::vec2 lookDelta{0.F};    // radians this frame: +X right, +Y down; applied once, not scaled by dt
+    float     speedDelta = 0.F;  // wheel steps this frame
     bool      boost      = false;
-
-    // Touch input follows the same semantics as MEngine's fly camera. The camera module
-    // stays platform-agnostic: values are already translated into window points.
-    glm::vec2          viewportSize{0.F};
-    TouchJoystickInput joystick{};
-    glm::vec2          touchLookDelta{0.F};  // right-half finger delta, right and down are positive
-    bool               uiWantsKeyboard = false;
 };
 
 class CameraController

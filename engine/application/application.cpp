@@ -9,11 +9,11 @@
 
 namespace spark::application {
 
-std::unique_ptr<rhi::WSIPlatform> Application::CreateWSIPlatform(const RunConfig& config)
+std::unique_ptr<ApplicationPlatform> Application::CreateApplicationPlatform(const RunConfig& config)
 {
     if(config.wsiPlatformType == WSIPlatformType::Headless)
-        return std::make_unique<WSIPlatformHeadless>();
-    return std::make_unique<WSIPlatformSDL3>();
+        return std::make_unique<ApplicationPlatformHeadless>();
+    return std::make_unique<ApplicationPlatformSDL3>();
 }
 
 std::unique_ptr<utils::IFileSystem> Application::CreateFileSystem()
@@ -21,18 +21,9 @@ std::unique_ptr<utils::IFileSystem> Application::CreateFileSystem()
     return std::make_unique<FileSystemSDL3>();
 }
 
-WindowInput Application::GetWindowInput() const
-{
-    if(const auto* sdl3 = dynamic_cast<const WSIPlatformSDL3*>(m_wsiPlatform.get()))
-        return sdl3->GetWindowInput();
-    return {};
-}
-
 bool Application::SetRelativeMouseMode(bool enabled)
 {
-    if(auto* sdl3 = dynamic_cast<WSIPlatformSDL3*>(m_wsiPlatform.get()))
-        return sdl3->SetRelativeMouseMode(enabled);
-    return !enabled;
+    return m_platform ? m_platform->SetRelativeMouseMode(enabled) : !enabled;
 }
 
 bool Application::Run()
@@ -61,12 +52,21 @@ bool Application::Run()
         }
     }
 
-    m_wsiPlatform = CreateWSIPlatform(m_config);
-    if(!m_wsiPlatform || !m_wsiPlatform->Init(GetName(), m_config.width, m_config.height))
+    m_platform = CreateApplicationPlatform(m_config);
+    if(!m_platform)
     {
-        SPARK_LOG_ERROR("Failed to initialize the WSI platform.");
+        SPARK_LOG_ERROR("Failed to create the application platform.");
         return false;
     }
+    // Install the tracker before Init and before any PollEvents: WSI init may
+    // poll while waiting for a suspended surface to recover.
+    m_platform->SetInputTracker(m_inputTracker);
+    if(!m_platform->Init(GetName(), m_config.width, m_config.height))
+    {
+        SPARK_LOG_ERROR("Failed to initialize the platform.");
+        return false;
+    }
+    m_platform->SyncInitialState();
 
     m_fileSystem = CreateFileSystem();
     if(!m_fileSystem)
@@ -80,7 +80,7 @@ bool Application::Run()
         ~FileSystemRegistration() { utils::SetFileSystem(nullptr); }
     } fileSystemRegistration(m_fileSystem.get());
 
-    m_wsi.SetWSIPlatform(m_wsiPlatform.get());
+    m_wsi.SetWSIPlatform(m_platform.get());
     m_wsi.SetHeadless(m_config.wsiPlatformType == WSIPlatformType::Headless);
     if(!m_wsi.Init())
     {
@@ -91,8 +91,23 @@ bool Application::Run()
     utils::FrameClock clock(m_config.wsiPlatformType == WSIPlatformType::Headless);
     uint64_t          completedFrames = 0;
 
-    while(m_wsiPlatform->PollEvents())
+    for(;;)
     {
+        // Previous frame's deferred events, then clear edges/increments BEFORE
+        // polling so this frame's device events survive into DispatchCurrentState.
+        m_eventManager.DispatchQueued();
+        m_inputTracker.BeginFrame();
+
+        const bool alive = m_platform->PollEvents();
+        if(!alive)
+        {
+            // Quit/close: publish the final state so held input is released and
+            // subscribers see the Close notification, but render no more frames.
+            m_inputTracker.DispatchCurrentState(0.F);
+            m_eventManager.DispatchQueued();
+            break;
+        }
+
         if(!m_wsi.BeginFrame())
         {
             SPARK_LOG_ERROR("Failed to begin frame.");
@@ -100,6 +115,15 @@ bool Application::Run()
         }
 
         const auto [deltaTime, elapsedTime] = clock.Next();
+
+        if(!PrepareFrame())
+        {
+            SPARK_LOG_ERROR("Failed to prepare frame.");
+            return false;
+        }
+
+        m_inputTracker.DispatchCurrentState(static_cast<float>(deltaTime));
+
         if(!RenderFrame(deltaTime, elapsedTime))
         {
             SPARK_LOG_ERROR("Failed to render frame.");

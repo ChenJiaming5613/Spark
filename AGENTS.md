@@ -28,14 +28,16 @@
 | 模块 | 职责与依赖 |
 |---|---|
 | `engine/base` · `spark_base` | 日志、哈希、侵入式引用计数。保持基础层独立。 |
-| `engine/utils` · `spark_utils` | 文件系统、事件、帧时钟、JSON 与 PNG 工具。可使用 Base，不依赖 RHI 或 Application。 |
+| `engine/utils` · `spark_utils` | 文件系统、帧时钟、JSON 与 PNG 工具。可使用 Base，不依赖 RHI 或 Application。 |
+| `engine/event` · `spark_event` | 通用事件、键鼠与触摸事件、输入状态、输入过滤、InputTracker 与虚拟摇杆。普通事件结构体无基类或元数据。公开依赖 `spark_glm`，不依赖 SDL3、ImGui、Vulkan 或 Application。 |
 | `engine/rhi` · `spark_rhi` | Vulkan Context、Device、队列、命令录制、同步、资源和 WSI。不依赖上层场景、渲染策略或应用。 |
-| `engine/application` | 窗口、事件、文件系统注册、应用生命周期和帧循环。 |
+| `engine/application` | 窗口、平台适配（`ApplicationPlatform` / SDL3 / Headless）、文件系统注册、应用生命周期和帧循环。拥有 `EventManager` 与 `InputTracker`，公开依赖 `spark_event`，不含 ImGui。 |
 | `engine/scene` · `spark_scene` | CPU 逻辑世界、场景独立资源、Flecs 层级、变换与实体克隆。可独立于图形设备运行。 |
 | `engine/camera` · `spark_camera` | 相机位姿、投影与平台无关的输入意图和控制逻辑。仅依赖 `spark_glm`，可脱离 Application 单独构建。 |
 | `engine/asset` · `spark_asset` | 读取文件并转换为 Scene 定义的 CPU 数据。解析器是私有实现。通过 Scene 接口创建实体，不创建 GPU 资源。 |
 | `engine/render` · `spark_render` | 从 Scene 读取逻辑数据，通过 RHI 管理 GPU 资源、准备绘制数据并录制命令。不依赖 Asset 或具体文件格式。 |
-| `samples` | 组合模块，展示正常调用路径，验证阶段目标。 |
+| `engine/ui` · `spark_ui` | ImGui 上下文与控件 API；SDL3 与 Vulkan 后端为私有实现。实现 `InputFilter`，不进入 RHI 或通用事件头。 |
+| `samples` / `samples/common` | 组合模块，展示正常调用路径，验证阶段目标。输入映射与 UI 接线放在 common，由需要的 Sample 显式链接。 |
 | `third_party` / `android` | 第三方依赖与许可 / Android 工程、平台配置与资源打包。 |
 
 - Scene 是 Render 与未来 Physics 的公共底座。Scene 不依赖 Asset、Render、Physics、RHI 或 Vulkan。Asset 和 Render 都使用 Scene 的数据契约，二者互不依赖。未来 Physics 可独立读取几何和变换，本阶段不增加物理接口。

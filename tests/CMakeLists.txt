@@ -17,6 +17,14 @@ add_executable(spark_camera_tests camera_test.cpp fly_camera_test.cpp)
 target_link_libraries(spark_camera_tests PRIVATE spark_camera Catch2::Catch2WithMain)
 add_test(NAME spark_camera_tests COMMAND spark_camera_tests)
 
+add_executable(spark_event_tests
+        event_manager_test.cpp
+        event_manager_test_tu2.cpp
+        input_tracker_test.cpp
+)
+target_link_libraries(spark_event_tests PRIVATE spark_event Catch2::Catch2WithMain)
+add_test(NAME spark_event_tests COMMAND spark_event_tests)
+
 if (NOT SPARK_BUILD_APPLICATION)
     return()
 endif ()

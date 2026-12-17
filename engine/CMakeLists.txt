@@ -3,6 +3,7 @@ add_subdirectory(rhi)
 
 add_library(spark_glm INTERFACE)
 target_include_directories(spark_glm INTERFACE "${PROJECT_SOURCE_DIR}/third_party/glm")
+add_subdirectory(event)
 add_subdirectory(camera)
 
 set(FLECS_STATIC ON CACHE BOOL "Build the Flecs static library" FORCE)

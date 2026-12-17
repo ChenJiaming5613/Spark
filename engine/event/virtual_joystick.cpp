@@ -1,0 +1,78 @@
+#include "virtual_joystick.h"
+
+#include <algorithm>
+
+namespace spark::event {
+
+namespace {
+
+constexpr float RadiusFraction = 0.15F;
+constexpr float MinRadius      = 40.F;
+constexpr float MaxRadius      = 120.F;
+constexpr float DeadZone       = 0.08F;
+
+}  // namespace
+
+VirtualJoystick::VirtualJoystick() = default;
+
+void VirtualJoystick::Reset()
+{
+    m_state     = JoystickState{};
+    m_value     = glm::vec2{0.F};
+    m_wasActive = false;
+}
+
+void VirtualJoystick::Update(const TouchPoint* touch, glm::vec2 windowSize)
+{
+    const float radius = glm::clamp(RadiusFraction * std::min(windowSize.x, windowSize.y), MinRadius, MaxRadius);
+    m_state.radius     = radius;
+
+    if(!touch)
+    {
+        m_state.active = false;
+        m_state.center = {2.F * radius, windowSize.y - 2.F * radius};
+        m_state.knob   = m_state.center;
+        m_value        = glm::vec2{0.F};
+        m_wasActive    = false;
+        return;
+    }
+
+    m_state.active = true;
+    if(!m_wasActive)
+    {
+        m_state.center = touch->startPosition;
+        m_wasActive    = true;
+    }
+
+    // Dragging past the rim pulls the stick along, so reversing responds immediately.
+    glm::vec2   offset   = touch->position - m_state.center;
+    const float distance = glm::length(offset);
+    if(distance > radius)
+    {
+        m_state.center = touch->position - offset * (radius / distance);
+        offset *= radius / distance;
+    }
+    m_state.knob = m_state.center + offset;
+
+    glm::vec2   deflection = offset / radius;
+    const float amount     = glm::length(deflection);
+    if(amount < DeadZone)
+    {
+        m_value = glm::vec2{0.F};
+        return;
+    }
+    deflection *= (amount - DeadZone) / ((1.F - DeadZone) * amount);
+    m_value = {deflection.x, -deflection.y};  // screen y grows downward
+}
+
+glm::vec2 VirtualJoystick::GetValue() const
+{
+    return m_value;
+}
+
+const JoystickState& VirtualJoystick::GetState() const
+{
+    return m_state;
+}
+
+}  // namespace spark::event

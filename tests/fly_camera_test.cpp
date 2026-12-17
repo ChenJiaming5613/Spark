@@ -14,19 +14,12 @@ using Catch::Approx;
 
 namespace {
 
-CameraControlInput ActiveInput()
-{
-    CameraControlInput input;
-    input.active = true;
-    return input;
-}
-
 glm::vec3 MoveFromOrigin(glm::vec3 move, float deltaSeconds = 1.F)
 {
     PerspectiveCamera   camera;
     FlyCameraController controller;
-    CameraControlInput  input = ActiveInput();
-    input.move                = move;
+    CameraControlInput  input;
+    input.move = move;
     controller.Update(camera, input, deltaSeconds);
     return camera.GetPosition();
 }
@@ -41,7 +34,7 @@ void CheckQuaternionNear(const glm::quat& actual, const glm::quat& expected)
 
 }  // namespace
 
-TEST_CASE("Fly controller ignores inactive frames", "[camera][fly]")
+TEST_CASE("Fly controller ignores zero input frames", "[camera][fly]")
 {
     PerspectiveCamera   camera;
     FlyCameraController controller;
@@ -49,12 +42,7 @@ TEST_CASE("Fly controller ignores inactive frames", "[camera][fly]")
 
     const glm::vec3 position = camera.GetPosition();
     const glm::quat rotation = camera.GetRotation();
-    auto            input    = ActiveInput();
-    input.active             = false;
-    input.move               = {0.F, 0.F, 1.F};
-    input.lookDelta          = {100.F, 100.F};
-    input.wheelDelta         = 2.F;
-    controller.Update(camera, input, 1.F);
+    controller.Update(camera, CameraControlInput{}, 1.F);
 
     CHECK(camera.GetPosition() == position);
     CHECK(camera.GetRotation() == rotation);
@@ -77,8 +65,8 @@ TEST_CASE("Fly displacement is additive over equal total time", "[camera][fly]")
 
     PerspectiveCamera   camera;
     FlyCameraController controller;
-    auto                input = ActiveInput();
-    input.move                = {0.F, 0.F, 1.F};
+    CameraControlInput  input;
+    input.move = {0.F, 0.F, 1.F};
     controller.Update(camera, input, 0.25F);
     controller.Update(camera, input, 0.25F);
     controller.Update(camera, input, 0.5F);
@@ -88,31 +76,31 @@ TEST_CASE("Fly displacement is additive over equal total time", "[camera][fly]")
     CHECK(camera.GetPosition().z == Approx(singleStep.z).margin(1e-5F));
 }
 
-TEST_CASE("Fly mouse right yaws right and mouse down pitches down", "[camera][fly]")
+TEST_CASE("Fly look delta is in radians: right yaws right and down pitches down", "[camera][fly]")
 {
     PerspectiveCamera   camera;
     FlyCameraController controller;
-    auto                input = ActiveInput();
-    input.lookDelta           = {100.F, 0.F};
+    CameraControlInput  input;
+    input.lookDelta = {glm::radians(30.F), 0.F};
     controller.Update(camera, input, 0.F);
     const glm::vec3 yawed = camera.GetRotation() * glm::vec3{0.F, 0.F, -1.F};
     CHECK(yawed.x > 0.F);
 
     PerspectiveCamera   other;
     FlyCameraController otherController;
-    input.lookDelta = {0.F, 100.F};
+    input.lookDelta = {0.F, glm::radians(30.F)};
     otherController.Update(other, input, 0.F);
     const glm::vec3 pitched = other.GetRotation() * glm::vec3{0.F, 0.F, -1.F};
     CHECK(pitched.y < 0.F);
 }
 
-TEST_CASE("Fly mouse look is independent of the time step", "[camera][fly]")
+TEST_CASE("Fly look is independent of the time step", "[camera][fly]")
 {
     const auto rotationAfter = [](float deltaSeconds) {
         PerspectiveCamera   camera;
         FlyCameraController controller;
-        auto                input = ActiveInput();
-        input.lookDelta           = {120.F, 0.F};
+        CameraControlInput  input;
+        input.lookDelta = {glm::radians(45.F), 0.F};
         controller.Update(camera, input, deltaSeconds);
         return camera.GetRotation();
     };
@@ -120,14 +108,14 @@ TEST_CASE("Fly mouse look is independent of the time step", "[camera][fly]")
     CheckQuaternionNear(rotationAfter(0.01F), rotationAfter(10.F));
 }
 
-TEST_CASE("Fly pitch is clamped and diagonally capped", "[camera][fly]")
+TEST_CASE("Fly pitch is clamped and diagonal input is capped", "[camera][fly]")
 {
     SECTION("pitch limit")
     {
         PerspectiveCamera   camera;
         FlyCameraController controller;
-        auto                input = ActiveInput();
-        input.lookDelta           = {0.F, 100000.F};
+        CameraControlInput  input;
+        input.lookDelta = {0.F, 100.F};
         controller.Update(camera, input, 1.F);
 
         const glm::vec3 forward = camera.GetRotation() * glm::vec3{0.F, 0.F, -1.F};
@@ -142,6 +130,13 @@ TEST_CASE("Fly pitch is clamped and diagonally capped", "[camera][fly]")
     {
         CHECK(glm::length(MoveFromOrigin({1.F, 1.F, 1.F})) == Approx(5.F).margin(1e-4F));
     }
+
+    SECTION("analog stick magnitude below 1 scales speed")
+    {
+        const float partial = glm::length(MoveFromOrigin({0.F, 0.F, 0.5F}));
+        CHECK(partial > 0.F);
+        CHECK(partial < 5.F);
+    }
 }
 
 TEST_CASE("Fly boost and wheel adjust speed without changing the base", "[camera][fly]")
@@ -150,9 +145,9 @@ TEST_CASE("Fly boost and wheel adjust speed without changing the base", "[camera
     {
         PerspectiveCamera   camera;
         FlyCameraController controller;
-        auto                input = ActiveInput();
-        input.move                = {0.F, 0.F, 1.F};
-        input.boost               = true;
+        CameraControlInput  input;
+        input.move  = {0.F, 0.F, 1.F};
+        input.boost = true;
         controller.Update(camera, input, 1.F);
         CHECK(camera.GetPosition().z == Approx(-20.F).margin(1e-4F));
         CHECK(controller.GetMoveSpeed() == Approx(5.F));
@@ -162,16 +157,16 @@ TEST_CASE("Fly boost and wheel adjust speed without changing the base", "[camera
     {
         PerspectiveCamera   camera;
         FlyCameraController controller;
-        auto                input = ActiveInput();
-        input.wheelDelta          = 1.F;
+        CameraControlInput  input;
+        input.speedDelta = 1.F;
         controller.Update(camera, input, 0.F);
         CHECK(controller.GetMoveSpeed() == Approx(6.25F));
 
-        input.wheelDelta = 1000.F;
+        input.speedDelta = 1000.F;
         controller.Update(camera, input, 0.F);
         CHECK(controller.GetMoveSpeed() == Approx(100.F));
 
-        input.wheelDelta = -1000.F;
+        input.speedDelta = -1000.F;
         controller.Update(camera, input, 0.F);
         CHECK(controller.GetMoveSpeed() == Approx(0.01F));
     }
@@ -186,8 +181,8 @@ TEST_CASE("Fly stays continuous after LookAt and on zero time steps", "[camera][
         const glm::quat before = camera.GetRotation();
 
         FlyCameraController controller;
-        auto                input = ActiveInput();
-        input.lookDelta           = {5.F, 0.F};
+        CameraControlInput  input;
+        input.lookDelta = {glm::radians(5.F), 0.F};
         controller.Update(camera, input, 0.F);
         CHECK(glm::abs(glm::dot(before, camera.GetRotation())) > 0.999F);
     }
@@ -196,82 +191,16 @@ TEST_CASE("Fly stays continuous after LookAt and on zero time steps", "[camera][
     {
         PerspectiveCamera   camera;
         FlyCameraController controller;
-        auto                input = ActiveInput();
-        input.move                = {0.F, 0.F, 1.F};
-        input.lookDelta           = {100.F, 0.F};
-        input.wheelDelta          = 1.F;
+        CameraControlInput  input;
+        input.move       = {0.F, 0.F, 1.F};
+        input.lookDelta  = {glm::radians(30.F), 0.F};
+        input.speedDelta = 1.F;
         controller.Update(camera, input, 0.F);
 
         CHECK(camera.GetPosition() == glm::vec3{0.F});
         CHECK(camera.GetRotation() != glm::quat{1.F, 0.F, 0.F, 0.F});
         CHECK(controller.GetMoveSpeed() == Approx(6.25F));
     }
-}
-
-namespace {
-
-CameraControlInput TouchInput(glm::vec2 downPosition, glm::vec2 fingerPosition)
-{
-    CameraControlInput input;
-    input.active                = true;
-    input.viewportSize          = {800.F, 600.F};
-    input.joystick.active       = true;
-    input.joystick.downPosition = downPosition;
-    input.joystick.position     = fingerPosition;
-    return input;
-}
-
-glm::vec3 TouchMovement(glm::vec2 offset)
-{
-    PerspectiveCamera   camera;
-    FlyCameraController controller;
-    const glm::vec2     down{100.F, 300.F};
-    controller.Update(camera, TouchInput(down, down + offset), 1.F);
-    return camera.GetPosition();
-}
-
-}  // namespace
-
-TEST_CASE("Fly virtual joystick maps screen directions to camera movement", "[camera][fly]")
-{
-    // Radius is clamp(0.15 * min(800, 600), 40, 120) == 90 points.
-    CHECK(TouchMovement({0.F, -90.F}).z == Approx(-5.F).margin(1e-4F));  // up: forward
-    CHECK(TouchMovement({0.F, 90.F}).z == Approx(5.F).margin(1e-4F));    // down: backward
-    CHECK(TouchMovement({90.F, 0.F}).x == Approx(5.F).margin(1e-4F));    // right: strafe right
-    CHECK(TouchMovement({-90.F, 0.F}).x == Approx(-5.F).margin(1e-4F));  // left: strafe left
-}
-
-TEST_CASE("Fly joystick has a dead zone and clamps past the rim", "[camera][fly]")
-{
-    CHECK(TouchMovement({0.F, -5.F}) == glm::vec3{0.F});  // inside the 8% dead zone
-
-    const glm::vec3 far = TouchMovement({0.F, -500.F});
-    CHECK(glm::length(far) == Approx(5.F).margin(1e-4F));  // full speed, never faster
-
-    PerspectiveCamera   camera;
-    FlyCameraController controller;
-    const glm::vec2     down{100.F, 300.F};
-    controller.Update(camera, TouchInput(down, down + glm::vec2{0.F, -30.F}), 1.F);
-    const float partialSpeed = glm::length(camera.GetPosition());
-    CHECK(partialSpeed > 0.F);
-    CHECK(partialSpeed < 5.F);
-    CHECK(controller.UsesTouch());
-}
-
-TEST_CASE("Fly touch look and joystick work together and ignore ImGui keyboard", "[camera][fly]")
-{
-    PerspectiveCamera   camera;
-    FlyCameraController controller;
-    auto                input = TouchInput({100.F, 300.F}, {100.F, 210.F});
-    input.move                = {0.F, 0.F, 1.F};
-    input.uiWantsKeyboard     = true;  // keyboard is suppressed
-    input.touchLookDelta      = {100.F, 0.F};
-    controller.Update(camera, input, 1.F);
-
-    const glm::vec3 forward = camera.GetRotation() * glm::vec3{0.F, 0.F, -1.F};
-    CHECK(forward.x > 0.F);                // right-half finger yawed the view
-    CHECK(camera.GetPosition().z < 0.F);   // joystick still moves forward
-    CHECK(camera.GetPosition().z > -5.F);  // keyboard contribution was dropped
 }
 
 TEST_CASE("Fly reset restores the configured home view", "[camera][fly]")
@@ -284,7 +213,8 @@ TEST_CASE("Fly reset restores the configured home view", "[camera][fly]")
     camera.SetPosition(homePosition);
     camera.SetRotation(homeRotation);
 
-    auto input = TouchInput({100.F, 300.F}, {100.F, 210.F});
+    CameraControlInput input;
+    input.move = {0.F, 0.F, 1.F};
     controller.Update(camera, input, 1.F);
     CHECK(camera.GetPosition() != homePosition);
 

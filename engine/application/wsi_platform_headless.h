@@ -1,18 +1,19 @@
 #pragma once
 
 #include <string>
-#include "rhi/wsi.h"
+
+#include "application/application_platform.h"
 
 namespace spark::application {
 
-class WSIPlatformHeadless final : public rhi::WSIPlatform
+class ApplicationPlatformHeadless final : public ApplicationPlatform
 {
 public:
     bool Init(const std::string& title, uint32_t width, uint32_t height) override;
 
     bool PollEvents() override { return true; }
 
-    VkSurfaceKHR CreateSurface(VkInstance /*instance*/) override { return VK_NULL_HANDLE; }
+    VkSurfaceKHR CreateSurface(VkInstance) override { return VK_NULL_HANDLE; }
 
     std::vector<const char*> GetInstanceExtensions() override { return {}; }
 
@@ -21,6 +22,11 @@ public:
     uint32_t GetSurfaceWidth() override { return m_width; }
 
     uint32_t GetSurfaceHeight() override { return m_height; }
+
+    // Headless always has no real mouse; disabling is idempotent success.
+    bool SetRelativeMouseMode(bool enabled) override { return !enabled; }
+
+    void SyncInitialState() override;
 
 private:
     uint32_t m_width  = 0;

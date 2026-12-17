@@ -1,7 +1,9 @@
 add_library(spark_application STATIC
         application.h
         application.cpp
-        window_input.h
+        application_platform.h
+        input_sdl3.h
+        input_sdl3.cpp
         wsi_platform_sdl3.h
         wsi_platform_sdl3.cpp
         wsi_platform_headless.h
@@ -18,6 +20,7 @@ target_link_libraries(spark_application PUBLIC
         spark_rhi
         spark_utils
         spark_glm
+        spark_event
         SDL3::SDL3
         Vulkan::Headers
 )

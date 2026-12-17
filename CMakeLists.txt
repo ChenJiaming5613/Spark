@@ -53,6 +53,7 @@ add_subdirectory(third_party/vma "${CMAKE_BINARY_DIR}/third_party/vma" EXCLUDE_F
 add_subdirectory(engine)
 
 if (SPARK_BUILD_APPLICATION)
+    add_subdirectory(samples/common)
     add_subdirectory(samples/s00_clear)
     add_subdirectory(samples/s01_triangle)
     add_subdirectory(samples/s02_indexed_quad)
