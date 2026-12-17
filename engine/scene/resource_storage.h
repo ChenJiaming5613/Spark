@@ -13,6 +13,10 @@ public:
     ResourceStorage(const ResourceStorage&)            = delete;
     ResourceStorage& operator=(const ResourceStorage&) = delete;
 
+    [[nodiscard]] GeometryID          AddGeometry(GeometryData&& data);
+    [[nodiscard]] const GeometryData* GetGeometry(GeometryID id) const;
+    [[nodiscard]] uint32_t            GetGeometryCount() const;
+
     [[nodiscard]] MeshID          AddMesh(MeshData&& data);
     [[nodiscard]] const MeshData* GetMesh(MeshID id) const;
     [[nodiscard]] uint32_t        GetMeshCount() const;
@@ -25,10 +29,11 @@ public:
     [[nodiscard]] const TextureData* GetTexture(TextureID id) const;
     [[nodiscard]] uint32_t           GetTextureCount() const;
 
-    // Retain IDs, counts, material slots and image dimensions.
+    // Retain IDs, counts, mesh ranges, bounds and image dimensions.
     void ReleaseCpuData();
 
 private:
+    std::vector<GeometryData> m_geometries;
     std::vector<MeshData>     m_meshes;
     std::vector<MaterialData> m_materials;
     std::vector<TextureData>  m_textures;

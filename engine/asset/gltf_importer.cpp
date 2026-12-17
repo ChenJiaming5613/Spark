@@ -318,7 +318,7 @@ bool ReadElements(cgltf_accessor a, F write)
     return true;
 }
 
-bool AppendPrimitive(const cgltf_primitive& p, scene::MeshData& mesh)
+bool AppendPrimitive(const cgltf_primitive& p, scene::GeometryData& geometry, scene::MeshData& mesh)
 {
     if(p.type != cgltf_primitive_type_triangles || p.targets_count || p.has_draco_mesh_compression)
         return false;
@@ -328,8 +328,8 @@ bool AppendPrimitive(const cgltf_primitive& p, scene::MeshData& mesh)
     const auto count      = position->data->count;
     const auto n          = p.indices ? p.indices->count : count;
     const bool hasNormals = FindAttribute(p, cgltf_attribute_type_normal) != nullptr;
-    if(!count || !n || n % 3 || mesh.vertices.size() > INT32_MAX || n > UINT32_MAX - mesh.indices.size()
-       || (hasNormals ? count : n) > UINT32_MAX - mesh.vertices.size())
+    if(!count || !n || n % 3 || geometry.vertices.size() > INT32_MAX || n > UINT32_MAX - geometry.indices.size()
+       || (hasNormals ? count : n) > UINT32_MAX - geometry.vertices.size())
         return false;
 
     std::vector<scene::Vertex> vertices(count);
@@ -385,8 +385,9 @@ bool AppendPrimitive(const cgltf_primitive& p, scene::MeshData& mesh)
     for(auto i : indices)
         if(i >= count)
             return false;
-    mesh.subMeshes.push_back(
-        {uint32_t(mesh.indices.size()), uint32_t(n), int32_t(mesh.vertices.size()), uint32_t(mesh.subMeshes.size())});
+    mesh.firstIndex   = uint32_t(geometry.indices.size());
+    mesh.indexCount   = uint32_t(n);
+    mesh.vertexOffset = int32_t(geometry.vertices.size());
     if(hasNormals)
     {
         for(auto& v : vertices)
@@ -396,8 +397,8 @@ bool AppendPrimitive(const cgltf_primitive& p, scene::MeshData& mesh)
                 return false;
             v.normal /= length;
         }
-        mesh.vertices.insert(mesh.vertices.end(), vertices.begin(), vertices.end());
-        mesh.indices.insert(mesh.indices.end(), indices.begin(), indices.end());
+        geometry.vertices.insert(geometry.vertices.end(), vertices.begin(), vertices.end());
+        geometry.indices.insert(geometry.indices.end(), indices.begin(), indices.end());
     }
     else
     {
@@ -414,9 +415,9 @@ bool AppendPrimitive(const cgltf_primitive& p, scene::MeshData& mesh)
             const auto normal = length > 0 ? cross / length : glm::vec3(0, 1, 0);
             for(size_t j = i; j < i + 3; ++j)
             {
-                auto& v  = mesh.vertices.emplace_back(vertices[indices[j]]);
+                auto& v  = geometry.vertices.emplace_back(vertices[indices[j]]);
                 v.normal = normal;
-                mesh.indices.push_back(uint32_t(j));
+                geometry.indices.push_back(uint32_t(j));
             }
         }
         if(degenerate)
@@ -448,8 +449,8 @@ bool ReadTransform(const cgltf_node& node, scene::TransformComponent& local)
 struct ImportedNode
 {
     scene::TransformComponent local{};
-    uint32_t                  parent = scene::InvalidIndex;
-    uint32_t                  mesh   = scene::InvalidIndex;
+    uint32_t                  parent   = scene::InvalidIndex;
+    uint32_t                  geometry = scene::InvalidIndex;
 };
 
 bool ReadImage(const char* path, const cgltf_image& image, scene::TextureData& out)
@@ -509,6 +510,12 @@ bool ReadImage(const char* path, const cgltf_image& image, scene::TextureData& o
 // IDs here are local to this import until Publish remaps them into the destination.
 struct ImportData
 {
+    struct ImportedGeometry
+    {
+        scene::GeometryData                     data;
+        std::vector<scene::StaticMeshComponent> primitives;
+    };
+    std::vector<ImportedGeometry>                                geometries;
     std::vector<ImportedNode>                                    nodes;
     std::vector<scene::MeshData>                                 meshes;
     std::vector<scene::TextureData>                              textures;
@@ -547,9 +554,8 @@ struct ImportData
         return true;
     }
 
-    bool ReadMaterial(const char* path, const cgltf_material* src, scene::MeshData& mesh)
+    bool ReadMaterial(const char* path, const cgltf_material* src, scene::MaterialID& id)
     {
-        scene::MaterialID id;
         if(src)
         {
             auto [it, added] = mappedMaterials.try_emplace(src, scene::MaterialID{uint32_t(materials.size())});
@@ -557,17 +563,14 @@ struct ImportData
             if(added && !ReadBaseColor(path, *src, materials.emplace_back()))
                 return false;
         }
-        auto slot                          = std::find(mesh.materials.begin(), mesh.materials.end(), id);
-        mesh.subMeshes.back().materialSlot = uint32_t(slot - mesh.materials.begin());
-        if(slot == mesh.materials.end())
-            mesh.materials.push_back(id);
         return true;
     }
 
     bool Validate(const scene::Scene& dest) const
     {
         const auto& storage = dest.GetResourceStorage();
-        if(textures.size() > scene::InvalidIndex - storage.GetTextureCount()
+        if(geometries.size() > scene::InvalidIndex - storage.GetGeometryCount()
+           || textures.size() > scene::InvalidIndex - storage.GetTextureCount()
            || materials.size() > scene::InvalidIndex - storage.GetMaterialCount()
            || meshes.size() > scene::InvalidIndex - storage.GetMeshCount())
             return false;
@@ -581,21 +584,36 @@ struct ImportData
             if(!material.IsValid() || (id.IsValid() && id.index >= textures.size()))
                 return false;
         }
-        for(const auto& mesh : meshes)
+        for(const auto& geometry : geometries)
         {
-            if(!mesh.IsValid())
+            if(!geometry.data.IsValid() || geometry.primitives.empty())
                 return false;
-            for(auto id : mesh.materials)
-                if(id.IsValid() && id.index >= materials.size())
+            for(const auto& binding : geometry.primitives)
+                if(binding.mesh.index >= meshes.size()
+                   || (binding.material.IsValid() && binding.material.index >= materials.size()))
                     return false;
         }
+        for(const auto& mesh : meshes)
+            if(mesh.geometry.index >= geometries.size() || !mesh.IsValid(geometries[mesh.geometry.index].data))
+                return false;
 
         // Parent-first order guarantees all parent handles exist and excludes cycles.
+        uint64_t entityCount = 1;  // Synthetic root.
         for(size_t i = 0; i < nodes.size(); ++i)
         {
             const auto& node = nodes[i];
-            if((node.parent != scene::InvalidIndex && node.parent >= i)
-               || (node.mesh != scene::InvalidIndex && node.mesh >= meshes.size()))
+            if(node.parent != scene::InvalidIndex && node.parent >= i)
+                return false;
+            ++entityCount;
+            if(node.geometry != scene::InvalidIndex)
+            {
+                if(node.geometry >= geometries.size())
+                    return false;
+                const auto count = geometries[node.geometry].primitives.size();
+                if(count > 1)
+                    entityCount += count;
+            }
+            if(entityCount > scene::InvalidIndex)
                 return false;
         }
         return true;
@@ -609,6 +627,8 @@ struct ImportData
         std::vector<scene::MaterialID> materialIDs;
         std::vector<scene::MeshID>     meshIDs;
         std::vector<flecs::entity>     entities;
+        std::vector<scene::GeometryID> geometryIDs;
+        geometryIDs.reserve(geometries.size());
         textureIDs.reserve(textures.size());
         materialIDs.reserve(materials.size());
         meshIDs.reserve(meshes.size());
@@ -619,6 +639,11 @@ struct ImportData
         if(!root)
             return {};
 
+        for(auto& geometry : geometries)
+        {
+            geometryIDs.push_back(storage.AddGeometry(std::move(geometry.data)));
+            assert(geometryIDs.back().IsValid());
+        }
         for(auto& texture : textures)
         {
             textureIDs.push_back(storage.AddTexture(std::move(texture)));
@@ -634,9 +659,7 @@ struct ImportData
         }
         for(auto& mesh : meshes)
         {
-            for(auto& id : mesh.materials)
-                if(id.IsValid())
-                    id = materialIDs[id.index];
+            mesh.geometry = geometryIDs[mesh.geometry.index];
             meshIDs.push_back(storage.AddMesh(std::move(mesh)));
             assert(meshIDs.back().IsValid());
         }
@@ -645,8 +668,19 @@ struct ImportData
             auto e = dest.CreateEntity(node.parent == scene::InvalidIndex ? root : entities[node.parent]);
             assert(e);
             e.set(node.local);
-            if(node.mesh != scene::InvalidIndex)
-                e.set(scene::MeshComponent{meshIDs[node.mesh]});
+            if(node.geometry != scene::InvalidIndex)
+            {
+                const auto& primitives = geometries[node.geometry].primitives;
+                for(auto binding : primitives)
+                {
+                    binding.mesh = meshIDs[binding.mesh.index];
+                    if(binding.material.IsValid())
+                        binding.material = materialIDs[binding.material.index];
+                    auto target = primitives.size() == 1 ? e : dest.CreateEntity(e);
+                    assert(target);
+                    target.set(binding);
+                }
+            }
             entities.push_back(e);
         }
         return root;
@@ -710,18 +744,28 @@ bool LoadGLTF(const char* path, const GLTFImportOptions& options, ImportData& re
             {
                 if(!mesh.primitives_count || mesh.weights_count)
                     return fail("empty or morph mesh");
-                mapped     = uint32_t(result.meshes.size());
-                auto& dest = result.meshes.emplace_back();
+                if(mesh.primitives_count > scene::InvalidIndex - result.meshes.size())
+                    return fail("primitive count overflow");
+                mapped     = uint32_t(result.geometries.size());
+                auto& dest = result.geometries.emplace_back();
                 if(mesh.name)
-                    dest.name = mesh.name;
+                    dest.data.name = mesh.name;
                 for(size_t i = 0; i < mesh.primitives_count; ++i)
-                    if(!AppendPrimitive(mesh.primitives[i], dest) || !result.ReadMaterial(path, mesh.primitives[i].material, dest))
+                {
+                    auto& binding  = dest.primitives.emplace_back();
+                    binding.mesh   = {uint32_t(result.meshes.size())};
+                    auto& range    = result.meshes.emplace_back();
+                    range.geometry = {mapped};
+                    range.name     = dest.data.name;
+                    if(!AppendPrimitive(mesh.primitives[i], dest.data, range)
+                       || !result.ReadMaterial(path, mesh.primitives[i].material, binding.material))
                     {
                         SPARK_LOG_ERROR("glTF '{}': invalid node {}, mesh {}, primitive {}", path, index, id, i);
                         return false;
                     }
+                }
             }
-            desc.mesh = mapped;
+            desc.geometry = mapped;
         }
         const auto current = uint32_t(result.nodes.size());
         result.nodes.push_back(std::move(desc));

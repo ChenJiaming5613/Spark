@@ -195,38 +195,37 @@ bool RenderSystem::Render(rhi::CommandBuffer& cmd, const rhi::RenderPassInfo& pa
        || !cmd.BindDescriptorSet(0, *frame.set))
         return false;
 
-    const auto& storage = m_renderScene->m_scene.GetResourceStorage();
-    const auto  failed  = m_renderScene->m_meshQuery.find(
-        [&](flecs::entity entity, const scene::WorldTransformComponent& world, const scene::MeshComponent& component) {
-            auto id = component.mesh;
-            if(id.index >= m_renderScene->m_meshes.size())
-            {
-                SPARK_LOG_ERROR("Entity {} references an unloaded mesh {}", entity.id(), id.index);
+    const auto failed = m_renderScene->m_meshQuery.find([&](flecs::entity entity, const scene::WorldTransformComponent& world,
+                                                            const scene::StaticMeshComponent& component) {
+        auto id = component.mesh;
+        if(id.index >= m_renderScene->m_meshes.size())
+        {
+            SPARK_LOG_ERROR("Entity {} references an unloaded mesh {}", entity.id(), id.index);
+            return true;
+        }
+        const auto& mesh     = m_renderScene->m_meshes[id.index];
+        const auto  material = component.material;
+        if(mesh.geometryIndex >= m_renderScene->m_geometries.size() || !m_renderScene->m_geometries[mesh.geometryIndex]
+           || (material.IsValid() && material.index >= m_renderScene->m_materials.size()))
+        {
+            SPARK_LOG_ERROR("Entity {} references invalid geometry or material", entity.id());
+            return true;
+        }
+        const auto& geometry = *m_renderScene->m_geometries[mesh.geometryIndex];
+        if(!cmd.BindVertexBuffer(0, geometry.GetVertexBuffer(), 0)
+           || !cmd.BindIndexBuffer(geometry.GetIndexBuffer(), 0, geometry.GetIndexType())
+           || !cmd.PushConstants(VK_SHADER_STAGE_VERTEX_BIT, 0, std::as_bytes(std::span{&world.matrix, 1})))
+            return true;
+        if(unlit)
+        {
+            const auto*     gpu    = material.IsValid() ? &m_renderScene->m_materials[material.index] : nullptr;
+            const glm::vec4 factor = gpu ? gpu->baseColorFactor : glm::vec4{1.f};
+            if(!cmd.BindDescriptorSet(1, *(gpu ? gpu->set : m_defaultSet))
+               || !cmd.PushConstants(VK_SHADER_STAGE_FRAGMENT_BIT, 64, std::as_bytes(std::span{&factor, 1})))
                 return true;
-            }
-            const auto& mesh = *m_renderScene->m_meshes[id.index];
-            if(!cmd.BindVertexBuffer(0, mesh.GetVertexBuffer(), 0)
-               || !cmd.BindIndexBuffer(mesh.GetIndexBuffer(), 0, mesh.GetIndexType())
-               || !cmd.PushConstants(VK_SHADER_STAGE_VERTEX_BIT, 0, std::as_bytes(std::span{&world.matrix, 1})))
-                return true;
-            const auto& slots = storage.GetMesh(id)->materials;
-            for(const auto& segment : mesh.GetSubMeshes())
-            {
-                if(unlit)
-                {
-                    // Slots and resource IDs were validated before publication and cannot change while loaded.
-                    const auto      material = slots.empty() ? scene::MaterialID{} : slots[segment.materialSlot];
-                    const auto*     gpu    = material.IsValid() ? &m_renderScene->m_materials[material.index] : nullptr;
-                    const glm::vec4 factor = gpu ? gpu->baseColorFactor : glm::vec4{1.f};
-                    if(!cmd.BindDescriptorSet(1, *(gpu ? gpu->set : m_defaultSet))
-                       || !cmd.PushConstants(VK_SHADER_STAGE_FRAGMENT_BIT, 64, std::as_bytes(std::span{&factor, 1})))
-                        return true;
-                }
-                if(!cmd.DrawIndexed(segment.indexCount, 1, segment.firstIndex, segment.vertexOffset, 0))
-                    return true;
-            }
-            return false;
-        });
+        }
+        return !cmd.DrawIndexed(mesh.indexCount, 1, mesh.firstIndex, mesh.vertexOffset, 0);
+    });
     return !failed;
 }
 }  // namespace spark::render

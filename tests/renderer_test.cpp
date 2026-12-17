@@ -15,6 +15,7 @@ struct DrawTrace
 {
     struct Draw
     {
+        VkBuffer  vertices;
         VkBuffer  indices;
         glm::mat4 model;
         uint32_t  count;
@@ -24,6 +25,7 @@ struct DrawTrace
 
     DrawTrace()
         : previousDraw(std::exchange(vkCmdDrawIndexed, RecordDraw))
+        , previousVertex(std::exchange(vkCmdBindVertexBuffers, RecordVertex))
         , previousIndex(std::exchange(vkCmdBindIndexBuffer, RecordIndex))
         , previousPush(std::exchange(vkCmdPushConstants, RecordModel))
         , previousSet(std::exchange(vkCmdBindDescriptorSets, RecordSet))
@@ -34,6 +36,7 @@ struct DrawTrace
     ~DrawTrace()
     {
         vkCmdDrawIndexed        = previousDraw;
+        vkCmdBindVertexBuffers  = previousVertex;
         vkCmdBindIndexBuffer    = previousIndex;
         vkCmdPushConstants      = previousPush;
         vkCmdBindDescriptorSets = previousSet;
@@ -42,8 +45,16 @@ struct DrawTrace
 
     static VKAPI_ATTR void VKAPI_CALL RecordDraw(VkCommandBuffer cmd, uint32_t count, uint32_t instances, uint32_t first, int32_t offset, uint32_t firstInstance)
     {
-        active->draws.push_back({active->indices, active->model, count, first, offset});
+        active->draws.push_back({active->vertices, active->indices, active->model, count, first, offset});
         active->previousDraw(cmd, count, instances, first, offset, firstInstance);
+    }
+
+    static VKAPI_ATTR void VKAPI_CALL
+    RecordVertex(VkCommandBuffer cmd, uint32_t first, uint32_t count, const VkBuffer* buffers, const VkDeviceSize* offsets)
+    {
+        if(first == 0 && count)
+            active->vertices = buffers[0];
+        active->previousVertex(cmd, first, count, buffers, offsets);
     }
 
     static VKAPI_ATTR void VKAPI_CALL RecordIndex(VkCommandBuffer cmd, VkBuffer buffer, VkDeviceSize offset, VkIndexType type)
@@ -76,10 +87,12 @@ struct DrawTrace
 
     static inline DrawTrace*     active = nullptr;
     PFN_vkCmdDrawIndexed         previousDraw;
+    PFN_vkCmdBindVertexBuffers   previousVertex;
     PFN_vkCmdBindIndexBuffer     previousIndex;
     PFN_vkCmdPushConstants       previousPush;
     PFN_vkCmdBindDescriptorSets  previousSet;
-    VkBuffer                     indices = VK_NULL_HANDLE;
+    VkBuffer                     vertices = VK_NULL_HANDLE;
+    VkBuffer                     indices  = VK_NULL_HANDLE;
     glm::mat4                    model{1.f};
     std::vector<Draw>            draws;
     std::vector<VkDescriptorSet> cameraSets;
@@ -150,21 +163,21 @@ TEST_CASE("RenderSystem records the scene query directly with frame-local descri
     fixture.BeginFrame();
     const auto                        shared = fixture.AddTriangle();
     constexpr std::array<uint32_t, 6> indices{0, 1, 2, 1, 2, 3};
-    constexpr std::array              segments{render::SubMesh{0, 3, 0, 4}, render::SubMesh{3, 3, -1, 7}};
-    const auto multi = fixture.resourceStorage.AddMesh({"multi",
-                                                        {fixture.vertices.begin(), fixture.vertices.end()},
-                                                        {indices.begin(), indices.end()},
-                                                        {segments.begin(), segments.end()}});
+    const auto                        geometry = fixture.resourceStorage.AddGeometry(
+        {"multi", {fixture.vertices.begin(), fixture.vertices.end()}, {indices.begin(), indices.end()}});
+    const auto multi = fixture.resourceStorage.AddMesh({"a", geometry, 0, 3});
+    const auto other = fixture.resourceStorage.AddMesh({"b", geometry, 3, 3, -1});
+    REQUIRE(other.IsValid());
     REQUIRE(multi.IsValid());
     REQUIRE(fixture.renderSystem.LoadScene(fixture.scene));
     auto first                                                = fixture.scene.CreateEntity();
     auto second                                               = fixture.scene.CreateEntity();
     second.get_mut<scene::TransformComponent>().translation.x = 0.25f;
-    first.set(scene::MeshComponent{shared});
-    fixture.scene.CreateEntity().set(scene::MeshComponent{shared});
-    second.set(scene::MeshComponent{shared});
+    first.set(scene::StaticMeshComponent{shared});
+    fixture.scene.CreateEntity().set(scene::StaticMeshComponent{shared});
+    second.set(scene::StaticMeshComponent{shared});
     auto branch = fixture.scene.CreateEntity();
-    fixture.scene.CreateEntity(branch).set(scene::MeshComponent{shared});
+    fixture.scene.CreateEntity(branch).set(scene::StaticMeshComponent{shared});
     REQUIRE(fixture.scene.DestroyEntity(branch));
     REQUIRE(fixture.scene.CreateEntity());
 
@@ -191,8 +204,9 @@ TEST_CASE("RenderSystem records the scene query directly with frame-local descri
 
     fixture.BeginFrame();
     REQUIRE(fixture.renderSystem.LoadScene(fixture.scene));
-    fixture.scene.CreateEntity(second).set(scene::MeshComponent{multi});
-    fixture.scene.CreateEntity().set(scene::MeshComponent{shared});
+    fixture.scene.CreateEntity(second).set(scene::StaticMeshComponent{multi});
+    fixture.scene.CreateEntity(second).set(scene::StaticMeshComponent{other});
+    fixture.scene.CreateEntity().set(scene::StaticMeshComponent{shared});
     fixture.scene.UpdateTransforms();
 
     for(uint32_t frame = 0; frame < 2 * fixture.device.GetFrameContextCount() + 1; ++frame)
@@ -212,6 +226,13 @@ TEST_CASE("RenderSystem records the scene query directly with frame-local descri
             if(draw.indices != sharedBuffer)
                 multiDraws.push_back(draw);
         REQUIRE(multiDraws.size() == 2);
+        CHECK(multiDraws[0].indices == multiDraws[1].indices);
+        CHECK(multiDraws[0].vertices == multiDraws[1].vertices);
+        for(const auto& draw : trace.draws)
+            if(draw.indices == sharedBuffer)
+                CHECK(draw.vertices != multiDraws[0].vertices);
+        if(multiDraws[0].firstIndex != 0)
+            std::swap(multiDraws[0], multiDraws[1]);
         CHECK(multiDraws[0].firstIndex == 0);
         CHECK(multiDraws[0].count == 3);
         CHECK(multiDraws[0].offset == 0);
@@ -232,7 +253,13 @@ TEST_CASE("RenderSystem rejects invalid matching components before frame submiss
     test::RenderFixture fixture;
     REQUIRE(fixture.renderSystem.Init(fixture.device));
     fixture.BeginFrame();
-    auto mesh = fixture.AddTriangle();
+    auto              mesh = fixture.AddTriangle();
+    scene::MaterialID material;
+    SECTION("nonexistent material")
+    {
+        REQUIRE(fixture.renderSystem.LoadScene(fixture.scene));
+        material = {42};
+    }
     SECTION("invalid index")
     {
         REQUIRE(fixture.renderSystem.LoadScene(fixture.scene));
@@ -244,7 +271,7 @@ TEST_CASE("RenderSystem rejects invalid matching components before frame submiss
         REQUIRE(fixture.renderSystem.LoadScene(fixture.scene));
         mesh.index = 1;
     }
-    fixture.scene.CreateEntity().set(scene::MeshComponent{mesh});
+    fixture.scene.CreateEntity().set(scene::StaticMeshComponent{mesh, material});
     fixture.scene.UpdateTransforms();
     DrawTrace  trace;
     auto       cmd      = fixture.BeginDraw();
@@ -278,7 +305,7 @@ TEST_CASE("RenderSystem initialization and upload failures leave teardown safe",
             fixture.AddTriangle();
             CHECK_FALSE(fixture.renderSystem.LoadScene(fixture.scene));
         }
-        CHECK_FALSE(fixture.renderSystem.CreateMesh({fixture.vertices, fixture.triangle, {}}));
+        CHECK_FALSE(fixture.renderSystem.CreateGeometry({fixture.vertices, fixture.triangle}));
     }
     SECTION("failed wait defers cleanup of submitted geometry")
     {
@@ -290,11 +317,11 @@ TEST_CASE("RenderSystem initialization and upload failures leave teardown safe",
             fixture.AddTriangle();
             CHECK_FALSE(fixture.renderSystem.LoadScene(fixture.scene));
         }
-        CHECK_FALSE(fixture.renderSystem.CreateMesh({fixture.vertices, fixture.triangle, {}}));
+        CHECK_FALSE(fixture.renderSystem.CreateGeometry({fixture.vertices, fixture.triangle}));
     }
 }
 
-TEST_CASE("Two imported trees share one GPU mesh across shading modes", "[renderer][asset][vulkan]")
+TEST_CASE("Two imported trees share one GPU geometry across shading modes", "[renderer][asset][vulkan]")
 {
     scene::SceneSystem  system;
     auto*               s = system.CreateScene();
@@ -311,7 +338,8 @@ TEST_CASE("Two imported trees share one GPU mesh across shading modes", "[render
     REQUIRE(second);
     REQUIRE(fixture.renderSystem.Init(fixture.device));
     DrawTrace trace;
-    VkBuffer  shared = VK_NULL_HANDLE;
+    VkBuffer  sharedVertices = VK_NULL_HANDLE;
+    VkBuffer  shared         = VK_NULL_HANDLE;
     for(int frame = 0; frame < 3; ++frame)
     {
         fixture.BeginFrame();
@@ -338,9 +366,23 @@ TEST_CASE("Two imported trees share one GPU mesh across shading modes", "[render
         fixture.Finish(cmd);
         REQUIRE(trace.draws.size() == (frame == 0 ? 8 : 4));
         if(frame == 0)
-            shared = trace.draws.front().indices;
+        {
+            shared         = trace.draws.front().indices;
+            sharedVertices = trace.draws.front().vertices;
+            REQUIRE(sharedVertices != VK_NULL_HANDLE);
+            REQUIRE(shared != VK_NULL_HANDLE);
+        }
+        size_t firstRange = 0;
         for(const auto& draw : trace.draws)
+        {
             CHECK(draw.indices == shared);
+            CHECK(draw.vertices == sharedVertices);
+            CHECK(draw.count == 3);
+            CHECK(draw.offset == int32_t(draw.firstIndex));
+            CHECK((draw.firstIndex == 0 || draw.firstIndex == 3));
+            firstRange += draw.firstIndex == 0;
+        }
+        CHECK(firstRange * 2 == trace.draws.size());
     }
 }
 
@@ -408,13 +450,13 @@ TEST_CASE("World normals survive mirrors and nonuniform scale in the actual frag
     auto check = [&](glm::vec3 normal, glm::vec3 scale, glm::vec3 expected) {
         fixture.BeginFrame();
         REQUIRE(fixture.renderSystem.UnloadScene());
-        scene::MeshData data{"normal", {fixture.vertices.begin(), fixture.vertices.end()}, {0, 1, 2}, {}};
+        scene::GeometryData data{"normal", {fixture.vertices.begin(), fixture.vertices.end()}, {0, 1, 2}, {}};
         for(auto& v : data.vertices)
             v.normal = glm::normalize(normal);
-        const auto id = fixture.resourceStorage.AddMesh(std::move(data));
+        const auto id = fixture.resourceStorage.AddMesh({"normal", fixture.resourceStorage.AddGeometry(std::move(data)), 0, 3});
         REQUIRE(id.IsValid());
         REQUIRE(fixture.renderSystem.LoadScene(fixture.scene));
-        node.set(scene::MeshComponent{id});
+        node.set(scene::StaticMeshComponent{id});
         node.get_mut<scene::TransformComponent>().scale = scale;
         fixture.scene.UpdateTransforms();
         auto               cmd = fixture.BeginDraw();
@@ -462,7 +504,7 @@ TEST_CASE("Loading checks CPU data before switching GPU worlds", "[renderer][vul
     CHECK_FALSE(f.renderSystem.GetLoadedScene());
 }
 
-TEST_CASE("Unlit multiplies linear factor and vertex color per slot before display encoding", "[renderer][vulkan]")
+TEST_CASE("Unlit multiplies linear factor and vertex color per instance before display encoding", "[renderer][vulkan]")
 {
     VkFormat format = VK_FORMAT_R8G8B8A8_UNORM;
     SECTION("shader encodes UNORM backbuffer") {}
@@ -473,28 +515,27 @@ TEST_CASE("Unlit multiplies linear factor and vertex color per slot before displ
     test::RenderFixture f(format);
     REQUIRE(f.renderSystem.Init(f.device));
     f.BeginFrame();
-    auto            tex   = f.resourceStorage.AddTexture({"red", 1, 1, {128, 0, 0, 255}});
-    auto            left  = f.resourceStorage.AddMaterial({"red", glm::vec4(.5f), tex});
-    auto            right = f.resourceStorage.AddMaterial({"green", {0, .5f, 0, 1}, {}});
-    scene::MeshData data;
-    for(float shift : {-.5f, .5f})
-    {
-        for(auto v : f.vertices)
-        {
-            v.position.x += shift;
-            v.color = glm::vec4(.5f);
-            data.vertices.push_back(v);
-        }
-    }
-    data.indices   = {0, 1, 2, 0, 1, 2};
-    data.subMeshes = {{0, 3, 0, 1}, {3, 3, 3, 0}};
-    data.materials = {right, left};
-    auto id        = f.resourceStorage.AddMesh(std::move(data));
+    auto                tex   = f.resourceStorage.AddTexture({"red", 1, 1, {128, 0, 0, 255}});
+    auto                left  = f.resourceStorage.AddMaterial({"red", glm::vec4(.5f), tex});
+    auto                right = f.resourceStorage.AddMaterial({"green", {0, .5f, 0, 1}, {}});
+    scene::GeometryData data;
+    data.vertices.assign(f.vertices.begin(), f.vertices.end());
+    for(auto& v : data.vertices)
+        v.color = glm::vec4(.5f);
+    data.indices = {0, 1, 2};
+    auto id      = f.resourceStorage.AddMesh({"triangle", f.resourceStorage.AddGeometry(std::move(data)), 0, 3});
     REQUIRE(id.IsValid());
-    f.scene.CreateEntity().set(scene::MeshComponent{id});
-    f.scene.UpdateTransforms();
+    auto a = f.scene.CreateEntity();
+    a.set(scene::StaticMeshComponent{id, left});
+    a.get_mut<scene::TransformComponent>().translation.x = -.5f;
     REQUIRE(f.renderSystem.LoadScene(f.scene));
     f.scene.ReleaseCpuData();
+    auto b = f.scene.CloneEntity(a);
+    REQUIRE(b);
+    b.get_mut<scene::TransformComponent>().translation.x = .5f;
+    b.set(scene::StaticMeshComponent{id, right});
+    CHECK(a.get<scene::StaticMeshComponent>().material == left);
+    f.scene.UpdateTransforms();
     auto cmd = f.BeginDraw();
     REQUIRE(f.renderSystem.Render(*cmd, f.pass, {}));
     cmd->EndRenderPass();

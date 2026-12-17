@@ -6,9 +6,14 @@
 using namespace spark::scene;
 
 namespace {
-MeshData Triangle()
+GeometryData Triangle()
 {
-    return {"tri", std::vector<Vertex>(3), {0, 1, 2}, {}};
+    return {"tri", std::vector<Vertex>(3), {0, 1, 2}};
+}
+
+MeshID AddTriangle(ResourceStorage& storage)
+{
+    return storage.AddMesh({"tri", storage.AddGeometry(Triangle()), 0, 3});
 }
 }  // namespace
 
@@ -24,9 +29,9 @@ TEST_CASE("Active scene and resource ownership are independent", "[scene]")
     CHECK_FALSE(system.SetActiveScene(other.CreateScene()));
     CHECK_FALSE(other.DestroyScene(a));
     CHECK_FALSE(system.DestroyScene(nullptr));
-    CHECK(a->GetResourceStorage().AddMesh(Triangle()).index == 0);
+    CHECK(AddTriangle(a->GetResourceStorage()).index == 0);
     CHECK(b->GetResourceStorage().GetMeshCount() == 0);
-    CHECK(b->GetResourceStorage().AddMesh(Triangle()).index == 0);
+    CHECK(AddTriangle(b->GetResourceStorage()).index == 0);
     CHECK(system.SetActiveScene(nullptr));
     CHECK_FALSE(system.GetActiveScene());
     CHECK(system.SetActiveScene(b));
@@ -37,11 +42,18 @@ TEST_CASE("Active scene and resource ownership are independent", "[scene]")
 TEST_CASE("Clone snapshots local transforms and shares mesh IDs", "[scene]")
 {
     Scene a, b;
-    auto  parent = a.CreateEntity();
-    auto  root   = a.CreateEntity(parent);
-    auto  child  = a.CreateEntity(root);
-    auto  leaf   = a.CreateEntity(child);
-    leaf.set(MeshComponent{a.GetResourceStorage().AddMesh(Triangle())});
+    auto  parent  = a.CreateEntity();
+    auto  root    = a.CreateEntity(parent);
+    auto  child   = a.CreateEntity(root);
+    auto  leaf    = a.CreateEntity(child);
+    auto& storage = a.GetResourceStorage();
+    leaf.set(StaticMeshComponent{AddTriangle(storage), storage.AddMaterial({})});
+    auto single = a.CloneEntity(leaf, false);
+    REQUIRE(single);
+    CHECK(single.get<StaticMeshComponent>().material.index == 0);
+    single.set(StaticMeshComponent{{0}, storage.AddMaterial({})});
+    CHECK(leaf.get<StaticMeshComponent>().material.index == 0);
+    REQUIRE(a.DestroyEntity(single));
     parent.get_mut<TransformComponent>().translation.x = 10;
     root.get_mut<TransformComponent>().translation.x   = 2;
     child.get_mut<TransformComponent>().translation.x  = 1;
@@ -57,36 +69,35 @@ TEST_CASE("Clone snapshots local transforms and shares mesh IDs", "[scene]")
     CHECK(a.DestroyEntity(root));
     CHECK_FALSE(a.CloneEntity(root));
     a.UpdateTransforms();
-    auto query = a.GetWorld().query<const MeshComponent>();
+    auto query = a.GetWorld().query<const StaticMeshComponent>();
     REQUIRE(query.count() == 1);
-    query.each([](flecs::entity e, const MeshComponent& c) {
+    query.each([](flecs::entity e, const StaticMeshComponent& c) {
         CHECK(c.mesh.index == 0);
+        CHECK(c.material.index == 0);
         CHECK(e.get<WorldTransformComponent>().matrix[3].x == 3.f);
     });
     CHECK(a.GetResourceStorage().GetMeshCount() == 1);
 }
-TEST_CASE("CPU data release preserves slots and metadata", "[scene]")
+TEST_CASE("CPU data release preserves geometry ranges and metadata", "[scene]")
 {
     Scene s;
     auto& storage = s.GetResourceStorage();
     CHECK_FALSE(storage.AddTexture({"bad", UINT32_MAX, UINT32_MAX, {}}).IsValid());
     auto tex = storage.AddTexture({"white", 1, 1, {255, 255, 255, 255}});
     auto mat = storage.AddMaterial({.baseColorTexture = tex});
-    auto tri = Triangle();
-    tri.materials.push_back(mat);
-    auto id        = storage.AddMesh(std::move(tri));
-    auto bad       = Triangle();
-    bad.indices[2] = 3;
-    CHECK_FALSE(storage.AddMesh(std::move(bad)).IsValid());
+    auto id  = AddTriangle(storage);
     s.ReleaseCpuData();
     s.ReleaseCpuData();
     const auto* mesh = storage.GetMesh(id);
     REQUIRE(mesh);
-    CHECK(mesh->vertexCount == 3);
     CHECK(mesh->indexCount == 3);
-    CHECK(mesh->vertices.capacity() == 0);
-    CHECK(mesh->indices.capacity() == 0);
-    CHECK(mesh->materials.at(0) == mat);
+    const auto* geometry = storage.GetGeometry(mesh->geometry);
+    REQUIRE(geometry);
+    CHECK(geometry->vertexCount == 3);
+    CHECK(geometry->indexCount == 3);
+    CHECK(geometry->vertices.capacity() == 0);
+    CHECK(geometry->indices.capacity() == 0);
+    CHECK_FALSE(storage.AddMesh({"released", mesh->geometry, 0, 3}).IsValid());
     CHECK(storage.GetMaterial(mat)->baseColorTexture == tex);
     CHECK(storage.GetTexture(tex)->pixels.capacity() == 0);
     CHECK(storage.GetTexture(tex)->width == 1);
@@ -97,10 +108,9 @@ TEST_CASE("Storage insertion uses the CPU payload validation rules", "[scene]")
     Scene scene;
     auto  mesh = Triangle();
     REQUIRE(mesh.IsValid());
-    mesh.materials.push_back({});
-    mesh.subMeshes.push_back({0, 3, 0, 1});
+    mesh.vertices.front().position.x = std::numeric_limits<float>::infinity();
     CHECK_FALSE(mesh.IsValid());
-    CHECK_FALSE(scene.GetResourceStorage().AddMesh(std::move(mesh)).IsValid());
+    CHECK_FALSE(scene.GetResourceStorage().AddGeometry(std::move(mesh)).IsValid());
 
     MaterialData material;
     REQUIRE(material.IsValid());
@@ -129,8 +139,9 @@ TEST_CASE("ResourceStorage accepts only existing dependencies or omitted referen
     CHECK_FALSE(read.GetTexture({0}));
 
     MaterialData material{.baseColorTexture = {0}};
-    auto         mesh = Triangle();
-    mesh.materials.push_back({0});
+    CHECK_FALSE(read.GetGeometry({}));
+    CHECK_FALSE(read.GetGeometry({0}));
+    MeshData mesh{"absent", {0}, 0, 3};
     CHECK_FALSE(storage.AddMaterial(std::move(material)).IsValid());
     CHECK_FALSE(storage.AddMesh(std::move(mesh)).IsValid());
     CHECK(read.GetMaterialCount() == 0);
@@ -140,14 +151,50 @@ TEST_CASE("ResourceStorage accepts only existing dependencies or omitted referen
     REQUIRE(texture.index == 0);
     auto mat = storage.AddMaterial({.baseColorTexture = texture});
     REQUIRE(mat.index == 0);
-    auto valid      = Triangle();
-    valid.materials = {mat, MaterialID{}};
-    auto id         = storage.AddMesh(std::move(valid));
+    auto id = AddTriangle(storage);
     REQUIRE(id.index == 0);
     REQUIRE(read.GetMesh(id));
-    CHECK(read.GetMesh(id)->materials.front() == mat);
+    CHECK(read.GetMesh(id)->geometry.index == 0);
     REQUIRE(read.GetMaterial(mat));
     CHECK(read.GetMaterial(mat)->baseColorTexture == texture);
     CHECK(storage.AddMaterial({}).IsValid());
-    CHECK(storage.AddMesh(Triangle()).IsValid());
+    CHECK(AddTriangle(storage).IsValid());
+}
+
+TEST_CASE("Mesh ranges use signed base vertices and bound only referenced positions", "[scene]")
+{
+    ResourceStorage storage;
+    auto            data = Triangle();
+    data.vertices.resize(7);
+    for(size_t i = 0; i < data.vertices.size(); ++i)
+        data.vertices[i].position = glm::vec3(float(i + 1), -float(i + 1), 2.f);
+    data.indices = {0, 1, 2, 1, 2, 3, UINT32_MAX};
+    auto g       = storage.AddGeometry(std::move(data));
+    REQUIRE(g.IsValid());
+    auto a = storage.AddMesh({"a", g, 0, 3, 3});
+    auto b = storage.AddMesh({"b", g, 3, 3, -1});
+    REQUIRE(a.IsValid());
+    REQUIRE(b.IsValid());
+    storage.ReleaseCpuData();
+    CHECK(storage.GetMesh(a)->bounds.min == glm::vec3(4, -6, 2));
+    CHECK(storage.GetMesh(a)->bounds.max == glm::vec3(6, -4, 2));
+    CHECK(storage.GetMesh(b)->bounds.min == glm::vec3(1, -3, 2));
+    CHECK(storage.GetMesh(b)->bounds.max == glm::vec3(3, -1, 2));
+}
+
+TEST_CASE("Invalid draw ranges never enter the mesh table", "[scene]")
+{
+    ResourceStorage storage;
+    auto            g = storage.AddGeometry(Triangle());
+    REQUIRE(g.IsValid());
+    for(auto bad : {MeshData{"", g, 0, 3, -1}, MeshData{"", g, 0, 3, 1}, MeshData{"", g, UINT32_MAX, 3},
+                    MeshData{"", g, 1, UINT32_MAX}, MeshData{"", g, 0, 0}, MeshData{"", g, 0, 2}, MeshData{"", g, 1, 3}})
+    {
+        CHECK_FALSE(bad.IsValid(*storage.GetGeometry(g)));
+        CHECK_FALSE(storage.AddMesh(std::move(bad)).IsValid());
+    }
+    auto data           = Triangle();
+    data.indices.back() = UINT32_MAX;
+    CHECK_FALSE(storage.AddMesh({"", storage.AddGeometry(std::move(data)), 0, 3}).IsValid());
+    CHECK(storage.GetMeshCount() == 0);
 }

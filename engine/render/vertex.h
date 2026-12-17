@@ -3,6 +3,5 @@
 #include "scene/resource_data.h"
 
 namespace spark::render {
-using Vertex  = scene::Vertex;
-using SubMesh = scene::SubMesh;
+using Vertex = scene::Vertex;
 }  // namespace spark::render

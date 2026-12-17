@@ -12,6 +12,13 @@ namespace spark::scene {
 
 inline constexpr uint32_t InvalidIndex = UINT32_MAX;
 
+struct GeometryID
+{
+    uint32_t           index = InvalidIndex;
+    [[nodiscard]] bool IsValid() const { return index != InvalidIndex; }
+    bool               operator==(const GeometryID&) const = default;
+};
+
 struct MeshID
 {
     uint32_t           index = InvalidIndex;
@@ -42,26 +49,34 @@ struct Vertex
     glm::vec4 color{1.f};
 };
 
-struct SubMesh
+struct AABB
 {
-    uint32_t firstIndex   = 0;
-    uint32_t indexCount   = 0;
-    int32_t  vertexOffset = 0;
-    uint32_t materialSlot = 0;
+    glm::vec3 min{0.f};
+    glm::vec3 max{0.f};
 };
 
+struct GeometryData
+{
+    std::string           name;
+    std::vector<Vertex>   vertices;
+    std::vector<uint32_t> indices;
+    uint32_t              vertexCount = 0;
+    uint32_t              indexCount  = 0;
+
+    [[nodiscard]] bool IsValid() const;
+};
+
+// One indexed draw. Offsets are in elements, relative to the shared geometry.
 struct MeshData
 {
-    std::string             name;
-    std::vector<Vertex>     vertices;
-    std::vector<uint32_t>   indices;
-    std::vector<SubMesh>    subMeshes;
-    std::vector<MaterialID> materials;
-    uint32_t                vertexCount = 0;
-    uint32_t                indexCount  = 0;
+    std::string name;
+    GeometryID  geometry;
+    uint32_t    firstIndex   = 0;
+    uint32_t    indexCount   = 0;
+    int32_t     vertexOffset = 0;
+    AABB        bounds;
 
-    // Checks the CPU payload. Cross-resource references are validated in context.
-    [[nodiscard]] bool IsValid() const;
+    [[nodiscard]] bool IsValid(const GeometryData& source) const;
 };
 
 struct MaterialData

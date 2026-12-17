@@ -10,9 +10,10 @@ struct WorldTransformComponent
     glm::mat4 matrix{1.f};
 };
 
-struct MeshComponent
+struct StaticMeshComponent
 {
-    MeshID mesh;
+    MeshID     mesh;
+    MaterialID material;
 };
 
 }  // namespace spark::scene

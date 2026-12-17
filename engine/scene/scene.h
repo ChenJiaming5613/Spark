@@ -19,7 +19,7 @@ public:
     [[nodiscard]] flecs::entity GetRoot() const { return m_root; }
     [[nodiscard]] flecs::entity CreateEntity() { return CreateEntity(m_root); }
     [[nodiscard]] flecs::entity CreateEntity(flecs::entity parent);
-    // Copies local transforms and mesh references under the root.
+    // Copies local transforms and mesh/material references under the root.
     [[nodiscard]] flecs::entity CloneEntity(flecs::entity source, bool recursive = true);
     [[nodiscard]] bool          DestroyEntity(flecs::entity entity);
     [[nodiscard]] bool          SetParent(flecs::entity entity, flecs::entity parent);

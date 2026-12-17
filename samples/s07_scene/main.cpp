@@ -14,7 +14,7 @@ namespace {
 
 using namespace spark;
 
-scene::MeshData MakeCube()
+scene::GeometryData MakeCube()
 {
     constexpr std::array positions{
         glm::vec3{-0.85f, -0.85f, -0.85f}, glm::vec3{0.85f, -0.85f, -0.85f}, glm::vec3{0.85f, 0.85f, -0.85f},
@@ -47,7 +47,7 @@ scene::MeshData MakeCube()
         for(uint32_t index = 0; index < std::size(quad); ++index)
             indices[i * std::size(quad) + index] = base + quad[index];
     }
-    return {"Cube", {vertices.begin(), vertices.end()}, {indices.begin(), indices.end()}, {}};
+    return {"Cube", {vertices.begin(), vertices.end()}, {indices.begin(), indices.end()}};
 }
 
 class SceneApp final : public application::Application
@@ -101,7 +101,11 @@ private:
         m_initializedDevice = &device;
         if(!m_renderSystem.Init(device))
             return false;
-        const auto cube = m_scene.GetResourceStorage().AddMesh(MakeCube());
+        auto&      storage  = m_scene.GetResourceStorage();
+        auto       data     = MakeCube();
+        const auto count    = static_cast<uint32_t>(data.indices.size());
+        const auto geometry = storage.AddGeometry(std::move(data));
+        const auto cube     = storage.AddMesh({"Cube", geometry, 0, count});
         if(!cube.IsValid())
             return false;
         m_pivot = m_scene.CreateEntity();
@@ -115,7 +119,7 @@ private:
             if(!node)
                 return false;
             node.get_mut<scene::TransformComponent>().translation.x = 2.35f * (static_cast<float>(i) - 1.f);
-            node.set(scene::MeshComponent{cube});
+            node.set(scene::StaticMeshComponent{cube});
         }
         return m_renderSystem.LoadScene(m_scene);
     }

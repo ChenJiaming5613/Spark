@@ -8,8 +8,10 @@
 namespace spark::render {
 RenderScene::RenderScene(scene::Scene& source)
     : m_scene(source)
-    , m_meshQuery(
-          source.GetWorld().query_builder<const scene::WorldTransformComponent, const scene::MeshComponent>().cached().build())
+    , m_meshQuery(source.GetWorld()
+                      .query_builder<const scene::WorldTransformComponent, const scene::StaticMeshComponent>()
+                      .cached()
+                      .build())
 {
 }
 
@@ -21,10 +23,10 @@ bool CanLoad(const scene::ResourceStorage& storage)
     for(uint32_t i = 0; i < storage.GetTextureCount(); ++i)
         if(storage.GetTexture({i})->pixels.empty())
             return false;
-    for(uint32_t i = 0; i < storage.GetMeshCount(); ++i)
+    for(uint32_t i = 0; i < storage.GetGeometryCount(); ++i)
     {
-        const auto* mesh = storage.GetMesh({i});
-        if(mesh->vertices.empty() || mesh->indices.empty())
+        const auto* geometry = storage.GetGeometry({i});
+        if(geometry->vertices.empty() || geometry->indices.empty())
             return false;
     }
     return true;
@@ -60,8 +62,14 @@ bool RenderSystem::LoadScene(scene::Scene& source)
     if(!UnloadScene())
         return false;
     auto next = std::make_unique<RenderScene>(source);
-    if(!UploadMeshes(storage, next->m_meshes))
+    if(!UploadGeometries(storage, next->m_geometries))
         return false;
+    next->m_meshes.reserve(storage.GetMeshCount());
+    for(uint32_t i = 0; i < storage.GetMeshCount(); ++i)
+    {
+        const auto& mesh = *storage.GetMesh({i});
+        next->m_meshes.push_back({mesh.geometry.index, mesh.firstIndex, mesh.indexCount, mesh.vertexOffset});
+    }
     for(uint32_t i = 0; i < storage.GetTextureCount(); ++i)
     {
         const auto& t = *storage.GetTexture({i});

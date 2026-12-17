@@ -1,11 +1,12 @@
 #include "resource_storage.h"
 
 #include <cmath>
+#include <glm/common.hpp>
 #include <utility>
 
 namespace spark::scene {
 
-bool MeshData::IsValid() const
+bool GeometryData::IsValid() const
 {
     if(vertices.empty() || vertices.size() > UINT32_MAX || indices.empty() || indices.size() > UINT32_MAX)
         return false;
@@ -14,39 +15,66 @@ bool MeshData::IsValid() const
             if(!std::isfinite(vertex.position[i]) || !std::isfinite(vertex.normal[i]))
                 return false;
 
-    auto valid = [&](const SubMesh& s) {
-        if((!materials.empty() && s.materialSlot >= materials.size()) || !s.indexCount || s.indexCount % 3
-           || s.firstIndex > indices.size() || s.indexCount > indices.size() - s.firstIndex)
-            return false;
-        for(uint32_t i = 0; i < s.indexCount; ++i)
-        {
-            const int64_t v = int64_t(indices[s.firstIndex + i]) + s.vertexOffset;
-            if(v < 0 || v >= int64_t(vertices.size()))
-                return false;
-        }
-        return true;
-    };
-    if(subMeshes.empty())
-        return valid({0, static_cast<uint32_t>(indices.size())});
-    for(const auto& segment : subMeshes)
-        if(!valid(segment))
-            return false;
     return true;
+}
+
+namespace {
+bool CheckRange(const MeshData& mesh, const GeometryData& source, AABB* bounds)
+{
+    if(!mesh.indexCount || mesh.indexCount % 3 || mesh.firstIndex > source.indices.size()
+       || mesh.indexCount > source.indices.size() - mesh.firstIndex)
+        return false;
+
+    for(uint32_t i = 0; i < mesh.indexCount; ++i)
+    {
+        const int64_t vertex = int64_t(source.indices[size_t(mesh.firstIndex) + i]) + mesh.vertexOffset;
+        if(vertex < 0 || uint64_t(vertex) >= source.vertices.size())
+            return false;
+        if(bounds)
+        {
+            const auto& p = source.vertices[size_t(vertex)].position;
+            bounds->min   = i ? glm::min(bounds->min, p) : p;
+            bounds->max   = i ? glm::max(bounds->max, p) : p;
+        }
+    }
+    return true;
+}
+}  // namespace
+
+bool MeshData::IsValid(const GeometryData& source) const
+{
+    return CheckRange(*this, source, nullptr);
+}
+
+GeometryID ResourceStorage::AddGeometry(GeometryData&& data)
+{
+    if(m_geometries.size() >= InvalidIndex || !data.IsValid())
+        return {};
+    const GeometryID id{GetGeometryCount()};
+    data.vertexCount = static_cast<uint32_t>(data.vertices.size());
+    data.indexCount  = static_cast<uint32_t>(data.indices.size());
+    m_geometries.push_back(std::move(data));
+    return id;
+}
+
+const GeometryData* ResourceStorage::GetGeometry(GeometryID id) const
+{
+    return id.index < m_geometries.size() ? &m_geometries[id.index] : nullptr;
+}
+
+uint32_t ResourceStorage::GetGeometryCount() const
+{
+    return static_cast<uint32_t>(m_geometries.size());
 }
 
 MeshID ResourceStorage::AddMesh(MeshData&& data)
 {
-    const auto index = GetMeshCount();
-    if(index == InvalidIndex || !data.IsValid())
+    const auto* geometry = GetGeometry(data.geometry);
+    if(!geometry || m_meshes.size() >= InvalidIndex || !CheckRange(data, *geometry, &data.bounds))
         return {};
-    for(const auto id : data.materials)
-        if(id.IsValid() && !GetMaterial(id))
-            return {};
-
-    data.vertexCount = static_cast<uint32_t>(data.vertices.size());
-    data.indexCount  = static_cast<uint32_t>(data.indices.size());
+    const MeshID id{GetMeshCount()};
     m_meshes.push_back(std::move(data));
-    return {index};
+    return id;
 }
 
 const MeshData* ResourceStorage::GetMesh(MeshID id) const
@@ -117,10 +145,10 @@ uint32_t ResourceStorage::GetTextureCount() const
 
 void ResourceStorage::ReleaseCpuData()
 {
-    for(auto& mesh : m_meshes)
+    for(auto& geometry : m_geometries)
     {
-        std::vector<Vertex>{}.swap(mesh.vertices);
-        std::vector<uint32_t>{}.swap(mesh.indices);
+        std::vector<Vertex>{}.swap(geometry.vertices);
+        std::vector<uint32_t>{}.swap(geometry.indices);
     }
     for(auto& t : m_textures)
         std::vector<uint8_t>{}.swap(t.pixels);
