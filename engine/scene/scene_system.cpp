@@ -25,7 +25,8 @@ bool SceneSystem::DestroyScene(Scene* scene)
 
 bool SceneSystem::SetActiveScene(Scene* scene)
 {
-    if(scene && std::none_of(m_scenes.begin(), m_scenes.end(), [scene](const auto& p) { return p.get() == scene; }))
+    if(scene != nullptr
+       && std::none_of(m_scenes.begin(), m_scenes.end(), [scene](const auto& p) { return p.get() == scene; }))
         return false;
     m_activeScene = scene;
     return true;

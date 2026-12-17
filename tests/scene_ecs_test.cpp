@@ -57,7 +57,7 @@ TEST_CASE("Clone snapshots local transforms and shares mesh IDs", "[scene]")
     parent.get_mut<TransformComponent>().translation.x = 10;
     root.get_mut<TransformComponent>().translation.x   = 2;
     child.get_mut<TransformComponent>().translation.x  = 1;
-    CHECK_FALSE(a.CloneEntity(a.GetRoot()));
+    CHECK_FALSE(a.CloneEntity(a.GetRootEntity()));
     CHECK_FALSE(b.CloneEntity(root));
     CHECK_FALSE(a.CloneEntity(a.GetWorld().entity()));
     auto shallow = a.CloneEntity(root, false);
@@ -65,7 +65,7 @@ TEST_CASE("Clone snapshots local transforms and shares mesh IDs", "[scene]")
     shallow.children([](flecs::entity) { FAIL("unexpected descendant"); });
     auto copy = a.CloneEntity(root);
     REQUIRE(copy);
-    CHECK(copy.parent() == a.GetRoot());
+    CHECK(copy.parent() == a.GetRootEntity());
     CHECK(a.DestroyEntity(root));
     CHECK_FALSE(a.CloneEntity(root));
     a.UpdateTransforms();

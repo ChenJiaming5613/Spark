@@ -1,5 +1,6 @@
 #include "asset_test_files.h"
 #include "asset/gltf_importer.h"
+#include "scene/scene_components.h"
 #include "scene/scene_system.h"
 
 using namespace spark;
@@ -146,7 +147,7 @@ TEST_CASE("Sparse overrides are packed independently of the base stride", "[asse
     CHECK(data.GetWorld().count<scene::TransformComponent>() == 3);
     data.GetWorld().each([](flecs::entity e, const scene::StaticMeshComponent& binding) {
         CHECK_FALSE(binding.material.IsValid());
-        CHECK(e.get<scene::TransformComponent>().ToMatrix() * glm::vec4(1, 0, 0, 1) == glm::vec4(1, 0, 0, 1));
+        CHECK(scene::CalcTRSMatrix(e.get<scene::TransformComponent>()) * glm::vec4(1, 0, 0, 1) == glm::vec4(1, 0, 0, 1));
     });
     bytes[49] = 1;
     CHECK_FALSE(asset::ImportGLTF(data, "a.gltf"));
@@ -245,7 +246,7 @@ TEST_CASE("Multiple imports remap resources and keep existing entities on failur
         CHECK_FALSE(asset::ImportGLTF(world, "models/pair.gltf"));
         CHECK(geometry == world.GetResourceStorage().GetGeometry({0}));
         CHECK(world.GetResourceStorage().GetGeometryCount() == 1);
-        CHECK(original.parent() == world.GetRoot());
+        CHECK(original.parent() == world.GetRootEntity());
         CHECK(texture == world.GetResourceStorage().GetTexture({0}));
         CHECK(material == world.GetResourceStorage().GetMaterial({0}));
         CHECK(mesh == world.GetResourceStorage().GetMesh({0}));

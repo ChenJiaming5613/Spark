@@ -1,6 +1,7 @@
 #include "gltf_importer.h"
 #include "base/log.h"
 
+#include "scene/scene_components.h"
 #include "utils/file.h"
 
 #define STBI_ONLY_PNG
@@ -73,7 +74,7 @@ bool                       DecomposeTransform(const cgltf_float* matrix, scene::
     out.translation    = glm::vec3(transform[3]);
     out.rotation       = glm::normalize(glm::quat_cast(rotation));
     out.scale          = scale;
-    const auto rebuilt = out.ToMatrix();
+    const auto rebuilt = scene::CalcTRSMatrix(out);
     for(int col = 0; col < 4; ++col)
         for(int row = 0; row < 4; ++row)
             if(!std::isfinite(rebuilt[col][row]) || !std::isfinite(transform[col][row])

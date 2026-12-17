@@ -3,14 +3,14 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
-#include "scene/transform.h"
+#include "scene/scene_components.h"
 
 using spark::scene::TransformComponent;
 
 TEST_CASE("Local transforms use translation, rotation and scale in column-vector order", "[scene]")
 {
     const auto quarterTurn = glm::angleAxis(glm::radians(90.f), glm::vec3(0.f, 0.f, 1.f));
-    CHECK(TransformComponent{}.ToMatrix() == glm::mat4(1.f));
+    CHECK(spark::scene::CalcTRSMatrix(TransformComponent{}) == glm::mat4(1.f));
 
     struct Case
     {
@@ -29,13 +29,13 @@ TEST_CASE("Local transforms use translation, rotation and scale in column-vector
     };
     for(const auto& test : cases)
     {
-        const auto point = test.transform.ToMatrix() * test.point;
+        const auto point = spark::scene::CalcTRSMatrix(test.transform) * test.point;
         for(int i = 0; i < 4; ++i)
             CHECK(point[i] == Catch::Approx(test.expected[i]).margin(1e-5));
     }
 
-    const auto world =
-        TransformComponent{.rotation = quarterTurn}.ToMatrix() * TransformComponent{.translation = {2, 0, 0}}.ToMatrix();
+    const auto world = spark::scene::CalcTRSMatrix(TransformComponent{.rotation = quarterTurn})
+                       * spark::scene::CalcTRSMatrix(TransformComponent{.translation = {2, 0, 0}});
     CHECK(world[3].x == Catch::Approx(0).margin(1e-5));
     CHECK(world[3].y == Catch::Approx(2));
 }

@@ -1,13 +1,23 @@
 #pragma once
 
+#include <glm/mat4x4.hpp>
+#include <glm/gtc/quaternion.hpp>
 #include "resource_data.h"
-#include "transform.h"
 
 namespace spark::scene {
 
+struct TransformComponent
+{
+    glm::vec3 translation{0.F};
+    glm::quat rotation{1.F, 0.F, 0.F, 0.F};
+    glm::vec3 scale{1.F};
+};
+
+glm::mat4 CalcTRSMatrix(const TransformComponent& transform);
+
 struct WorldTransformComponent
 {
-    glm::mat4 matrix{1.f};
+    glm::mat4 matrix{1.F};
 };
 
 struct StaticMeshComponent

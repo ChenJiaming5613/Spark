@@ -1,11 +1,12 @@
 #include "scene.h"
+#include "scene_components.h"
 
 #include <cassert>
 
 namespace spark::scene {
 
 Scene::Scene()
-    : m_root(m_world.entity().set(TransformComponent{}).set(WorldTransformComponent{}))
+    : m_rootEntity(m_world.entity().set(TransformComponent{}).set(WorldTransformComponent{}))
     , m_transformQuery(
           m_world.query_builder<const TransformComponent, const WorldTransformComponent*, WorldTransformComponent>()
               .term_at(1)
@@ -27,7 +28,7 @@ bool Scene::ValidPath(flecs::entity parent, flecs::entity_t excluded) const
     auto slow = parent;
     for(bool advance = false; IsNode(parent) && parent.id() != excluded; advance = !advance)
     {
-        if(parent == m_root)
+        if(parent == m_rootEntity)
             return true;
         parent = parent.parent();
         if(advance)
@@ -40,7 +41,7 @@ bool Scene::ValidPath(flecs::entity parent, flecs::entity_t excluded) const
 
 void Scene::Attach(flecs::entity node, flecs::entity parent)
 {
-    if(parent == m_root)
+    if(parent == m_rootEntity)
         node.child_of(parent);
     else
         node.set(flecs::Parent{parent});
@@ -62,7 +63,7 @@ flecs::entity Scene::CreateEntity(flecs::entity parent)
 
 bool Scene::SetParent(flecs::entity node, flecs::entity parent)
 {
-    if(!IsNode(node) || node == m_root || !ValidPath(parent, node.id()))
+    if(!IsNode(node) || node == m_rootEntity || !ValidPath(parent, node.id()))
         return false;
     if(node.parent() != parent)
         Attach(node, parent);
@@ -71,7 +72,7 @@ bool Scene::SetParent(flecs::entity node, flecs::entity parent)
 
 bool Scene::DestroyEntity(flecs::entity node)
 {
-    if(!IsNode(node) || node == m_root)
+    if(!IsNode(node) || node == m_rootEntity)
         return false;
     node.destruct();
     return true;
@@ -79,7 +80,7 @@ bool Scene::DestroyEntity(flecs::entity node)
 
 flecs::entity Scene::CloneEntity(flecs::entity source, bool recursive)
 {
-    if(source == m_root || !ValidPath(source))
+    if(source == m_rootEntity || !ValidPath(source))
         return {};
     // Gather first. Creating entities during children() would invalidate the Flecs iterator.
     struct Copy
@@ -115,7 +116,7 @@ flecs::entity Scene::CloneEntity(flecs::entity source, bool recursive)
     copies.reserve(snapshot.size());
     for(const auto& item : snapshot)
     {
-        auto e = Append(copies.empty() ? m_root : copies[item.parent], item.local);
+        auto e = Append(copies.empty() ? m_rootEntity : copies[item.parent], item.local);
         if(!e)
         {
             if(!copies.empty())
@@ -138,8 +139,8 @@ void Scene::UpdateTransforms()
 {
     m_transformQuery.each([this](flecs::entity e, const TransformComponent& local,
                                  const WorldTransformComponent* parent, WorldTransformComponent& world) {
-        assert((e == m_root) == (parent == nullptr));
-        world.matrix = parent ? parent->matrix * local.ToMatrix() : local.ToMatrix();
+        assert((e == m_rootEntity) == (parent == nullptr));
+        world.matrix = parent ? parent->matrix * CalcTRSMatrix(local) : CalcTRSMatrix(local);
     });
 }
 

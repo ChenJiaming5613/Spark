@@ -3,9 +3,11 @@
 #include <span>
 
 #include "rhi/buffer.h"
-#include "vertex.h"
+#include "scene/resource_data.h"
 
 namespace spark::render {
+
+using scene::Vertex;
 
 struct GeometryCreateInfo
 {

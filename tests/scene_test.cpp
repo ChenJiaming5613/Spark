@@ -7,7 +7,7 @@ using namespace spark::scene;
 TEST_CASE("The world owns entities and mixed hierarchy depth follows reparenting", "[scene]")
 {
     Scene scene;
-    auto  root     = scene.GetRoot();
+    auto  root     = scene.GetRootEntity();
     auto  ordinary = scene.GetWorld().entity();
     CHECK_FALSE(ordinary.has<TransformComponent>());
     auto make = [&](flecs::entity parent, float x) {
@@ -48,7 +48,7 @@ TEST_CASE("The world owns entities and mixed hierarchy depth follows reparenting
 TEST_CASE("Hierarchy edits reject invalid paths without changing existing links", "[scene]")
 {
     Scene s, other;
-    auto  root  = s.GetRoot();
+    auto  root  = s.GetRootEntity();
     auto  a     = s.CreateEntity();
     auto  b     = s.CreateEntity(a);
     auto  stale = s.CreateEntity();
@@ -57,9 +57,9 @@ TEST_CASE("Hierarchy edits reject invalid paths without changing existing links"
     CHECK_FALSE(s.SetParent(a, b));
     CHECK_FALSE(s.SetParent(root, a));
     CHECK_FALSE(s.DestroyEntity(root));
-    CHECK_FALSE(s.DestroyEntity(other.GetRoot()));
+    CHECK_FALSE(s.DestroyEntity(other.GetRootEntity()));
     CHECK_FALSE(s.DestroyEntity(ordinary));
-    for(auto invalid : {flecs::entity{}, stale, other.GetRoot(), ordinary})
+    for(auto invalid : {flecs::entity{}, stale, other.GetRootEntity(), ordinary})
     {
         CHECK_FALSE(s.CreateEntity(invalid));
         CHECK_FALSE(s.SetParent(a, invalid));

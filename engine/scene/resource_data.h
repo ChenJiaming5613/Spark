@@ -42,17 +42,17 @@ struct MaterialID
 
 struct Vertex
 {
-    glm::vec3 position{0.f};
-    glm::vec3 normal{0.f, 1.f, 0.f};
-    glm::vec4 tangent{1.f, 0.f, 0.f, 1.f};
-    glm::vec2 texCoord{0.f};
-    glm::vec4 color{1.f};
+    glm::vec3 position{0.F};
+    glm::vec3 normal{0.F, 1.F, 0.F};
+    glm::vec4 tangent{1.F, 0.F, 0.F, 1.F};
+    glm::vec2 texCoord{0.F};
+    glm::vec4 color{1.F};
 };
 
 struct AABB
 {
-    glm::vec3 min{0.f};
-    glm::vec3 max{0.f};
+    glm::vec3 min{0.F};
+    glm::vec3 max{0.F};
 };
 
 struct GeometryData
@@ -82,7 +82,7 @@ struct MeshData
 struct MaterialData
 {
     std::string name;
-    glm::vec4   baseColorFactor{1.f};
+    glm::vec4   baseColorFactor{1.F};
     TextureID   baseColorTexture;
 
     // Checks the CPU payload. Cross-resource references are validated in context.

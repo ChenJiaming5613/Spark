@@ -16,8 +16,8 @@ public:
     Scene(const Scene&)            = delete;
     Scene& operator=(const Scene&) = delete;
 
-    [[nodiscard]] flecs::entity GetRoot() const { return m_root; }
-    [[nodiscard]] flecs::entity CreateEntity() { return CreateEntity(m_root); }
+    [[nodiscard]] flecs::entity GetRootEntity() const { return m_rootEntity; }
+    [[nodiscard]] flecs::entity CreateEntity() { return CreateEntity(m_rootEntity); }
     [[nodiscard]] flecs::entity CreateEntity(flecs::entity parent);
     // Copies local transforms and mesh/material references under the root.
     [[nodiscard]] flecs::entity CloneEntity(flecs::entity source, bool recursive = true);
@@ -39,7 +39,7 @@ private:
 
     ResourceStorage m_resourceStorage;
     flecs::world    m_world;
-    flecs::entity   m_root;
+    flecs::entity   m_rootEntity;
 
     flecs::query<const TransformComponent, const WorldTransformComponent*, WorldTransformComponent> m_transformQuery;
 };
