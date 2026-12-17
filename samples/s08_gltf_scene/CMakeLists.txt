@@ -1,5 +1,5 @@
 add_spark_application(spark_s08_gltf_scene main.cpp)
-target_link_libraries(spark_s08_gltf_scene PRIVATE spark_render spark_asset spark_camera)
+target_link_libraries(spark_s08_gltf_scene PRIVATE spark_render spark_asset spark_camera spark_ui)
 
 set(shader_dir "${PROJECT_SOURCE_DIR}/engine/render/shaders")
 add_spark_shaders(spark_s08_gltf_scene

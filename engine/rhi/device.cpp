@@ -1068,6 +1068,11 @@ RenderPassInfo Device::GetBackbufferRenderPassInfo(BackbufferRenderPassType type
     return info;
 }
 
+VkRenderPass Device::GetRenderPass(const RenderPassInfo& renderPassInfo)
+{
+    return RequestRenderPass(renderPassInfo).GetRenderPass();
+}
+
 const RenderPass& Device::RequestRenderPass(const RenderPassInfo& renderPassInfo)
 {
     const Hash hash = RenderPass::CalculateHash(renderPassInfo);

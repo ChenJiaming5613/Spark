@@ -2,6 +2,8 @@
 
 #include "base/log.h"
 
+#include <algorithm>
+
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_vulkan.h>
 
@@ -91,14 +93,41 @@ void WSIPlatformSDL3::ClearMouseDeltas()
     m_input.wheelDeltaY = 0.F;
 }
 
+void WSIPlatformSDL3::ClearTouchDeltas()
+{
+    for(TouchPoint& touch : m_input.touches)
+    {
+        touch.delta   = {0.F, 0.F};
+        touch.started = false;
+    }
+}
+
+void WSIPlatformSDL3::ResetTouches()
+{
+    m_input.touches.clear();
+}
+
+TouchPoint* WSIPlatformSDL3::FindTouch(uint32_t fingerId)
+{
+    for(TouchPoint& touch : m_input.touches)
+    {
+        if(touch.id == fingerId)
+            return &touch;
+    }
+    return nullptr;
+}
+
 bool WSIPlatformSDL3::PollEvents()
 {
     m_input.rightMousePressed = false;
     ClearMouseDeltas();
+    ClearTouchDeltas();
 
     SDL_Event event;
     while(SDL_PollEvent(&event))
     {
+        OnSdlEvent(event);
+
         if(event.type == SDL_EVENT_QUIT)
             return false;
 
@@ -123,6 +152,7 @@ bool WSIPlatformSDL3::PollEvents()
                 m_input.keysDown.reset();
                 m_input.rightMouseDown    = false;
                 m_input.rightMousePressed = false;
+                ResetTouches();
                 SetRelativeMouseMode(false);
             }
             continue;
@@ -156,6 +186,45 @@ bool WSIPlatformSDL3::PollEvents()
                     m_input.keysDown.set(index);
                 else
                     m_input.keysDown.reset(index);
+            }
+            continue;
+        }
+
+        if(event.type == SDL_EVENT_FINGER_DOWN || event.type == SDL_EVENT_FINGER_MOTION
+           || event.type == SDL_EVENT_FINGER_UP || event.type == SDL_EVENT_FINGER_CANCELED)
+        {
+            if(!IsOurWindow(event.tfinger.windowID))
+                continue;
+            const uint32_t fingerId = static_cast<uint32_t>(event.tfinger.fingerID);
+            if(event.type == SDL_EVENT_FINGER_DOWN)
+            {
+                if(FindTouch(fingerId) == nullptr)
+                {
+                    const float x = event.tfinger.x * static_cast<float>(m_width);
+                    const float y = event.tfinger.y * static_cast<float>(m_height);
+                    TouchPoint  touch;
+                    touch.id            = fingerId;
+                    touch.position      = {x, y};
+                    touch.started       = true;
+                    touch.startedOverUi = m_uiHitTest ? m_uiHitTest(x, y) : false;
+                    m_input.touches.push_back(touch);
+                }
+            }
+            else if(event.type == SDL_EVENT_FINGER_MOTION)
+            {
+                if(TouchPoint* touch = FindTouch(fingerId))
+                {
+                    touch->position = {event.tfinger.x * static_cast<float>(m_width), event.tfinger.y * static_cast<float>(m_height)};
+                    touch->delta += glm::vec2{event.tfinger.dx * static_cast<float>(m_width),
+                                              event.tfinger.dy * static_cast<float>(m_height)};
+                }
+            }
+            else
+            {
+                auto it = std::find_if(m_input.touches.begin(), m_input.touches.end(),
+                                       [fingerId](const TouchPoint& touch) { return touch.id == fingerId; });
+                if(it != m_input.touches.end())
+                    m_input.touches.erase(it);
             }
             continue;
         }

@@ -17,6 +17,7 @@ if (SPARK_BUILD_APPLICATION)
     add_subdirectory(asset)
     add_subdirectory(application)
     add_subdirectory(render)
+    add_subdirectory(ui)
 endif ()
 
 add_library(spark_engine INTERFACE)

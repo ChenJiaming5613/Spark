@@ -207,3 +207,88 @@ TEST_CASE("Fly stays continuous after LookAt and on zero time steps", "[camera][
         CHECK(controller.GetMoveSpeed() == Approx(6.25F));
     }
 }
+
+namespace {
+
+CameraControlInput TouchInput(glm::vec2 downPosition, glm::vec2 fingerPosition)
+{
+    CameraControlInput input;
+    input.active                = true;
+    input.viewportSize          = {800.F, 600.F};
+    input.joystick.active       = true;
+    input.joystick.downPosition = downPosition;
+    input.joystick.position     = fingerPosition;
+    return input;
+}
+
+glm::vec3 TouchMovement(glm::vec2 offset)
+{
+    PerspectiveCamera   camera;
+    FlyCameraController controller;
+    const glm::vec2     down{100.F, 300.F};
+    controller.Update(camera, TouchInput(down, down + offset), 1.F);
+    return camera.GetPosition();
+}
+
+}  // namespace
+
+TEST_CASE("Fly virtual joystick maps screen directions to camera movement", "[camera][fly]")
+{
+    // Radius is clamp(0.15 * min(800, 600), 40, 120) == 90 points.
+    CHECK(TouchMovement({0.F, -90.F}).z == Approx(-5.F).margin(1e-4F));  // up: forward
+    CHECK(TouchMovement({0.F, 90.F}).z == Approx(5.F).margin(1e-4F));    // down: backward
+    CHECK(TouchMovement({90.F, 0.F}).x == Approx(5.F).margin(1e-4F));    // right: strafe right
+    CHECK(TouchMovement({-90.F, 0.F}).x == Approx(-5.F).margin(1e-4F));  // left: strafe left
+}
+
+TEST_CASE("Fly joystick has a dead zone and clamps past the rim", "[camera][fly]")
+{
+    CHECK(TouchMovement({0.F, -5.F}) == glm::vec3{0.F});  // inside the 8% dead zone
+
+    const glm::vec3 far = TouchMovement({0.F, -500.F});
+    CHECK(glm::length(far) == Approx(5.F).margin(1e-4F));  // full speed, never faster
+
+    PerspectiveCamera   camera;
+    FlyCameraController controller;
+    const glm::vec2     down{100.F, 300.F};
+    controller.Update(camera, TouchInput(down, down + glm::vec2{0.F, -30.F}), 1.F);
+    const float partialSpeed = glm::length(camera.GetPosition());
+    CHECK(partialSpeed > 0.F);
+    CHECK(partialSpeed < 5.F);
+    CHECK(controller.UsesTouch());
+}
+
+TEST_CASE("Fly touch look and joystick work together and ignore ImGui keyboard", "[camera][fly]")
+{
+    PerspectiveCamera   camera;
+    FlyCameraController controller;
+    auto                input = TouchInput({100.F, 300.F}, {100.F, 210.F});
+    input.move                = {0.F, 0.F, 1.F};
+    input.uiWantsKeyboard     = true;  // keyboard is suppressed
+    input.touchLookDelta      = {100.F, 0.F};
+    controller.Update(camera, input, 1.F);
+
+    const glm::vec3 forward = camera.GetRotation() * glm::vec3{0.F, 0.F, -1.F};
+    CHECK(forward.x > 0.F);                // right-half finger yawed the view
+    CHECK(camera.GetPosition().z < 0.F);   // joystick still moves forward
+    CHECK(camera.GetPosition().z > -5.F);  // keyboard contribution was dropped
+}
+
+TEST_CASE("Fly reset restores the configured home view", "[camera][fly]")
+{
+    PerspectiveCamera   camera;
+    FlyCameraController controller;
+    const glm::vec3     homePosition{1.F, 2.F, 3.F};
+    const glm::quat     homeRotation = glm::angleAxis(0.5F, glm::vec3{0.F, 1.F, 0.F});
+    controller.SetHomeView(homePosition, homeRotation);
+    camera.SetPosition(homePosition);
+    camera.SetRotation(homeRotation);
+
+    auto input = TouchInput({100.F, 300.F}, {100.F, 210.F});
+    controller.Update(camera, input, 1.F);
+    CHECK(camera.GetPosition() != homePosition);
+
+    controller.ResetView(camera);
+    CHECK(camera.GetPosition() == homePosition);
+    CHECK(camera.GetRotation() == homeRotation);
+}

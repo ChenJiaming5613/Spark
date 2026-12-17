@@ -73,6 +73,9 @@ public:
     RenderPassInfo GetBackbufferRenderPassInfo(BackbufferRenderPassType type);
 
     GraphicsPipelineHandle RequestGraphicsPipeline(const RenderPassInfo& renderPassInfo, const GraphicsPipelineDesc& pipelineDesc);
+    // Returns the render pass handle matching renderPassInfo. Used by external renderers that build pipelines from
+    // raw Vulkan handles (e.g. ImGui_ImplVulkan). The render pass stays owned and cached by this Device.
+    [[nodiscard]] VkRenderPass GetRenderPass(const RenderPassInfo& renderPassInfo);
     const DescriptorSetLayout* RequestDescriptorSetLayout(std::span<const VkDescriptorSetLayoutBinding> bindings);
     const PipelineLayout*      RequestPipelineLayout(std::span<const DescriptorSetLayout* const> setLayouts,
                                                      std::span<const VkPushConstantRange>        pushConstantRanges = {});
