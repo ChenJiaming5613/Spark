@@ -3,7 +3,6 @@ struct MatrixColumns
     float4 columns[4];
 };
 
-[[vk::binding(0, 0)]] ConstantBuffer<MatrixColumns> camera;
 [[vk::push_constant]] ConstantBuffer<MatrixColumns> object;
 
 float4 applyColumns(MatrixColumns matrix, float4 point)
@@ -36,32 +35,4 @@ float3 worldNormal(float3 n)
     if (abs(det) <= 1e-10) return float3(0, 1, 0);
     float3 q = bc * n.x + cross(c, a) * n.y + cross(a, b) * n.z;
     return safeUnit(det < 0 ? -q : q);
-}
-
-
-struct Attributes
-{
-    [[vk::location(0)]] float3 position : TEXCOORD0;
-    [[vk::location(1)]] float3 normal : NORMAL;
-};
-
-struct Varyings
-{
-    float4 position : SV_Position;
-    [[vk::location(0)]] float3 normal : NORMAL;
-};
-
-[shader("vertex")]
-Varyings VSMain(Attributes input)
-{
-    Varyings output;
-    output.position = applyColumns(camera, applyColumns(object, float4(input.position, 1.0)));
-    output.normal = worldNormal(input.normal);
-    return output;
-}
-
-[shader("fragment")]
-float4 PSMain(Varyings input) : SV_Target0
-{
-    return float4(0.5 * safeUnit(input.normal) + 0.5, 1.0);
 }

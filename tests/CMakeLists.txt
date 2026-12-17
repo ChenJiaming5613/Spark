@@ -48,9 +48,12 @@ target_compile_definitions(spark_tests PRIVATE
 add_dependencies(spark_tests spark_s01_triangle_shaders spark_s07_scene_shaders spark_s08_gltf_scene_shaders)
 add_spark_shaders(spark_tests
     CONFIG shaders/descriptor_arrays.cfg
-    SOURCES shaders/descriptor_arrays.slang shaders/five_descriptors.slang shaders/multiple_sets.slang
+    SOURCES shaders/descriptor_arrays.slang shaders/five_descriptors.slang shaders/multiple_sets.slang shaders/pbr_probe.slang
+            "${PROJECT_SOURCE_DIR}/engine/render/shaders/lighting/brdf.slang"
+            "${PROJECT_SOURCE_DIR}/engine/render/shaders/postprocess/tonemapping.slang"
     OUTPUTS descriptor_arrays_VSMain.vert.spv descriptor_arrays_PSMain.frag.spv
             five_descriptors_VSMain.vert.spv five_descriptors_PSMain.frag.spv
-            multiple_sets_VSMain.vert.spv multiple_sets_PSMain.frag.spv)
+            multiple_sets_VSMain.vert.spv multiple_sets_PSMain.frag.spv
+            pbr_probe_VSMain.vert.spv pbr_probe_PSMain.frag.spv)
 
 add_test(NAME spark_tests COMMAND spark_tests)

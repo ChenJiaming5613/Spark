@@ -4,9 +4,10 @@ target_link_libraries(spark_s08_gltf_scene PRIVATE spark_render spark_asset)
 set(shader_dir "${PROJECT_SOURCE_DIR}/engine/render/shaders")
 add_spark_shaders(spark_s08_gltf_scene
     CONFIG "${shader_dir}/scene.cfg"
-    SOURCES "${shader_dir}/default.slang" "${shader_dir}/normal.slang" "${shader_dir}/unlit.slang"
-    OUTPUTS default_VSMain.vert.spv default_PSMain.frag.spv normal_VSMain.vert.spv normal_PSMain.frag.spv
-            unlit_VSMain.vert.spv unlit_PSMain.frag.spv unlit_PSMain.srgb.frag.spv)
+    SOURCES "${shader_dir}/forward.slang" "${shader_dir}/common/transform.slang"
+            "${shader_dir}/material/surface.slang" "${shader_dir}/lighting/brdf.slang"
+            "${shader_dir}/lighting/lighting.slang" "${shader_dir}/postprocess/tonemapping.slang"
+    OUTPUTS forward_VSMain.vert.spv forward_PSMain.frag.spv forward_PSMain.srgb.frag.spv)
 
 if (WIN32 AND TARGET SDL3::SDL3-shared)
     add_custom_command(TARGET spark_s08_gltf_scene POST_BUILD

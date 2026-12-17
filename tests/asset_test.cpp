@@ -21,8 +21,11 @@ TEST_CASE("External, data URI and GLB images share one decoded texture", "[asset
         REQUIRE(root);
         CHECK(data.GetWorld().count<scene::TransformComponent>() == 6);
         CHECK(data.GetWorld().count<scene::StaticMeshComponent>() == 2);
-        REQUIRE(data.GetResourceStorage().GetTextureCount() == 1);
+        REQUIRE(data.GetResourceStorage().GetTextureCount() == 2);
         CHECK(data.GetResourceStorage().GetTexture({0})->pixels == expectedPixels);
+        CHECK(data.GetResourceStorage().GetTexture({1})->pixels == expectedPixels);
+        CHECK(data.GetResourceStorage().GetTexture({0})->colorSpace == scene::TextureColorSpace::SRGB);
+        CHECK(data.GetResourceStorage().GetTexture({1})->colorSpace == scene::TextureColorSpace::Linear);
         REQUIRE(data.GetResourceStorage().GetMaterialCount() == 2);
         const auto& storage = data.GetResourceStorage();
         REQUIRE(storage.GetMeshCount() == 2);
@@ -44,6 +47,8 @@ TEST_CASE("External, data URI and GLB images share one decoded texture", "[asset
             CHECK(mesh->vertexOffset == int32_t(mesh->firstIndex));
             CHECK(mesh->firstIndex == (material->name == "Blue" ? 0 : 3));
             CHECK(material->baseColorTexture.index == 0);
+            if(material->name == "Blue")
+                CHECK(material->metallicRoughnessTexture.index == 1);
             seen |= material->name == "Blue" ? 1u : (material->name == "Red" ? 2u : 0u);
         });
         CHECK(seen == 3);
@@ -110,7 +115,7 @@ TEST_CASE("Import errors preserve existing output", "[asset]")
     CHECK_FALSE(asset::ImportGLTF(data, "models/pair.gltf"));
     CHECK(sentinel.is_alive());
     CHECK(data.GetResourceStorage().GetMeshCount() == 2);
-    CHECK(data.GetResourceStorage().GetTextureCount() == 1);
+    CHECK(data.GetResourceStorage().GetTextureCount() == 2);
     CHECK(data.GetResourceStorage().GetMaterialCount() == 2);
 }
 
@@ -189,7 +194,7 @@ TEST_CASE("Multiple imports remap resources and keep existing entities on failur
             auto material = storage.GetMaterial(binding.material);
             REQUIRE(material);
             CHECK(mesh->geometry.index == binding.mesh.index / 2);
-            CHECK(material->baseColorTexture.index == mesh->geometry.index);
+            CHECK(material->baseColorTexture.index == 2 * mesh->geometry.index);
             if(mesh->geometry.index == 1)
             {
                 ++added;
@@ -200,17 +205,17 @@ TEST_CASE("Multiple imports remap resources and keep existing entities on failur
         REQUIRE(added == 2);
         REQUIRE(m);
         CHECK(m->baseColorFactor == glm::vec4(.5f, .25f, 0, 1));
-        CHECK(m->baseColorTexture.index == 1);
-        REQUIRE(world.GetResourceStorage().GetTextureCount() == 2);
-        CHECK_FALSE(world.GetResourceStorage().GetTexture({1})->pixels.empty());
+        CHECK(m->baseColorTexture.index == 2);
+        REQUIRE(world.GetResourceStorage().GetTextureCount() == 4);
+        CHECK_FALSE(world.GetResourceStorage().GetTexture({2})->pixels.empty());
     }
-    SECTION("unused metallic channel does not open missing image")
+    SECTION("missing metallic roughness image still fails when base color maps are omitted")
     {
         replace(R"("baseColorTexture":{"index":1})", R"("baseColorFactor":[1,1,1,1])");
         replace(R"("baseColorTexture":{"index":0})", R"("baseColorFactor":[1,1,1,1])");
         files.bytes.erase("models/grid a.png");
-        REQUIRE(asset::ImportGLTF(world, "models/pair.gltf"));
-        CHECK(world.GetResourceStorage().GetTextureCount() == 1);
+        CHECK_FALSE(asset::ImportGLTF(world, "models/pair.gltf"));
+        CHECK(world.GetResourceStorage().GetTextureCount() == 2);
     }
     SECTION("failed imports leave existing resource addresses intact")
     {
@@ -254,6 +259,42 @@ TEST_CASE("Multiple imports remap resources and keep existing entities on failur
         CHECK(world.GetWorld().count<scene::TransformComponent>() == 6);
         CHECK(world.GetResourceStorage().GetMeshCount() == 2);
         CHECK(world.GetResourceStorage().GetMaterialCount() == 2);
-        CHECK(world.GetResourceStorage().GetTextureCount() == 1);
+        CHECK(world.GetResourceStorage().GetTextureCount() == 2);
     }
+}
+
+TEST_CASE("glTF imports all core texture slots and shares linear ORM image data", "[asset]")
+{
+    Files            files;
+    ScopedFileSystem scope(&files);
+    files.AddPair();
+    auto&             bytes = files.bytes.at("models/pair.gltf");
+    std::string       json(bytes.begin(), bytes.end());
+    const std::string marker = R"("name":"Blue",)";
+    const auto        at     = json.find(marker);
+    REQUIRE(at != std::string::npos);
+    json.insert(at + marker.size(),
+                R"("normalTexture":{"index":0,"scale":0.8},"occlusionTexture":{"index":0,"strength":0.4},"emissiveTexture":{"index":0},"emissiveFactor":[0.2,0.3,0.4],)");
+    bytes.assign(json.begin(), json.end());
+    scene::Scene world;
+    REQUIRE(asset::ImportGLTF(world, "models/pair.gltf"));
+    const auto& storage = world.GetResourceStorage();
+    REQUIRE(storage.GetTextureCount() == 2);
+    const auto* blue = storage.GetMaterial({0});
+    REQUIRE(blue);
+    REQUIRE(blue->name == "Blue");
+    CHECK(blue->baseColorTexture == blue->emissiveTexture);
+    CHECK(blue->normalTexture == blue->occlusionTexture);
+    CHECK(blue->occlusionTexture == blue->metallicRoughnessTexture);
+    CHECK(blue->baseColorTexture != blue->normalTexture);
+    CHECK(blue->normalScale == 0.8F);
+    CHECK(blue->occlusionStrength == 0.4F);
+    CHECK(blue->emissiveFactor == glm::vec3(0.2F, 0.3F, 0.4F));
+    auto missingUV = json;
+    for(size_t pos = 0; (pos = missingUV.find(R"(,"TEXCOORD_0":1)", pos)) != std::string::npos;)
+        missingUV.erase(pos, std::string_view(R"(,"TEXCOORD_0":1)").size());
+    bytes.assign(missingUV.begin(), missingUV.end());
+    CHECK_FALSE(asset::ImportGLTF(world, "models/pair.gltf"));
+    CHECK(storage.GetMaterial({0}) == blue);
+    CHECK(storage.GetTextureCount() == 2);
 }

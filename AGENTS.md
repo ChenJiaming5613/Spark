@@ -53,11 +53,11 @@
 
 ## 5. S08 阶段约定
 
-1. **导入。** 通过 Spark 文件系统读取选中场景的静态三角形、局部变换与 Base Color。仅解码可达的 Base Color 图片。asset::ImportGLTF 先在临时 ImportData 中构建并校验所有数据、局部引用、父子顺序及目标容量。通过后一次性写入 Scene 并返回合成根。导入错误返回空实体，保持原场景不变，不生成错误占位资源。
-2. **场景。** SceneSystem 管理多个独立 Scene 和活动指针。每个 Scene 拥有独立的 World 和一个 `ResourceStorage`，通过 `GetResourceStorage()` 访问几何、网格、材质与纹理。CreateEntity 创建空间实体，纯 ECS 对象使用 GetWorld().entity()。CloneEntity 默认递归，复制局部变换及完整的 StaticMeshComponent（MeshID 与 MaterialID）。SetParent 保留局部变换，DestroyEntity 递归销毁当前子树。
+1. **导入。** 通过 Spark 文件系统读取选中场景的静态三角形、局部变换和五类核心 PBR 贴图。按源图片和色域去重，按规范生成缺失的切线。asset::ImportGLTF 先在临时 ImportData 中构建并校验所有数据、局部引用、父子顺序及目标容量。通过后一次性写入 Scene 并返回合成根。导入错误返回空实体，保持原场景不变，不生成错误占位资源。
+2. **场景。** SceneSystem 管理多个独立 Scene 和活动指针。每个 Scene 拥有独立的 World 和一个 `ResourceStorage`，通过 `GetResourceStorage()` 访问几何、网格、材质与纹理。CreateEntity 创建空间实体，纯 ECS 对象使用 GetWorld().entity()。CloneEntity 默认递归，复制局部变换及完整的 StaticMeshComponent（MeshID 与 MaterialID）及 DirectionalLightComponent。SetParent 保留局部变换，DestroyEntity 递归销毁当前子树。
 3. **资源。** 每个可达 glTF mesh 产生一份 GeometryData，共享一组 VB/IB。每个 primitive 产生一份 MeshData，记录 GeometryID、索引范围、顶点偏移及按引用顶点计算的局部 AABB。单 primitive 直接绑定到原节点，多个 primitive 各建一个单位局部变换子实体。StaticMeshComponent 配对 MeshID 和 MaterialID，材质可引用 TextureID。每个匹配实体一次索引绘制，ECS 不感知几何提交路径。上传时统一使用线性过滤和 Repeat。缺省材质使用白色因子，缺省纹理使用全局白纹理。所有资源 ID 都是当前 Scene 内的下标。
 4. **绘制。** 首帧开始后、录制绘制前调用 RenderSystem::LoadScene，全量同步上传。成功后可显式调用 Scene::ReleaseCpuData 释放顶点、索引和像素，保留 ID、计数、范围与包围盒。切换时先加载目标再更新活动指针。RenderScene 绑定当前 World 的查询与 GPU 资源。单线程、单视图、不流式加载。
-5. **显示。** S07 显式 VertexColor。S08 使用 DamagedHelmet，默认 Unlit 计算线性纹理色、因子与顶点色的乘积，按 Opaque 输出。保留 WorldNormal 调试模式。
+5. **显示。** S07 在样例侧绘制顶点色。S08 使用 DamagedHelmet 和方向光，计算 glTF Forward PBR 与自发光。Set 0 动态绑定一条材质参数，Set 1 绑定五张材质图。每个 PBR 公式在 Shader 对应实现处标注可打开的来源链接。
 6. **文件。** 先搜索 Sample 私有目录，再搜索打包的 assets/。只通过 add_spark_assets 声明所需相对路径，根 assets/ 由用户管理，不纳入 Git。
 
 ## 6. 所有权与生命周期
@@ -85,5 +85,5 @@
 - 检查 Vulkan 创建、分配、提交、等待和其他关键操作的返回值，使用项目已有的日志和错误处理。用 RAII 管理拥有的句柄，明确移动时如何转移销毁权。
 - 按变更范围运行现有测试或最小 Sample，环境允许时执行适用的 Windows 或 Android 构建。Vulkan 运行验证优先使用 Validation Layer，重点检查创建、失败清理、提交、回收与相关的交换链行为。
 - S08 分层验收。先在无 Device 条件下测试导入、材质映射、克隆、变换与失败前后的场景一致性。再验证资源复用、提交次数、绘制计数和失败清理。最后检查 S07 原基准、S08 Headless 头盔贴图和 Android 资源打包。禁止用更新既有基准掩盖回归。
-- 使用 `tests/fixtures/asset/models/pair.gltf` 验证共享行为时显式选择场景 0。导入一次、递归克隆一次，预期一份 CPU 几何、一组 GPU VB/IB、两个 Mesh、两个材质、一张纹理、八个可绘制实体和八次索引绘制。文件默认场景为 1，单实例只产生两次绘制。
+- 使用 `tests/fixtures/asset/models/pair.gltf` 验证共享行为时显式选择场景 0。导入一次、递归克隆一次，预期一份 CPU 几何、一组 GPU VB/IB、两个 Mesh、两个材质、同一源图片的两份色域记录、八个可绘制实体和八次索引绘制。文件默认场景为 1，单实例只产生两次绘制。
 - 只修改用户确认的范围，保留无关的用户改动。交付时说明改动、实际完成的验证和仍未验证的内容。变更本文的核心约束须由用户确认。

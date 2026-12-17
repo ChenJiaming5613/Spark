@@ -263,6 +263,11 @@ bool CommandBuffer::BindGraphicsPipeline(const GraphicsPipeline& pipeline)
 
 bool CommandBuffer::BindDescriptorSet(uint32_t set, const DescriptorSet& descriptorSet)
 {
+    return BindDescriptorSet(set, descriptorSet, {});
+}
+
+bool CommandBuffer::BindDescriptorSet(uint32_t set, const DescriptorSet& descriptorSet, std::span<const uint32_t> dynamicOffsets)
+{
     if(!m_recording || !m_renderPassOpen || m_boundGraphicsPipeline == nullptr || set >= m_boundSets.size())
     {
         SPARK_LOG_ERROR("Cannot bind descriptor set {} in the current command buffer state.", set);
@@ -287,8 +292,15 @@ bool CommandBuffer::BindDescriptorSet(uint32_t set, const DescriptorSet& descrip
         }
     }
 
+    if(!descriptorSet.ValidateDynamicOffsets(dynamicOffsets))
+    {
+        SPARK_LOG_ERROR("Invalid dynamic buffer offsets for descriptor set {}.", set);
+        return Fail();
+    }
+
     const VkDescriptorSet nativeSet = descriptorSet.GetSet();
-    vkCmdBindDescriptorSets(m_cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout->GetLayout(), set, 1, &nativeSet, 0, nullptr);
+    vkCmdBindDescriptorSets(m_cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout->GetLayout(), set, 1, &nativeSet,
+                            static_cast<uint32_t>(dynamicOffsets.size()), dynamicOffsets.data());
     descriptorSet.MarkFrozen();
     m_boundSets[set] = &descriptorSet;
     return true;

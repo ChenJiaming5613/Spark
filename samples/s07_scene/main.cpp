@@ -7,6 +7,8 @@
 #include "render/render_system.h"
 #include "rhi/command_buffer.h"
 #include "rhi/device.h"
+#include "rhi/graphics_pipeline.h"
+#include "utils/file.h"
 #include "scene/scene.h"
 #include "scene/scene_components.h"
 
@@ -84,13 +86,38 @@ protected:
 
         auto projection = glm::perspectiveRH_ZO(glm::radians(50.f), float(extent.width) / float(extent.height), 0.1f, 100.f);
         projection[1][1] *= -1.f;
-        const render::RenderView view{projection * glm::lookAtRH(glm::vec3(0, 2.4f, 10), glm::vec3(0), glm::vec3(0, 1, 0)),
-                                      render::ShadingMode::VertexColor};
-
-        auto cmd = device.AllocateCommandBuffer();
-        if(!cmd || !cmd->BeginRenderPass(pass))
+        const auto viewProjection = projection * glm::lookAtRH(glm::vec3(0, 2.4f, 10), glm::vec3(0), glm::vec3(0, 1, 0));
+        const auto                      slot  = device.GetFrameId() % m_frames.size();
+        const auto&                     frame = m_frames[slot];
+        const rhi::GraphicsPipelineDesc desc{
+            .vertexSpirv      = m_vertex,
+            .fragmentSpirv    = m_fragment,
+            .vertexEntry      = "VSMain",
+            .fragmentEntry    = "PSMain",
+            .topology         = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,
+            .cullMode         = VK_CULL_MODE_NONE,
+            .depthTestEnable  = true,
+            .depthWriteEnable = true,
+            .vertexBindings   = std::span{&kBinding, 1},
+            .vertexAttributes = kAttributes,
+            .pipelineLayout   = m_layout,
+        };
+        const auto pipeline = device.RequestGraphicsPipeline(pass, desc);
+        auto       cmd      = device.AllocateCommandBuffer();
+        if(!pipeline || !frame.camera->WriteHostData(0, std::as_bytes(std::span{&viewProjection, 1})) || !cmd
+           || !cmd->BeginRenderPass(pass))
             return false;
-        const bool recorded = m_renderSystem.Render(*cmd, pass, view);
+        bool recorded = cmd->BindGraphicsPipeline(*pipeline) && cmd->SetViewportAndScissor(pass.renderArea)
+                        && cmd->BindDescriptorSet(0, *frame.set) && cmd->BindVertexBuffer(0, m_geometry->GetVertexBuffer(), 0)
+                        && cmd->BindIndexBuffer(m_geometry->GetIndexBuffer(), 0, m_geometry->GetIndexType());
+        for(auto entity : m_cubes)
+        {
+            const auto& matrix = entity.get<scene::WorldTransformComponent>().matrix;
+            const auto* mesh   = m_scene.GetResourceStorage().GetMesh(entity.get<scene::StaticMeshComponent>().mesh);
+            recorded = recorded && mesh
+                       && cmd->PushConstants(VK_SHADER_STAGE_VERTEX_BIT, 0, std::as_bytes(std::span{&matrix, 1}))
+                       && cmd->DrawIndexed(mesh->indexCount, 1, mesh->firstIndex, mesh->vertexOffset, 0);
+        }
         cmd->EndRenderPass();
         return recorded && device.Submit(cmd);
     }
@@ -101,6 +128,25 @@ private:
         m_initializedDevice = &device;
         if(!m_renderSystem.Init(device))
             return false;
+        constexpr VkDescriptorSetLayoutBinding cameraBinding{0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1,
+                                                             VK_SHADER_STAGE_VERTEX_BIT, nullptr};
+        constexpr VkPushConstantRange          modelRange{VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(glm::mat4)};
+        const auto* cameraLayout = device.RequestDescriptorSetLayout(std::span{&cameraBinding, 1});
+        if(!cameraLayout || !utils::ReadFile("shaders/default_VSMain.vert.spv", m_vertex)
+           || !utils::ReadFile("shaders/default_PSMain.frag.spv", m_fragment))
+            return false;
+        m_layout = device.RequestPipelineLayout(std::span{&cameraLayout, 1}, std::span{&modelRange, 1});
+        if(!m_layout)
+            return false;
+        m_frames.resize(device.GetFrameContextCount());
+        for(auto& frame : m_frames)
+        {
+            frame.camera =
+                device.CreateBuffer({sizeof(glm::mat4), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, rhi::BufferMemoryType::HostVisible});
+            frame.set = device.AllocateDescriptorSet(*cameraLayout);
+            if(!frame.camera || !frame.set || !frame.set->WriteUniformBuffer(0, *frame.camera, 0, sizeof(glm::mat4)))
+                return false;
+        }
         auto&      storage  = m_scene.GetResourceStorage();
         auto       data     = MakeCube();
         const auto count    = static_cast<uint32_t>(data.indices.size());
@@ -121,9 +167,25 @@ private:
             node.get_mut<scene::TransformComponent>().translation.x = 2.35f * (static_cast<float>(i) - 1.f);
             node.set(scene::StaticMeshComponent{cube});
         }
-        return m_renderSystem.LoadScene(m_scene);
+        const auto* source = storage.GetGeometry(geometry);
+        m_geometry         = m_renderSystem.CreateGeometry({source->vertices, source->indices});
+        return bool(m_geometry);
     }
 
+    static constexpr VkVertexInputBindingDescription   kBinding{0, sizeof(scene::Vertex), VK_VERTEX_INPUT_RATE_VERTEX};
+    static constexpr VkVertexInputAttributeDescription kAttributes[]{
+        {0, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(scene::Vertex, position)},
+        {1, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(scene::Vertex, color)},
+    };
+    struct Frame
+    {
+        rhi::BufferHandle        camera;
+        rhi::DescriptorSetHandle set;
+    };
+    const rhi::PipelineLayout*   m_layout = nullptr;
+    std::vector<uint32_t>        m_vertex, m_fragment;
+    std::vector<Frame>           m_frames;
+    render::GeometryGpuHandle    m_geometry;
     rhi::Device*                 m_initializedDevice = nullptr;
     scene::Scene                 m_scene;
     render::RenderSystem         m_renderSystem;

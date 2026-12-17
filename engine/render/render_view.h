@@ -5,17 +5,10 @@
 
 namespace spark::render {
 
-enum class ShadingMode : uint8_t
-{
-    Unlit,
-    VertexColor,
-    WorldNormal
-};
-
 struct RenderView
 {
-    glm::mat4   viewProjection{1.f};
-    ShadingMode shadingMode = ShadingMode::Unlit;
+    glm::mat4 viewProjection{1.F};
+    glm::vec3 cameraPosition{0.F};
+    float     exposure = 1.F;
 };
-
 }  // namespace spark::render

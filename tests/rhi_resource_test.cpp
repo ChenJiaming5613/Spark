@@ -347,8 +347,7 @@ TEST_CASE("RHI image and sampler requests reject invalid descriptions", "[rhi][r
 
     samplerInfo = {};
     REQUIRE(device.CreateSampler(samplerInfo));
-    REQUIRE(device.CreateSampler({VK_FILTER_LINEAR, VK_FILTER_LINEAR, VK_SAMPLER_ADDRESS_MODE_REPEAT,
-                                  VK_SAMPLER_ADDRESS_MODE_REPEAT}));
+    REQUIRE(device.CreateSampler({VK_FILTER_LINEAR, VK_FILTER_LINEAR, VK_SAMPLER_ADDRESS_MODE_REPEAT, VK_SAMPLER_ADDRESS_MODE_REPEAT}));
 }
 
 TEST_CASE("RHI image creation follows requested usage features", "[rhi][resource]")
@@ -2314,3 +2313,65 @@ TEST_CASE("RHI graphics pipelines distinguish depth state", "[rhi][resource][pip
 }
 
 }  // namespace
+
+TEST_CASE("Dynamic storage descriptor bindings validate aligned windows and array elements", "[rhi][resource]")
+{
+    MultipleSetFrame f;
+    f.Begin();
+    constexpr VkDescriptorSetLayoutBinding dynamic{3, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC, 2,
+                                                   VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
+    const auto*                            layout = f.device.RequestDescriptorSetLayout(std::span{&dynamic, 1});
+    REQUIRE(layout);
+    auto& limits = const_cast<VkPhysicalDeviceLimits&>(f.context->GetPhysicalDeviceProperties().limits);
+    {
+        const ScopedDescriptorLimit reduced(limits.maxDescriptorSetStorageBuffersDynamic, 1);
+        CHECK_FALSE(f.device.RequestPipelineLayout(std::array{layout}));
+    }
+    const auto* pipelineLayout = f.device.RequestPipelineLayout(std::array{layout});
+    REQUIRE(pipelineLayout);
+    REQUIRE(ReadShader("triangle_VSMain.vert.spv", f.vertex));
+    REQUIRE(ReadShader("triangle_PSMain.frag.spv", f.fragment));
+    const auto pipeline = f.RequestPipeline(pipelineLayout);
+    REQUIRE(pipeline);
+    std::vector<DescriptorSetHandle> pooled;
+    for(int i = 0; i < 32; ++i)
+    {
+        pooled.push_back(f.device.AllocateDescriptorSet(*layout));
+        REQUIRE(pooled.back());
+    }
+    auto&      set       = *pooled.back();
+    const auto alignment = f.device.GetMinStorageBufferOffsetAlignment();
+    const auto stride    = (48 + alignment - 1) / alignment * alignment;
+    REQUIRE(stride <= UINT32_MAX / 2);
+    const std::vector<std::byte> bytes(size_t(stride * 2 + 48));
+    const auto&                  buffer = f.MakeBuffer(VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, bytes);
+    CHECK_FALSE(set.WriteStorageBuffer(3, buffer, 0, 48));
+    CHECK_FALSE(set.WriteDynamicStorageBuffer(3, buffer, 0, VK_WHOLE_SIZE));
+    REQUIRE(set.WriteDynamicStorageBuffer(3, buffer, stride, 48, 1));
+    const std::array valid{uint32_t(stride * 2), uint32_t(stride)};
+    SECTION("unwritten element")
+    {
+        auto cmd = f.BeginDraw(*pipeline);
+        CHECK_FALSE(cmd->BindDescriptorSet(0, set, valid));
+    }
+    SECTION("count and range")
+    {
+        REQUIRE(set.WriteDynamicStorageBuffer(3, buffer, 0, 48));
+        auto missing = f.BeginDraw(*pipeline);
+        CHECK_FALSE(missing->BindDescriptorSet(0, set));
+        auto             overflow = f.BeginDraw(*pipeline);
+        const std::array wrongOrder{valid[1], valid[0]};
+        CHECK_FALSE(overflow->BindDescriptorSet(0, set, wrongOrder));
+        if(alignment > 1)
+        {
+            auto             misaligned = f.BeginDraw(*pipeline);
+            const std::array offsets{1u, 0u};
+            CHECK_FALSE(misaligned->BindDescriptorSet(0, set, offsets));
+        }
+        auto cmd = f.BeginDraw(*pipeline);
+        REQUIRE(cmd->BindDescriptorSet(0, set, valid));
+        REQUIRE(cmd->BindDescriptorSet(0, set, std::array{0u, 0u}));
+        CHECK_FALSE(set.WriteDynamicStorageBuffer(3, buffer, 0, 48));
+        cmd->EndRenderPass();
+    }
+}

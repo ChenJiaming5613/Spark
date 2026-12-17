@@ -1,8 +1,10 @@
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <utility>
 
 #include "render_test_fixture.h"
+#include "rhi/graphics_pipeline.h"
 #include "asset/gltf_importer.h"
 #include "asset_test_files.h"
 #include "scene/scene_system.h"
@@ -29,6 +31,7 @@ struct DrawTrace
         , previousIndex(std::exchange(vkCmdBindIndexBuffer, RecordIndex))
         , previousPush(std::exchange(vkCmdPushConstants, RecordModel))
         , previousSet(std::exchange(vkCmdBindDescriptorSets, RecordSet))
+        , previousUpdate(std::exchange(vkUpdateDescriptorSets, RecordUpdate))
     {
         active = this;
     }
@@ -40,6 +43,7 @@ struct DrawTrace
         vkCmdBindIndexBuffer    = previousIndex;
         vkCmdPushConstants      = previousPush;
         vkCmdBindDescriptorSets = previousSet;
+        vkUpdateDescriptorSets  = previousUpdate;
         active                  = nullptr;
     }
 
@@ -81,9 +85,31 @@ struct DrawTrace
                                                 const uint32_t*        offsets)
     {
         if(first == 0 && count == 1)
+        {
             active->cameraSets.push_back(sets[0]);
+            active->materialOffsets.push_back(dynamicCount == 1 ? offsets[0] : UINT32_MAX);
+        }
         active->previousSet(cmd, point, layout, first, count, sets, dynamicCount, offsets);
     }
+
+    static VKAPI_ATTR void VKAPI_CALL RecordUpdate(VkDevice                    device,
+                                                   uint32_t                    count,
+                                                   const VkWriteDescriptorSet* writes,
+                                                   uint32_t                    copyCount,
+                                                   const VkCopyDescriptorSet*  copies)
+    {
+        for(uint32_t i = 0; i < count; ++i)
+            if(writes[i].descriptorType == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC)
+                active->materialRanges.push_back({writes[i].dstSet, writes[i].dstBinding, writes[i].pBufferInfo[0]});
+        active->previousUpdate(device, count, writes, copyCount, copies);
+    }
+
+    struct MaterialRange
+    {
+        VkDescriptorSet        set;
+        uint32_t               binding;
+        VkDescriptorBufferInfo buffer;
+    };
 
     static inline DrawTrace*     active = nullptr;
     PFN_vkCmdDrawIndexed         previousDraw;
@@ -96,6 +122,9 @@ struct DrawTrace
     glm::mat4                    model{1.f};
     std::vector<Draw>            draws;
     std::vector<VkDescriptorSet> cameraSets;
+    std::vector<uint32_t>        materialOffsets;
+    PFN_vkUpdateDescriptorSets   previousUpdate;
+    std::vector<MaterialRange>   materialRanges;
 };
 
 struct FailUploadSubmit
@@ -203,6 +232,7 @@ TEST_CASE("RenderSystem records the scene query directly with frame-local descri
     CHECK(translated == 1);
 
     fixture.BeginFrame();
+    trace.cameraSets.clear();
     REQUIRE(fixture.renderSystem.LoadScene(fixture.scene));
     fixture.scene.CreateEntity(second).set(scene::StaticMeshComponent{multi});
     fixture.scene.CreateEntity(second).set(scene::StaticMeshComponent{other});
@@ -241,10 +271,10 @@ TEST_CASE("RenderSystem records the scene query directly with frame-local descri
         CHECK(multiDraws[1].offset == -1);
     }
     const auto slots = fixture.device.GetFrameContextCount();
-    REQUIRE(trace.cameraSets.size() > slots);
-    CHECK(trace.cameraSets[0] != trace.cameraSets[1]);
-    for(size_t i = slots; i < trace.cameraSets.size(); ++i)
-        CHECK(trace.cameraSets[i] == trace.cameraSets[i % slots]);
+    REQUIRE(trace.cameraSets.size() == (2 * slots + 1) * 6);
+    CHECK(trace.cameraSets[0] != trace.cameraSets[6]);
+    for(size_t i = 0; i < trace.cameraSets.size(); ++i)
+        CHECK(trace.cameraSets[i] == trace.cameraSets[(i / 6 % slots) * 6]);
 }
 
 TEST_CASE("RenderSystem rejects invalid matching components before frame submission", "[renderer][vulkan]")
@@ -286,14 +316,17 @@ TEST_CASE("RenderSystem initialization and upload failures leave teardown safe",
     test::RenderFixture fixture;
     SECTION("initialization can be retried")
     {
+        REQUIRE(fixture.renderSystem.Init(fixture.device));
+        fixture.BeginFrame();
+        fixture.AddTriangle();
         fixture.files.missing = true;
-        CHECK_FALSE(fixture.renderSystem.Init(fixture.device));
+        CHECK_FALSE(fixture.renderSystem.LoadScene(fixture.scene));
         fixture.files.missing = false;
         {
             FailPipelineLayout fail;
-            CHECK_FALSE(fixture.renderSystem.Init(fixture.device));
+            CHECK_FALSE(fixture.renderSystem.LoadScene(fixture.scene));
         }
-        REQUIRE(fixture.renderSystem.Init(fixture.device));
+        REQUIRE(fixture.renderSystem.LoadScene(fixture.scene));
     }
     SECTION("queued upload failure ends the frame without flushing residual work")
     {
@@ -321,7 +354,7 @@ TEST_CASE("RenderSystem initialization and upload failures leave teardown safe",
     }
 }
 
-TEST_CASE("Two imported trees share one GPU geometry across shading modes", "[renderer][asset][vulkan]")
+TEST_CASE("Two imported trees share one GPU geometry across frame slots", "[renderer][asset][vulkan]")
 {
     scene::SceneSystem  system;
     auto*               s = system.CreateScene();
@@ -358,9 +391,7 @@ TEST_CASE("Two imported trees share one GPU geometry across shading modes", "[re
         trace.draws.clear();
         auto               cmd = fixture.BeginDraw();
         render::RenderView view{};
-        if(frame == 1)
-            view.shadingMode = render::ShadingMode::WorldNormal;
-        auto recorded = fixture.renderSystem.Render(*cmd, fixture.pass, view);
+        auto               recorded = fixture.renderSystem.Render(*cmd, fixture.pass, view);
         cmd->EndRenderPass();
         REQUIRE(recorded);
         fixture.Finish(cmd);
@@ -431,56 +462,47 @@ TEST_CASE("Resource preparation submits and waits once per nonempty batch", "[re
     fixture.AddTriangle();
     REQUIRE(fixture.renderSystem.LoadScene(fixture.scene));
     REQUIRE(fixture.renderSystem.LoadScene(fixture.scene));
-    // A single geometry batch plus the one-time global fallback texture.
-    CHECK(trace.submits == 2);
-    CHECK(trace.waits == 2);
+    // Geometry batch, two one-time fallback textures, and one material buffer.
+    CHECK(trace.submits == 4);
+    CHECK(trace.waits == 4);
     REQUIRE(fixture.renderSystem.UnloadScene());
     fixture.AddTriangle();
     REQUIRE(fixture.renderSystem.LoadScene(fixture.scene));
-    CHECK(trace.submits == 3);
-    CHECK(trace.waits == 3);
+    CHECK(trace.submits == 6);
+    CHECK(trace.waits == 6);
 }
 
-TEST_CASE("World normals survive mirrors and nonuniform scale in the actual fragment output", "[renderer][vulkan]")
+TEST_CASE("PBR uses transformed normals and inherited directional light orientation", "[renderer][vulkan]")
 {
-    test::RenderFixture fixture;
-    REQUIRE(fixture.renderSystem.Init(fixture.device));
-    auto node = fixture.scene.CreateEntity();
-    REQUIRE(node);
-    auto check = [&](glm::vec3 normal, glm::vec3 scale, glm::vec3 expected) {
-        fixture.BeginFrame();
-        REQUIRE(fixture.renderSystem.UnloadScene());
-        scene::GeometryData data{"normal", {fixture.vertices.begin(), fixture.vertices.end()}, {0, 1, 2}, {}};
-        for(auto& v : data.vertices)
-            v.normal = glm::normalize(normal);
-        const auto id = fixture.resourceStorage.AddMesh({"normal", fixture.resourceStorage.AddGeometry(std::move(data)), 0, 3});
-        REQUIRE(id.IsValid());
-        REQUIRE(fixture.renderSystem.LoadScene(fixture.scene));
-        node.set(scene::StaticMeshComponent{id});
-        node.get_mut<scene::TransformComponent>().scale = scale;
-        fixture.scene.UpdateTransforms();
-        auto               cmd = fixture.BeginDraw();
-        render::RenderView view{};
-        view.shadingMode = render::ShadingMode::WorldNormal;
-        const auto ok    = fixture.renderSystem.Render(*cmd, fixture.pass, view);
+    test::RenderFixture f;
+    REQUIRE(f.renderSystem.Init(f.device));
+    const auto mesh     = f.AddTriangle();
+    const auto material = f.resourceStorage.AddMaterial({.metallicFactor = 0.F});
+    auto       node     = f.scene.CreateEntity();
+    node.set(scene::StaticMeshComponent{mesh, material});
+    auto pivot = f.scene.CreateEntity();
+    auto light = f.scene.CreateEntity(pivot);
+    light.set(scene::DirectionalLightComponent{});
+    auto capture = [&](glm::vec3 scale, glm::quat rotation) {
+        f.BeginFrame();
+        REQUIRE(f.renderSystem.LoadScene(f.scene));
+        node.get_mut<scene::TransformComponent>().scale     = scale;
+        pivot.get_mut<scene::TransformComponent>().rotation = rotation;
+        f.scene.UpdateTransforms();
+        auto cmd = f.BeginDraw();
+        REQUIRE(f.renderSystem.Render(*cmd, f.pass, {.cameraPosition = {0, 10, 0}}));
         cmd->EndRenderPass();
-        REQUIRE(ok);
-        REQUIRE(fixture.device.Submit(cmd));
+        REQUIRE(f.device.Submit(cmd));
         rhi::CapturedFrame frame;
-        REQUIRE(fixture.device.EndOffscreenFrame(&frame));
-        REQUIRE(frame.format == VK_FORMAT_R8G8B8A8_UNORM);
-        const size_t center = frame.height / 2 * frame.rowPitch + frame.width / 2 * 4;
-        REQUIRE(frame.bytes.size() >= center + 4);
-        for(int i = 0; i < 3; ++i)
-        {
-            const float color = (0.5f + 0.5f * expected[i]) * 255.f;
-            CHECK(std::abs(float(std::to_integer<uint8_t>(frame.bytes[center + i])) - color) <= 1.f);
-        }
+        REQUIRE(f.device.EndOffscreenFrame(&frame));
+        return std::to_integer<int>(frame.bytes.at(frame.height / 2 * frame.rowPitch + frame.width / 2 * 4));
     };
-    check({0, 0, 1}, {1, 1, 1}, {0, 0, 1});
-    check({1, 0, 0}, {-1, 1, 1}, {-1, 0, 0});
-    check({1, 1, 0}, {2, 1, 1}, glm::normalize(glm::vec3(0.5f, 1, 0)));
-    check({1, 0, 0}, {1, 1, 0}, {0, 1, 0});
+    const auto toward = glm::angleAxis(-glm::half_pi<float>(), glm::vec3(1, 0, 0));
+    const auto away   = glm::conjugate(toward);
+    const int  lit    = capture({1, 1, 1}, toward);
+    CHECK(lit > 20);
+    CHECK(capture({-1, 2, 1}, toward) == lit);
+    CHECK(capture({1, 1, 1}, away) == 0);
 }
 
 TEST_CASE("Loading checks CPU data before switching GPU worlds", "[renderer][vulkan]")
@@ -504,7 +526,7 @@ TEST_CASE("Loading checks CPU data before switching GPU worlds", "[renderer][vul
     CHECK_FALSE(f.renderSystem.GetLoadedScene());
 }
 
-TEST_CASE("Unlit multiplies linear factor and vertex color per instance before display encoding", "[renderer][vulkan]")
+TEST_CASE("Dynamic material ranges select per-draw emissive factors before display encoding", "[renderer][vulkan]")
 {
     VkFormat format = VK_FORMAT_R8G8B8A8_UNORM;
     SECTION("shader encodes UNORM backbuffer") {}
@@ -515,9 +537,8 @@ TEST_CASE("Unlit multiplies linear factor and vertex color per instance before d
     test::RenderFixture f(format);
     REQUIRE(f.renderSystem.Init(f.device));
     f.BeginFrame();
-    auto                tex   = f.resourceStorage.AddTexture({"red", 1, 1, {128, 0, 0, 255}});
-    auto                left  = f.resourceStorage.AddMaterial({"red", glm::vec4(.5f), tex});
-    auto                right = f.resourceStorage.AddMaterial({"green", {0, .5f, 0, 1}, {}});
+    auto                left  = f.resourceStorage.AddMaterial({.name = "red", .emissiveFactor = {.25F, 0.F, 0.F}});
+    auto                right = f.resourceStorage.AddMaterial({.name = "green", .emissiveFactor = {0.F, .25F, 0.F}});
     scene::GeometryData data;
     data.vertices.assign(f.vertices.begin(), f.vertices.end());
     for(auto& v : data.vertices)
@@ -528,6 +549,7 @@ TEST_CASE("Unlit multiplies linear factor and vertex color per instance before d
     auto a = f.scene.CreateEntity();
     a.set(scene::StaticMeshComponent{id, left});
     a.get_mut<scene::TransformComponent>().translation.x = -.5f;
+    DrawTrace trace;
     REQUIRE(f.renderSystem.LoadScene(f.scene));
     f.scene.ReleaseCpuData();
     auto b = f.scene.CloneEntity(a);
@@ -535,6 +557,9 @@ TEST_CASE("Unlit multiplies linear factor and vertex color per instance before d
     b.get_mut<scene::TransformComponent>().translation.x = .5f;
     b.set(scene::StaticMeshComponent{id, right});
     CHECK(a.get<scene::StaticMeshComponent>().material == left);
+    auto c = f.scene.CloneEntity(a);
+    REQUIRE(c);
+    c.get_mut<scene::TransformComponent>().translation.x = 2.F;
     f.scene.UpdateTransforms();
     auto cmd = f.BeginDraw();
     REQUIRE(f.renderSystem.Render(*cmd, f.pass, {}));
@@ -545,8 +570,25 @@ TEST_CASE("Unlit multiplies linear factor and vertex color per instance before d
     auto sample = [&](size_t x, size_t c) {
         return int(std::to_integer<uint8_t>(frame.bytes.at(frame.height / 2 * frame.rowPitch + x * 4 + c)));
     };
-    // sRGB(0.25 * linear(128/255)) ~= 66/255, sRGB(0.25) ~= 137/255.
-    CHECK(std::abs(sample(frame.width / 4, 0) - 66) <= 1);
+    REQUIRE(trace.cameraSets.size() == 3);
+    REQUIRE(trace.draws.size() == 3);
+    REQUIRE(trace.materialOffsets.size() == 3);
+    REQUIRE(trace.materialRanges.size() == f.device.GetFrameContextCount());
+    const auto selectedSet = trace.cameraSets.front();
+    const auto selectedRange =
+        std::ranges::find_if(trace.materialRanges, [=](const auto& range) { return range.set == selectedSet; });
+    REQUIRE(selectedRange != trace.materialRanges.end());
+    CHECK(selectedRange->binding == 2);
+    CHECK(selectedRange->buffer.offset == 0);
+    CHECK(selectedRange->buffer.range == 48);
+    const auto alignment = f.device.GetMinStorageBufferOffsetAlignment();
+    const auto stride    = (48 + alignment - 1) / alignment * alignment;
+    for(size_t i = 0; i < trace.draws.size(); ++i)
+    {
+        CHECK(trace.cameraSets[i] == selectedSet);
+        CHECK(trace.materialOffsets[i] == (trace.draws[i].model[3].x == .5F ? uint32_t(stride) : 0u));
+    }
+    CHECK(std::abs(sample(frame.width / 4, 0) - 137) <= 1);
     CHECK(sample(frame.width / 4, 1) == 0);
     CHECK(sample(3 * frame.width / 4, 0) == 0);
     CHECK(std::abs(sample(3 * frame.width / 4, 1) - 137) <= 1);
@@ -562,4 +604,93 @@ TEST_CASE("Failed texture upload cannot publish a partial scene", "[renderer][vu
     FailUploadWait fail;
     CHECK_FALSE(f.renderSystem.LoadScene(f.scene));
     CHECK_FALSE(f.renderSystem.GetLoadedScene());
+}
+
+TEST_CASE("Production PBR shader matches glTF BRDF and neutral tone mapping reference values", "[renderer][vulkan]")
+{
+    test::RenderFixture f;
+    f.BeginFrame();
+    const auto read = [](const char* name) {
+        std::ifstream stream(std::string(SPARK_TEST_ARRAY_SHADER_DIR) + name, std::ios::binary | std::ios::ate);
+        REQUIRE(stream);
+        const auto size = static_cast<size_t>(stream.tellg());
+        REQUIRE(size % sizeof(uint32_t) == 0);
+        std::vector<uint32_t> words(size / sizeof(uint32_t));
+        stream.seekg(0);
+        REQUIRE(stream.read(reinterpret_cast<char*>(words.data()), size));
+        return words;
+    };
+    const auto  vs     = read("pbr_probe_VSMain.vert.spv");
+    const auto  ps     = read("pbr_probe_PSMain.frag.spv");
+    const auto* layout = f.device.RequestPipelineLayout({});
+    REQUIRE(layout);
+    constexpr VkVertexInputBindingDescription   binding{0, sizeof(glm::vec2), VK_VERTEX_INPUT_RATE_VERTEX};
+    constexpr VkVertexInputAttributeDescription attribute{0, 0, VK_FORMAT_R32G32_SFLOAT, 0};
+    const auto pipeline = f.device.RequestGraphicsPipeline(f.pass, {.vertexSpirv      = vs,
+                                                                    .fragmentSpirv    = ps,
+                                                                    .vertexEntry      = "VSMain",
+                                                                    .fragmentEntry    = "PSMain",
+                                                                    .cullMode         = VK_CULL_MODE_NONE,
+                                                                    .vertexBindings   = std::span{&binding, 1},
+                                                                    .vertexAttributes = std::span{&attribute, 1},
+                                                                    .pipelineLayout   = layout});
+    REQUIRE(pipeline);
+    constexpr std::array vertices{glm::vec2(-1, -1), glm::vec2(3, -1), glm::vec2(-1, 3)};
+    const auto           vertexBuffer =
+        f.device.CreateBuffer({sizeof(vertices), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, rhi::BufferMemoryType::HostVisible});
+    REQUIRE(vertexBuffer);
+    REQUIRE(vertexBuffer->WriteHostData(0, std::as_bytes(std::span{vertices})));
+    auto cmd = f.BeginDraw();
+    REQUIRE(cmd->BindGraphicsPipeline(*pipeline));
+    REQUIRE(cmd->SetViewportAndScissor(f.pass.renderArea));
+    REQUIRE(cmd->BindVertexBuffer(0, *vertexBuffer, 0));
+    REQUIRE(cmd->Draw(3));
+    cmd->EndRenderPass();
+    REQUIRE(f.device.Submit(cmd));
+    rhi::CapturedFrame frame;
+    REQUIRE(f.device.EndOffscreenFrame(&frame));
+    const auto sample = [&](size_t column) {
+        const size_t offset    = frame.rowPitch * (frame.height / 2) + (column * 4 + 2) * 4;
+        const auto   component = [&](size_t c) { return std::to_integer<uint32_t>(frame.bytes.at(offset + c)); };
+        return double((component(0) << 16) | (component(1) << 8) | component(2)) / 16777215.0;
+    };
+    constexpr std::array expected{0.24764509,  0.12541410, 0.06429860, 0.15565353,  0.07862254,  0.04010705,
+                                  0.06366198,  0.03183099, 0.01591549, 0.917662935, 0.976393443, 0.315417875,
+                                  0.239151463, 0.075625,   0.025625,   0.005625};
+    REQUIRE(frame.width >= expected.size() * 4);
+    for(size_t i = 0; i < expected.size(); ++i)
+    {
+        CAPTURE(i);
+        CHECK(std::abs(sample(i) - expected[i]) <= 1e-5);
+    }
+}
+
+TEST_CASE("Forward PBR checks directional light capacity before recording draws", "[renderer][vulkan]")
+{
+    test::RenderFixture f;
+    REQUIRE(f.renderSystem.Init(f.device));
+    const auto mesh = f.AddTriangle();
+    f.scene.CreateEntity().set(scene::StaticMeshComponent{mesh});
+    uint32_t count = 16;
+    SECTION("one light")
+    {
+        count = 1;
+    }
+    SECTION("maximum count") {}
+    SECTION("over capacity")
+    {
+        count = 17;
+    }
+    for(uint32_t i = 0; i < count; ++i)
+        f.scene.CreateEntity().set(scene::DirectionalLightComponent{});
+    f.scene.UpdateTransforms();
+    f.BeginFrame();
+    REQUIRE(f.renderSystem.LoadScene(f.scene));
+    DrawTrace trace;
+    auto      cmd = f.BeginDraw();
+    CHECK(f.renderSystem.Render(*cmd, f.pass, {}) == (count <= 16));
+    cmd->EndRenderPass();
+    CHECK(trace.draws.size() == (count <= 16 ? 1 : 0));
+    if(count <= 16)
+        f.Finish(cmd);
 }

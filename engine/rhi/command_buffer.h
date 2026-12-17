@@ -49,6 +49,7 @@ public:
 
     bool BindGraphicsPipeline(const GraphicsPipeline& pipeline);
     bool BindDescriptorSet(uint32_t set, const DescriptorSet& descriptorSet);
+    bool BindDescriptorSet(uint32_t set, const DescriptorSet& descriptorSet, std::span<const uint32_t> dynamicOffsets);
     bool BindVertexBuffer(uint32_t binding, const Buffer& buffer, VkDeviceSize offset);
     bool BindIndexBuffer(const Buffer& buffer, VkDeviceSize offset, VkIndexType indexType);
 

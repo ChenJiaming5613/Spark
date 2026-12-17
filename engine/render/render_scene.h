@@ -13,10 +13,44 @@ struct MeshGpu
     int32_t  vertexOffset;
 };
 
-struct MaterialGpu
+inline constexpr uint32_t MaxDirectionalLights = 16;
+
+struct alignas(16) MaterialGpu
 {
-    glm::vec4                baseColorFactor{1.f};
-    rhi::DescriptorSetHandle set;
+    glm::vec4 baseColorFactor;
+    glm::vec3 emissiveFactor;
+    float     metallicFactor;
+    float     roughnessFactor;
+    float     normalScale;
+    float     occlusionStrength;
+    uint32_t  flags;
+};
+
+struct alignas(16) ViewUniform
+{
+    glm::mat4 viewProjection;
+    glm::vec4 cameraPosition;
+    uint32_t  directionalLightCount;
+    float     exposure;
+    uint32_t  padding[2]{};
+};
+
+struct alignas(16) DirectionalLightGpu
+{
+    glm::vec4 direction;
+    glm::vec4 radiance;
+};
+
+static_assert(sizeof(MaterialGpu) == 48 && offsetof(MaterialGpu, emissiveFactor) == 16
+              && offsetof(MaterialGpu, metallicFactor) == 28 && offsetof(MaterialGpu, flags) == 44);
+static_assert(sizeof(ViewUniform) == 96 && offsetof(ViewUniform, cameraPosition) == 64
+              && offsetof(ViewUniform, directionalLightCount) == 80 && offsetof(ViewUniform, exposure) == 84);
+static_assert(sizeof(DirectionalLightGpu) == 32 && offsetof(DirectionalLightGpu, radiance) == 16);
+
+struct MaterialBinding
+{
+    uint32_t                 dynamicOffset;
+    rhi::DescriptorSetHandle textureSet;
 };
 
 // Borrow the world only while its GPU resources are loaded.
@@ -28,11 +62,14 @@ public:
     explicit RenderScene(scene::Scene& source);
 
 private:
-    scene::Scene&                                                                        m_scene;
-    std::vector<GeometryGpuHandle>                                                       m_geometries;
-    std::vector<MeshGpu>                                                                 m_meshes;
-    std::vector<rhi::ImageHandle>                                                        m_textures;
-    std::vector<MaterialGpu>                                                             m_materials;
-    flecs::query<const scene::WorldTransformComponent, const scene::StaticMeshComponent> m_meshQuery;
+    scene::Scene&                         m_scene;
+    std::vector<GeometryGpuHandle>        m_geometries;
+    std::vector<MeshGpu>                  m_meshes;
+    std::vector<rhi::ImageHandle>         m_textures;
+    rhi::BufferHandle                     m_materialBuffer;
+    std::vector<MaterialBinding>          m_materials;  // Last entry is the default material.
+    std::vector<rhi::DescriptorSetHandle> m_viewSets;
+    flecs::query<const scene::WorldTransformComponent, const scene::StaticMeshComponent>       m_meshQuery;
+    flecs::query<const scene::WorldTransformComponent, const scene::DirectionalLightComponent> m_lightQuery;
 };
 }  // namespace spark::render

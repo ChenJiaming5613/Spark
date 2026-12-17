@@ -2,6 +2,8 @@
 #include "base/log.h"
 
 #include "scene/scene_components.h"
+#include <mikktspace.h>
+#include <numeric>
 #include "utils/file.h"
 
 #define STBI_ONLY_PNG
@@ -319,6 +321,70 @@ bool ReadElements(cgltf_accessor a, F write)
     return true;
 }
 
+// MikkTSpace writes per corner. Expand before generation to preserve UV seams and handedness.
+bool GenerateTangents(std::vector<scene::Vertex>& vertices, std::vector<uint32_t>& indices)
+{
+    if(indices.size() > INT_MAX)
+        return false;
+    std::vector<scene::Vertex> corners;
+    corners.reserve(indices.size());
+    for(auto index : indices)
+        corners.push_back(vertices[index]);
+    // Callback closures are stateless and use the same contiguous corner representation.
+    const SMikkTSpaceInterface callbacks{
+        .m_getNumFaces =
+            [](const SMikkTSpaceContext* c) {
+                return int(static_cast<std::vector<scene::Vertex>*>(c->m_pUserData)->size() / 3);
+            },
+        .m_getNumVerticesOfFace = [](const SMikkTSpaceContext*, int) { return 3; },
+        .m_getPosition =
+            [](const SMikkTSpaceContext* c, float* out, int f, int v) {
+                const auto& p = (*static_cast<std::vector<scene::Vertex>*>(c->m_pUserData))[size_t(f) * 3 + size_t(v)].position;
+                out[0] = p.x;
+                out[1] = p.y;
+                out[2] = p.z;
+            },
+        .m_getNormal =
+            [](const SMikkTSpaceContext* c, float* out, int f, int v) {
+                const auto& n = (*static_cast<std::vector<scene::Vertex>*>(c->m_pUserData))[size_t(f) * 3 + size_t(v)].normal;
+                out[0] = n.x;
+                out[1] = n.y;
+                out[2] = n.z;
+            },
+        .m_getTexCoord =
+            [](const SMikkTSpaceContext* c, float* out, int f, int v) {
+                const auto& uv = (*static_cast<std::vector<scene::Vertex>*>(c->m_pUserData))[size_t(f) * 3 + size_t(v)].texCoord;
+                out[0] = uv.x;
+                out[1] = uv.y;
+            },
+        .m_setTSpaceBasic =
+            [](const SMikkTSpaceContext* c, const float* t, float sign, int f, int v) {
+                (*static_cast<std::vector<scene::Vertex>*>(c->m_pUserData))[size_t(f) * 3 + size_t(v)].tangent = {t[0], t[1],
+                                                                                                                  t[2], sign};
+            },
+    };
+    auto               interface = callbacks;
+    SMikkTSpaceContext context{&interface, &corners};
+    const bool         generated = genTangSpaceDefault(&context);
+    size_t             fallback  = 0;
+    for(auto& v : corners)
+    {
+        const auto  t      = glm::vec3(v.tangent);
+        const float length = glm::length(glm::cross(v.normal, t));
+        if(!generated || !std::isfinite(length) || length <= 1e-8F)
+        {
+            const auto axis = std::abs(v.normal.x) < 0.9F ? glm::vec3(1, 0, 0) : glm::vec3(0, 1, 0);
+            v.tangent       = glm::vec4(glm::normalize(glm::cross(axis, v.normal)), 1.F);
+            ++fallback;
+        }
+    }
+    if(fallback)
+        SPARK_LOG_WARN("Used fallback tangent for {} glTF corners", fallback);
+    vertices = std::move(corners);
+    std::iota(indices.begin(), indices.end(), 0u);
+    return true;
+}
+
 bool AppendPrimitive(const cgltf_primitive& p, scene::GeometryData& geometry, scene::MeshData& mesh)
 {
     if(p.type != cgltf_primitive_type_triangles || p.targets_count || p.has_draco_mesh_compression)
@@ -386,9 +452,6 @@ bool AppendPrimitive(const cgltf_primitive& p, scene::GeometryData& geometry, sc
     for(auto i : indices)
         if(i >= count)
             return false;
-    mesh.firstIndex   = uint32_t(geometry.indices.size());
-    mesh.indexCount   = uint32_t(n);
-    mesh.vertexOffset = int32_t(geometry.vertices.size());
     if(hasNormals)
     {
         for(auto& v : vertices)
@@ -398,32 +461,51 @@ bool AppendPrimitive(const cgltf_primitive& p, scene::GeometryData& geometry, sc
                 return false;
             v.normal /= length;
         }
-        geometry.vertices.insert(geometry.vertices.end(), vertices.begin(), vertices.end());
-        geometry.indices.insert(geometry.indices.end(), indices.begin(), indices.end());
     }
     else
     {
-        size_t degenerate = 0;
+        std::vector<V> flat;
+        flat.reserve(n);
         for(size_t i = 0; i < n; i += 3)
         {
-            const auto a     = vertices[indices[i]].position;
+            const auto& a    = vertices[indices[i]].position;
             const auto cross = glm::cross(vertices[indices[i + 1]].position - a, vertices[indices[i + 2]].position - a);
-            const float length = glm::length(cross);
+            const auto length = glm::length(cross);
             if(!std::isfinite(length))
                 return false;
-            if(!length)
-                ++degenerate;
-            const auto normal = length > 0 ? cross / length : glm::vec3(0, 1, 0);
+            const auto normal = length > 0.F ? cross / length : glm::vec3(0, 1, 0);
             for(size_t j = i; j < i + 3; ++j)
             {
-                auto& v  = geometry.vertices.emplace_back(vertices[indices[j]]);
+                auto& v  = flat.emplace_back(vertices[indices[j]]);
                 v.normal = normal;
-                geometry.indices.push_back(uint32_t(j));
             }
         }
-        if(degenerate)
-            SPARK_LOG_WARN("{} degenerate triangles in glTF primitive", degenerate);
+        vertices = std::move(flat);
+        std::iota(indices.begin(), indices.end(), 0u);
     }
+    const bool  hasUV    = FindAttribute(p, cgltf_attribute_type_texcoord) != nullptr;
+    const auto* material = p.material;
+    if(!hasUV && material
+       && (material->pbr_metallic_roughness.base_color_texture.texture
+           || material->pbr_metallic_roughness.metallic_roughness_texture.texture || material->normal_texture.texture
+           || material->occlusion_texture.texture || material->emissive_texture.texture))
+        return false;
+    if(hasNormals && FindAttribute(p, cgltf_attribute_type_tangent))
+    {
+        for(auto& v : vertices)
+            if((v.tangent.w != 1.F && v.tangent.w != -1.F) || glm::length(glm::cross(v.normal, glm::vec3(v.tangent))) <= 1e-8F)
+                return false;
+    }
+    else if(hasUV && !GenerateTangents(vertices, indices))
+        return false;
+
+    if(vertices.size() > UINT32_MAX - geometry.vertices.size())
+        return false;
+    mesh.firstIndex   = uint32_t(geometry.indices.size());
+    mesh.indexCount   = uint32_t(n);
+    mesh.vertexOffset = int32_t(geometry.vertices.size());
+    geometry.vertices.insert(geometry.vertices.end(), vertices.begin(), vertices.end());
+    geometry.indices.insert(geometry.indices.end(), indices.begin(), indices.end());
     return true;
 }
 
@@ -516,42 +598,54 @@ struct ImportData
         scene::GeometryData                     data;
         std::vector<scene::StaticMeshComponent> primitives;
     };
-    std::vector<ImportedGeometry>                                geometries;
-    std::vector<ImportedNode>                                    nodes;
-    std::vector<scene::MeshData>                                 meshes;
-    std::vector<scene::TextureData>                              textures;
-    std::vector<scene::MaterialData>                             materials;
-    std::unordered_map<const cgltf_image*, scene::TextureID>     images;
-    std::unordered_map<const cgltf_material*, scene::MaterialID> mappedMaterials;
+    std::vector<ImportedGeometry>                                           geometries;
+    std::vector<ImportedNode>                                               nodes;
+    std::vector<scene::MeshData>                                            meshes;
+    std::vector<scene::TextureData>                                         textures;
+    std::vector<scene::MaterialData>                                        materials;
+    std::array<std::unordered_map<const cgltf_image*, scene::TextureID>, 2> images;
+    std::unordered_map<const cgltf_material*, scene::MaterialID>            mappedMaterials;
 
 
-    bool ReadBaseColor(const char* path, const cgltf_material& src, scene::MaterialData& material)
+    bool ReadMaterialData(const char* path, const cgltf_material& src, scene::MaterialData& material)
     {
         if(src.name)
             material.name = src.name;
-        if(!src.has_pbr_metallic_roughness)
-            return true;
-
         const auto& pbr = src.pbr_metallic_roughness;
-        for(int i = 0; i < 4; ++i)
-            material.baseColorFactor[i] = pbr.base_color_factor[i];
-        const auto& view = pbr.base_color_texture;
-        if(!view.texture)
-            return true;
+        if(src.has_pbr_metallic_roughness)
+        {
+            for(int i = 0; i < 4; ++i)
+                material.baseColorFactor[i] = pbr.base_color_factor[i];
+            material.metallicFactor  = pbr.metallic_factor;
+            material.roughnessFactor = pbr.roughness_factor;
+        }
+        for(int i = 0; i < 3; ++i)
+            material.emissiveFactor[i] = src.emissive_factor[i];
+        material.normalScale       = src.normal_texture.texture ? src.normal_texture.scale : 1.F;
+        material.occlusionStrength = src.occlusion_texture.texture ? src.occlusion_texture.scale : 1.F;
 
-        const auto* image = view.texture->image;
-        if(!image || view.texcoord != 0 || (view.has_transform && view.transform.has_texcoord && view.transform.texcoord != 0))
+        const std::array views{&pbr.base_color_texture, &pbr.metallic_roughness_texture, &src.normal_texture,
+                               &src.occlusion_texture, &src.emissive_texture};
+        for(size_t i = 0; i < views.size(); ++i)
         {
-            SPARK_LOG_ERROR("Missing image or unsupported UV set for material '{}'", material.name);
-            return false;
+            const auto& view = *views[i];
+            if(!view.texture)
+                continue;
+            const auto* image = view.texture->image;
+            if(!image || view.texcoord != 0 || view.has_transform || textures.size() >= scene::InvalidIndex)
+                return false;
+            const auto space          = scene::MaterialData::textureColorSpaces[i];
+            auto&      cache          = images[size_t(space)];
+            const auto [entry, fresh] = cache.try_emplace(image, scene::TextureID{uint32_t(textures.size())});
+            if(fresh)
+            {
+                auto& texture = textures.emplace_back();
+                if(!ReadImage(path, *image, texture))
+                    return false;
+                texture.colorSpace = space;
+            }
+            material.*scene::MaterialData::textures[i] = entry->second;
         }
-        auto [entry, fresh] = images.try_emplace(image, scene::TextureID{uint32_t(textures.size())});
-        if(fresh && !ReadImage(path, *image, textures.emplace_back()))
-        {
-            SPARK_LOG_ERROR("Cannot decode Base Color image {} for '{}'", entry->second.index, material.name);
-            return false;
-        }
-        material.baseColorTexture = entry->second;
         return true;
     }
 
@@ -561,7 +655,7 @@ struct ImportData
         {
             auto [it, added] = mappedMaterials.try_emplace(src, scene::MaterialID{uint32_t(materials.size())});
             id               = it->second;
-            if(added && !ReadBaseColor(path, *src, materials.emplace_back()))
+            if(added && !ReadMaterialData(path, *src, materials.emplace_back()))
                 return false;
         }
         return true;
@@ -581,9 +675,15 @@ struct ImportData
                 return false;
         for(const auto& material : materials)
         {
-            const auto id = material.baseColorTexture;
-            if(!material.IsValid() || (id.IsValid() && id.index >= textures.size()))
+            if(!material.IsValid())
                 return false;
+            for(size_t i = 0; i < scene::MaterialData::textures.size(); ++i)
+            {
+                const auto id = material.*scene::MaterialData::textures[i];
+                if(id.IsValid()
+                   && (id.index >= textures.size() || textures[id.index].colorSpace != scene::MaterialData::textureColorSpaces[i]))
+                    return false;
+            }
         }
         for(const auto& geometry : geometries)
         {
@@ -652,9 +752,12 @@ struct ImportData
         }
         for(auto& material : materials)
         {
-            auto& texture = material.baseColorTexture;
-            if(texture.IsValid())
-                texture = textureIDs[texture.index];
+            for(auto slot : scene::MaterialData::textures)
+            {
+                auto& texture = material.*slot;
+                if(texture.IsValid())
+                    texture = textureIDs[texture.index];
+            }
             materialIDs.push_back(storage.AddMaterial(std::move(material)));
             assert(materialIDs.back().IsValid());
         }
@@ -774,7 +877,7 @@ bool LoadGLTF(const char* path, const GLTFImportOptions& options, ImportData& re
             stack.emplace_back(node->children[i - 1], current);
     }
     // The deduplication keys borrow cgltf objects. Nothing in the payload needs the parser.
-    result.images.clear();
+    result.images = {};
     result.mappedMaterials.clear();
     return true;
 }

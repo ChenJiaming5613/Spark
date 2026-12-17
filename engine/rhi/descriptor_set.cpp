@@ -238,6 +238,28 @@ bool DescriptorSet::WriteStorageBuffer(uint32_t binding, const Buffer& buffer, V
     return WriteBuffer(VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, binding, buffer, offset, range, arrayElement);
 }
 
+bool DescriptorSet::WriteDynamicStorageBuffer(uint32_t binding, const Buffer& buffer, VkDeviceSize offset, VkDeviceSize range, uint32_t arrayElement)
+{
+    return range != VK_WHOLE_SIZE
+           && WriteBuffer(VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC, binding, buffer, offset, range, arrayElement);
+}
+
+bool DescriptorSet::ValidateDynamicOffsets(std::span<const uint32_t> offsets) const
+{
+    size_t     index     = 0;
+    const auto alignment = m_device->GetMinStorageBufferOffsetAlignment();
+    for(const auto& state : m_bindingWrites)
+        for(const auto& entry : state.dynamicRanges)
+        {
+            if(index >= offsets.size())
+                return false;
+            const auto offset = offsets[index++];
+            if(offset % alignment || offset > entry.bufferSize - entry.offset - entry.range)
+                return false;
+        }
+    return index == offsets.size();
+}
+
 bool DescriptorSet::WriteBuffer(VkDescriptorType type, uint32_t binding, const Buffer& buffer, VkDeviceSize offset, VkDeviceSize range, uint32_t arrayElement)
 {
     if(!CanWrite(type, binding, arrayElement))
@@ -259,6 +281,12 @@ bool DescriptorSet::WriteBuffer(VkDescriptorType type, uint32_t binding, const B
         return false;
     }
 
+    if(type == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC)
+    {
+        auto& entries = m_bindingWrites[binding].dynamicRanges;
+        entries.resize(m_layout->FindBinding(binding)->descriptorCount);
+        entries[arrayElement] = {offset, range, buffer.GetSize()};
+    }
     const VkDescriptorBufferInfo bufferInfo{
         .buffer = buffer.GetBuffer(),
         .offset = offset,

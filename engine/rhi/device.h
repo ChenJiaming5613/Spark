@@ -54,7 +54,8 @@ public:
 
     uint64_t GetFrameId() const { return m_frameId; }
 
-    uint32_t GetFrameContextCount() const { return static_cast<uint32_t>(m_frameContexts.size()); }
+    [[nodiscard]] VkDeviceSize GetMinStorageBufferOffsetAlignment() const;
+    uint32_t                   GetFrameContextCount() const { return static_cast<uint32_t>(m_frameContexts.size()); }
 
     VkQueue GetPresentQueue() const;
 

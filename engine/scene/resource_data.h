@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -79,11 +80,29 @@ struct MeshData
     [[nodiscard]] bool IsValid(const GeometryData& source) const;
 };
 
+enum class TextureColorSpace : uint8_t
+{
+    Linear,
+    SRGB
+};
+
 struct MaterialData
 {
     std::string name;
     glm::vec4   baseColorFactor{1.F};
     TextureID   baseColorTexture;
+    glm::vec3   emissiveFactor{0.F};
+    float       metallicFactor    = 1.F;
+    float       roughnessFactor   = 1.F;
+    float       normalScale       = 1.F;
+    float       occlusionStrength = 1.F;
+    TextureID   metallicRoughnessTexture, normalTexture, occlusionTexture, emissiveTexture;
+
+    static constexpr std::array textures{&MaterialData::baseColorTexture, &MaterialData::metallicRoughnessTexture,
+                                         &MaterialData::normalTexture, &MaterialData::occlusionTexture,
+                                         &MaterialData::emissiveTexture};
+    static constexpr std::array textureColorSpaces{TextureColorSpace::SRGB, TextureColorSpace::Linear, TextureColorSpace::Linear,
+                                                   TextureColorSpace::Linear, TextureColorSpace::SRGB};
 
     // Checks the CPU payload. Cross-resource references are validated in context.
     [[nodiscard]] bool IsValid() const;
@@ -96,6 +115,7 @@ struct TextureData
     uint32_t             width  = 0;
     uint32_t             height = 0;
     std::vector<uint8_t> pixels;
+    TextureColorSpace    colorSpace = TextureColorSpace::SRGB;
 
     // Checks the CPU payload. Cross-resource references are validated in context.
     [[nodiscard]] bool IsValid() const;

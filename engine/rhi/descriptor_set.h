@@ -98,17 +98,30 @@ public:
 
     [[nodiscard]] bool WriteUniformBuffer(uint32_t binding, const Buffer& buffer, VkDeviceSize offset, VkDeviceSize range, uint32_t arrayElement = 0);
     [[nodiscard]] bool WriteStorageBuffer(uint32_t binding, const Buffer& buffer, VkDeviceSize offset, VkDeviceSize range, uint32_t arrayElement = 0);
+    [[nodiscard]] bool WriteDynamicStorageBuffer(uint32_t      binding,
+                                                 const Buffer& buffer,
+                                                 VkDeviceSize  offset,
+                                                 VkDeviceSize  range,
+                                                 uint32_t      arrayElement = 0);
     [[nodiscard]] bool WriteSampledImage(uint32_t binding, const ImageView& view, VkImageLayout imageLayout, uint32_t arrayElement = 0);
     [[nodiscard]] bool WriteSampler(uint32_t binding, const Sampler& sampler, uint32_t arrayElement = 0);
 
 private:
+    friend class CommandBuffer;
     friend class DescriptorSetAllocator;
     friend struct DescriptorSetDeleter;
 
+    bool ValidateDynamicOffsets(std::span<const uint32_t> offsets) const;
+    struct DynamicBufferRange
+    {
+        VkDeviceSize offset, range, bufferSize;
+    };
+
     struct BindingWriteState
     {
-        std::vector<bool> writtenElements;
-        uint32_t          remaining = 0;
+        std::vector<bool>               writtenElements;
+        std::vector<DynamicBufferRange> dynamicRanges;
+        uint32_t                        remaining = 0;
     };
 
     DescriptorSet(Device& device, const DescriptorSetLayout& layout, DescriptorSetAllocator& allocator);

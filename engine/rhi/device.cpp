@@ -23,6 +23,7 @@ namespace {
 struct DescriptorCounts
 {
     uint64_t uniformBuffers        = 0;
+    uint64_t dynamicStorageBuffers = 0;
     uint64_t storageBuffers        = 0;
     uint64_t combinedImageSamplers = 0;
     uint64_t sampledImages         = 0;
@@ -34,6 +35,8 @@ struct DescriptorCounts
             uniformBuffers += binding.descriptorCount;
         else if(binding.descriptorType == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER)
             storageBuffers += binding.descriptorCount;
+        else if(binding.descriptorType == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC)
+            dynamicStorageBuffers += binding.descriptorCount;
         else if(binding.descriptorType == VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER)
             combinedImageSamplers += binding.descriptorCount;
         else if(binding.descriptorType == VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE)
@@ -44,7 +47,7 @@ struct DescriptorCounts
 
     uint64_t SampledImageCount() const { return sampledImages + combinedImageSamplers; }
     uint64_t SamplerCount() const { return samplers + combinedImageSamplers; }
-    uint64_t Total() const { return uniformBuffers + storageBuffers + SampledImageCount(); }
+    uint64_t Total() const { return uniformBuffers + storageBuffers + dynamicStorageBuffers + SampledImageCount(); }
 };
 
 struct PipelineDescriptorCounts
@@ -84,8 +87,8 @@ bool CheckStageDescriptorLimits(const DescriptorCounts& counts, const VkPhysical
 {
     return CheckDescriptorLimit(counts.uniformBuffers, limits.maxPerStageDescriptorUniformBuffers,
                                 "maxPerStageDescriptorUniformBuffers", stage)
-           && CheckDescriptorLimit(counts.storageBuffers, limits.maxPerStageDescriptorStorageBuffers,
-                                   "maxPerStageDescriptorStorageBuffers", stage)
+           && CheckDescriptorLimit(counts.storageBuffers + counts.dynamicStorageBuffers,
+                                   limits.maxPerStageDescriptorStorageBuffers, "maxPerStageDescriptorStorageBuffers", stage)
            && CheckDescriptorLimit(counts.SamplerCount(), limits.maxPerStageDescriptorSamplers, "maxPerStageDescriptorSamplers", stage)
            && CheckDescriptorLimit(counts.SampledImageCount(), limits.maxPerStageDescriptorSampledImages,
                                    "maxPerStageDescriptorSampledImages", stage);
@@ -418,6 +421,7 @@ const DescriptorSetLayout* Device::RequestDescriptorSetLayout(std::span<const Vk
             }
         }
         else if(binding.descriptorType == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER || binding.descriptorType == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER
+                || binding.descriptorType == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC
                 || binding.descriptorType == VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE || binding.descriptorType == VK_DESCRIPTOR_TYPE_SAMPLER)
         {
             if(binding.stageFlags == 0 || (binding.stageFlags & ~supportedStages) != 0)
@@ -475,6 +479,11 @@ const DescriptorSetLayout* Device::RequestDescriptorSetLayout(std::span<const Vk
     const auto* created = entry.get();
     m_descriptorSetLayouts.push_back(std::move(entry));
     return created;
+}
+
+VkDeviceSize Device::GetMinStorageBufferOffsetAlignment() const
+{
+    return m_context ? m_context->GetPhysicalDeviceProperties().limits.minStorageBufferOffsetAlignment : 1;
 }
 
 bool Device::ValidateBufferDescriptorRange(VkDescriptorType type, VkDeviceSize bufferSize, VkDeviceSize offset, VkDeviceSize& inOutRange) const
@@ -548,6 +557,8 @@ const PipelineLayout* Device::RequestPipelineLayout(std::span<const DescriptorSe
     if(!CheckDescriptorLimit(counts.all.uniformBuffers, limits.maxDescriptorSetUniformBuffers, "maxDescriptorSetUniformBuffers", "Pipeline layout")
        || !CheckDescriptorLimit(counts.all.storageBuffers, limits.maxDescriptorSetStorageBuffers,
                                 "maxDescriptorSetStorageBuffers", "Pipeline layout")
+       || !CheckDescriptorLimit(counts.all.dynamicStorageBuffers, limits.maxDescriptorSetStorageBuffersDynamic,
+                                "maxDescriptorSetStorageBuffersDynamic", "Pipeline layout")
        || !CheckDescriptorLimit(counts.all.SamplerCount(), limits.maxDescriptorSetSamplers, "maxDescriptorSetSamplers", "Pipeline layout")
        || !CheckDescriptorLimit(counts.all.SampledImageCount(), limits.maxDescriptorSetSampledImages,
                                 "maxDescriptorSetSampledImages", "Pipeline layout")

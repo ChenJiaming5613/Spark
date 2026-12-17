@@ -89,18 +89,24 @@ uint32_t ResourceStorage::GetMeshCount() const
 
 bool MaterialData::IsValid() const
 {
+    const auto unit = [](float v) { return v >= 0.F && v <= 1.F; };
     for(int i = 0; i < 4; ++i)
-        if(!std::isfinite(baseColorFactor[i]))
+        if(!unit(baseColorFactor[i]) || (i < 3 && !unit(emissiveFactor[i])))
             return false;
-    return true;
+    return unit(metallicFactor) && unit(roughnessFactor) && unit(occlusionStrength) && std::isfinite(normalScale);
 }
 
 MaterialID ResourceStorage::AddMaterial(MaterialData&& data)
 {
     if(m_materials.size() >= InvalidIndex || !data.IsValid())
         return {};
-    if(data.baseColorTexture.IsValid() && !GetTexture(data.baseColorTexture))
-        return {};
+    for(size_t i = 0; i < MaterialData::textures.size(); ++i)
+    {
+        const auto  id      = data.*MaterialData::textures[i];
+        const auto* texture = GetTexture(id);
+        if(id.IsValid() && (!texture || texture->colorSpace != MaterialData::textureColorSpaces[i]))
+            return {};
+    }
 
     const MaterialID id{GetMaterialCount()};
     m_materials.push_back(std::move(data));
@@ -119,7 +125,8 @@ uint32_t ResourceStorage::GetMaterialCount() const
 
 bool TextureData::IsValid() const
 {
-    if(!width || !height || width > SIZE_MAX / 4 / height || pixels.size() != size_t(width) * height * 4)
+    if((colorSpace != TextureColorSpace::Linear && colorSpace != TextureColorSpace::SRGB) || !width || !height
+       || width > SIZE_MAX / 4 / height || pixels.size() != size_t(width) * height * 4)
         return false;
     return true;
 }

@@ -22,7 +22,7 @@ public:
             m_initializedDevice->WaitIdle();
     }
 
-    std::string GetName() override { return "Spark Sample: DamagedHelmet Unlit"; }
+    std::string GetName() override { return "Spark Sample: DamagedHelmet Forward PBR"; }
     uint32_t    GetDefaultWidth() override { return 640; }
     uint32_t    GetDefaultHeight() override { return 480; }
 
@@ -42,8 +42,8 @@ protected:
 
         auto projection = glm::perspectiveRH_ZO(glm::radians(39.f), float(extent.width) / float(extent.height), 0.1f, 100.f);
         projection[1][1] *= -1.f;
-        const render::RenderView view{
-            projection * glm::lookAtRH(glm::vec3(1.12f, -1.08f, 2.85f), glm::vec3(0.14f, -0.10f, 0), glm::vec3(0, 1, 0))};
+        const glm::vec3 eye(1.12f, -1.08f, 2.85f);
+        const render::RenderView view{projection * glm::lookAtRH(eye, glm::vec3(0.14f, -0.10f, 0), glm::vec3(0, 1, 0)), eye};
 
         auto cmd = device.AllocateCommandBuffer();
         if(!cmd || !cmd->BeginRenderPass(pass))
@@ -61,6 +61,15 @@ private:
         auto*          scene = m_sceneSystem.CreateScene();
         if(!scene || !asset::ImportGLTF(*scene, path))
             return false;
+        for(const auto& direction : {glm::vec3(-0.7F, -0.4F, -1.F), glm::vec3(0.8F, 0.5F, -0.4F)})
+        {
+            auto light = scene->CreateEntity();
+            if(!light)
+                return false;
+            light.set(scene::DirectionalLightComponent{{1.F, 1.F, 1.F}, direction.x < 0 ? 4.F : 1.5F});
+            light.get_mut<scene::TransformComponent>().rotation =
+                glm::quatLookAtRH(glm::normalize(direction), glm::vec3(0, 1, 0));
+        }
         scene->UpdateTransforms();
         if(!m_renderSystem.Init(device) || !m_renderSystem.LoadScene(*scene))
             return false;

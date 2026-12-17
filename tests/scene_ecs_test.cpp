@@ -198,3 +198,24 @@ TEST_CASE("Invalid draw ranges never enter the mesh table", "[scene]")
     CHECK_FALSE(storage.AddMesh({"", storage.AddGeometry(std::move(data)), 0, 3}).IsValid());
     CHECK(storage.GetMeshCount() == 0);
 }
+
+TEST_CASE("Cloning a light preserves its parameters and creates an independent component", "[scene]")
+{
+    Scene scene;
+    auto  parent = scene.CreateEntity();
+    auto  light  = scene.CreateEntity(parent);
+    light.set(DirectionalLightComponent{{0.2F, 0.4F, 0.8F}, 4.F});
+    auto shallow = scene.CloneEntity(light, false);
+    REQUIRE(shallow);
+    CHECK(shallow.get<DirectionalLightComponent>().intensity == 4.F);
+    shallow.get_mut<DirectionalLightComponent>().intensity = 1.F;
+    CHECK(light.get<DirectionalLightComponent>().intensity == 4.F);
+    auto tree = scene.CloneEntity(parent);
+    REQUIRE(tree);
+    uint32_t children = 0;
+    tree.children([&](flecs::entity child) {
+        ++children;
+        CHECK(child.get<DirectionalLightComponent>().color == glm::vec3(0.2F, 0.4F, 0.8F));
+    });
+    CHECK(children == 1);
+}

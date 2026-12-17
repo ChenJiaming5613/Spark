@@ -20,6 +20,12 @@ struct WorldTransformComponent
     glm::mat4 matrix{1.F};
 };
 
+struct DirectionalLightComponent
+{
+    glm::vec3 color{1.F};
+    float     intensity = 1.F;
+};
+
 struct StaticMeshComponent
 {
     MeshID     mesh;

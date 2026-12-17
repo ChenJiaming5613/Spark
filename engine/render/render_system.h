@@ -48,29 +48,26 @@ private:
     bool UploadBatch(std::span<const GeometryCreateInfo> infos, std::vector<GeometryGpuHandle>& batch);
 
     bool UploadGeometries(const scene::ResourceStorage& storage, std::vector<GeometryGpuHandle>& geometries);
-    rhi::ImageHandle             UploadImage(uint32_t width, uint32_t height, std::span<const uint8_t> pixels);
-    rhi::DescriptorSetHandle     MakeMaterialSet(const rhi::Image& image);
-    rhi::ImageHandle             m_whiteTexture, m_failedImage;
-    rhi::SamplerHandle           m_sampler;
-    rhi::DescriptorSetHandle     m_defaultSet;
-    std::unique_ptr<RenderScene> m_renderScene;
-    std::vector<uint32_t>        m_unlitVS, m_unlitPS, m_encodePS;
-    std::vector<uint32_t>        m_normalVS, m_normalPS;
+    bool InitForwardResources();
+    bool BuildMaterials(RenderScene& target, const scene::ResourceStorage& storage);
+    rhi::ImageHandle   UploadImage(uint32_t width, uint32_t height, std::span<const uint8_t> pixels, VkFormat format);
+    rhi::ImageHandle   m_whiteTexture, m_flatNormalTexture, m_failedImage;
+    rhi::BufferHandle  m_failedMaterialBuffer;
+    rhi::SamplerHandle m_sampler;
 
     struct FrameResources
     {
-        rhi::BufferHandle        camera;
-        rhi::DescriptorSetHandle set;
+        rhi::BufferHandle view;
+        rhi::BufferHandle lights;
     };
 
-    rhi::Device*                m_device         = nullptr;
-    const rhi::PipelineLayout*  m_pipelineLayout = nullptr;
-    const rhi::PipelineLayout*  m_debugLayout    = nullptr;
-    std::vector<uint32_t>       m_vertexSpirv;
-    std::vector<uint32_t>       m_fragmentSpirv;
-    std::vector<FrameResources> m_frames;
-    uint64_t                    m_lastFrameId = 0;
-    bool                        m_hasRendered = false;
+    rhi::Device*                 m_device         = nullptr;
+    const rhi::PipelineLayout*   m_pipelineLayout = nullptr;
+    std::vector<uint32_t>        m_vertexSpirv, m_fragmentSpirv, m_encodePS;
+    std::vector<FrameResources>  m_frames;
+    std::unique_ptr<RenderScene> m_renderScene;
+    uint64_t                     m_lastFrameId = 0;
+    bool                         m_hasRendered = false;
     // Retain buffers referenced by queued or submitted commands until caller teardown.
     rhi::BufferHandle              m_failedStaging;
     std::vector<GeometryGpuHandle> m_failedBatch;

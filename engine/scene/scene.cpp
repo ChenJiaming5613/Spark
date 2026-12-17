@@ -1,4 +1,5 @@
 #include "scene.h"
+#include <optional>
 #include "scene_components.h"
 
 #include <cassert>
@@ -85,18 +86,21 @@ flecs::entity Scene::CloneEntity(flecs::entity source, bool recursive)
     // Gather first. Creating entities during children() would invalidate the Flecs iterator.
     struct Copy
     {
-        flecs::entity       original;
-        size_t              parent;
-        TransformComponent  local;
-        StaticMeshComponent mesh;
-        bool                hasMesh;
+        flecs::entity                            original;
+        size_t                                   parent;
+        TransformComponent                       local;
+        StaticMeshComponent                      mesh;
+        bool                                     hasMesh;
+        std::optional<DirectionalLightComponent> light;
     };
     std::vector<Copy> snapshot;
     auto              collect = [&](flecs::entity e, size_t parent) {
         if(!IsNode(e))
             return false;
-        auto* mesh = e.try_get<StaticMeshComponent>();
-        snapshot.push_back({e, parent, e.get<TransformComponent>(), mesh ? *mesh : StaticMeshComponent{}, mesh != nullptr});
+        auto*       mesh  = e.try_get<StaticMeshComponent>();
+        const auto* light = e.try_get<DirectionalLightComponent>();
+        snapshot.push_back({e, parent, e.get<TransformComponent>(), mesh ? *mesh : StaticMeshComponent{},
+                            mesh != nullptr, light ? std::optional{*light} : std::nullopt});
         return true;
     };
     if(!collect(source, 0))
@@ -125,6 +129,8 @@ flecs::entity Scene::CloneEntity(flecs::entity source, bool recursive)
         }
         if(item.hasMesh)
             e.set(item.mesh);
+        if(item.light)
+            e.set(*item.light);
         copies.push_back(e);
     }
     return copies.front();
