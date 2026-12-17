@@ -1,4 +1,4 @@
-#include "wsi_platform_headless.h"
+#include "application_platform_headless.h"
 
 #include "base/log.h"
 

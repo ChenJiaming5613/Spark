@@ -33,7 +33,7 @@ public:
 private:
     JoystickState m_state;
     glm::vec2     m_value{0.F};
-    bool          m_wasActive = false;
+    uint64_t      m_touchId = 0;
 };
 
 }  // namespace spark::event

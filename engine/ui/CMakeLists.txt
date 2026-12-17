@@ -7,6 +7,8 @@ endif ()
 
 add_library(spark_ui STATIC
         imgui_layer.h
+        widgets/virtual_joystick.cpp
+        widgets/virtual_joystick.h
         imgui_layer.cpp
         imgui_platform_sdl3.h
         imgui_platform_sdl3.cpp
@@ -38,7 +40,11 @@ target_link_libraries(spark_ui
         spark_rhi
         spark_event
         PRIVATE
+        spark_application
         SDL3::SDL3
         Vulkan::Headers
         volk::volk
 )
+
+add_library(spark_ui_panels STATIC panels/camera_panel.cpp panels/camera_panel.h)
+target_link_libraries(spark_ui_panels PUBLIC spark_ui spark_camera)

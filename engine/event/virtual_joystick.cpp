@@ -17,9 +17,8 @@ VirtualJoystick::VirtualJoystick() = default;
 
 void VirtualJoystick::Reset()
 {
-    m_state     = JoystickState{};
-    m_value     = glm::vec2{0.F};
-    m_wasActive = false;
+    m_state = JoystickState{};
+    m_value = glm::vec2{0.F};
 }
 
 void VirtualJoystick::Update(const TouchPoint* touch, glm::vec2 windowSize)
@@ -33,15 +32,15 @@ void VirtualJoystick::Update(const TouchPoint* touch, glm::vec2 windowSize)
         m_state.center = {2.F * radius, windowSize.y - 2.F * radius};
         m_state.knob   = m_state.center;
         m_value        = glm::vec2{0.F};
-        m_wasActive    = false;
         return;
     }
 
-    m_state.active = true;
-    if(!m_wasActive)
+    const bool starting = !m_state.active || m_touchId != touch->id || touch->pressed;
+    m_state.active      = true;
+    if(starting)
     {
         m_state.center = touch->startPosition;
-        m_wasActive    = true;
+        m_touchId      = touch->id;
     }
 
     // Dragging past the rim pulls the stick along, so reversing responds immediately.

@@ -142,9 +142,11 @@ bool TranslateSdlEvent(const SDL_Event& event, event::InputTracker& tracker, uin
             return true;
         }
 
+        // ImGui receives synthesized mouse events via the native callback.
+        // The application already sees the corresponding 64-bit touch.
         case SDL_EVENT_MOUSE_BUTTON_DOWN:
         case SDL_EVENT_MOUSE_BUTTON_UP: {
-            if(ours && event.button.windowID != ourWindowId)
+            if(event.button.which == SDL_TOUCH_MOUSEID || (ours && event.button.windowID != ourWindowId))
                 return true;
             const MouseButton button = MapMouseButton(event.button.button);
             if(button == MouseButton::Count)
@@ -155,14 +157,14 @@ bool TranslateSdlEvent(const SDL_Event& event, event::InputTracker& tracker, uin
         }
 
         case SDL_EVENT_MOUSE_MOTION:
-            if(ours && event.motion.windowID != ourWindowId)
+            if(event.motion.which == SDL_TOUCH_MOUSEID || (ours && event.motion.windowID != ourWindowId))
                 return true;
             tracker.Process(MouseMoveEvent{glm::vec2{event.motion.x, event.motion.y},
                                            glm::vec2{event.motion.xrel, event.motion.yrel}});
             return true;
 
         case SDL_EVENT_MOUSE_WHEEL: {
-            if(ours && event.wheel.windowID != ourWindowId)
+            if(event.wheel.which == SDL_TOUCH_MOUSEID || (ours && event.wheel.windowID != ourWindowId))
                 return true;
             const float direction = event.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -1.F : 1.F;
             tracker.Process(MouseWheelEvent{glm::vec2{event.wheel.x * direction, event.wheel.y * direction}});

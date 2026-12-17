@@ -1,36 +1,18 @@
 #include "fly_camera_input.h"
 
-#include <algorithm>
-
 #include "event/input_types.h"
 
-namespace spark::sample {
+namespace spark::camera {
 
 using namespace spark::event;
 
-FlyCameraInput::FlyCameraInput(SetRelativeMouse setRelativeMouse)
-    : m_setRelativeMouse(std::move(setRelativeMouse))
+CameraControlInput FlyCameraInput::Update(const InputState& state)
 {
-}
-
-camera::CameraControlInput FlyCameraInput::Update(const InputState& state, float /*deltaSeconds*/)
-{
-    camera::CameraControlInput input;
-
-    const bool roaming = state.IsFocused() && state.IsMouseButtonDown(MouseButton::Right) && state.IsRelativeMouseEnabled();
-
-    // Request lock on the press edge; grant of relative mode enables movement.
-    if(state.IsFocused() && state.IsMouseButtonPressed(MouseButton::Right) && !state.IsRelativeMouseEnabled() && m_setRelativeMouse)
-    {
-        m_setRelativeMouse(true);
-    }
-
-    // Release, focus loss or cancel ends roaming and unlocks immediately.
-    if(m_wasRoaming && !roaming && m_setRelativeMouse)
-    {
-        m_setRelativeMouse(false);
-    }
-    m_wasRoaming = roaming;
+    CameraControlInput input;
+    const bool         held    = state.IsFocused() && state.IsMouseButtonDown(MouseButton::Right);
+    const bool         roaming = held && state.IsRelativeMouseEnabled();
+    // A failed lock request is retried only on a fresh press.
+    m_wantsRelativeMouseMode = roaming || (held && state.IsMouseButtonPressed(MouseButton::Right));
 
     if(roaming)
     {
@@ -48,7 +30,7 @@ camera::CameraControlInput FlyCameraInput::Update(const InputState& state, float
     return input;
 }
 
-void FlyCameraInput::UpdateTouches(const InputState& state, camera::CameraControlInput& input)
+void FlyCameraInput::UpdateTouches(const InputState& state, CameraControlInput& input)
 {
     const std::span<const TouchPoint> touches    = state.GetTouches();
     const glm::vec2                   windowSize = state.GetWindowSize();
@@ -62,17 +44,17 @@ void FlyCameraInput::UpdateTouches(const InputState& state, camera::CameraContro
         return nullptr;
     };
 
-    // Drop fingers that ended; the joystick resets when no stick finger remains.
-    if(m_stickFinger && !find(*m_stickFinger))
-        m_stickFinger.reset();
-    if(m_lookFinger && !find(*m_lookFinger))
-        m_lookFinger.reset();
-
-    if(!touches.empty())
-        m_usesTouch = true;
-
-    const TouchPoint* stick = nullptr;
-    const TouchPoint* look  = nullptr;
+    // SDL can reuse an id between up and down within a single frame.
+    auto retained = [&](std::optional<uint64_t>& id) -> const TouchPoint* {
+        const TouchPoint* touch = id ? find(*id) : nullptr;
+        if(touch && !touch->pressed)
+            return touch;
+        id.reset();
+        return nullptr;
+    };
+    const TouchPoint* stick = retained(m_stickFinger);
+    const TouchPoint* look  = retained(m_lookFinger);
+    m_usesTouch |= !touches.empty();
 
     for(const TouchPoint& touch : touches)
     {
@@ -80,23 +62,18 @@ void FlyCameraInput::UpdateTouches(const InputState& state, camera::CameraContro
             continue;
         if(windowSize.x <= 0.F)
             break;
-        const bool leftHalf = touch.position.x < 0.5F * windowSize.x;
+        const bool leftHalf = touch.startPosition.x < 0.5F * windowSize.x;
         if(leftHalf && !m_stickFinger)
         {
             m_stickFinger = touch.id;
-            m_usesTouch   = true;
+            stick         = &touch;
         }
         else if(!leftHalf && !m_lookFinger)
         {
             m_lookFinger = touch.id;
-            m_usesTouch  = true;
+            look         = &touch;
         }
     }
-
-    if(m_stickFinger)
-        stick = find(*m_stickFinger);
-    if(m_lookFinger)
-        look = find(*m_lookFinger);
 
     m_joystick.Update(stick, windowSize);
     const glm::vec2 stickValue = m_joystick.GetValue();
@@ -110,11 +87,6 @@ void FlyCameraInput::UpdateTouches(const InputState& state, camera::CameraContro
     }
 }
 
-const JoystickState& FlyCameraInput::GetJoystickState() const
-{
-    return m_joystick.GetState();
-}
-
 bool FlyCameraInput::UsesTouch() const
 {
     return m_usesTouch;
@@ -125,4 +97,4 @@ void FlyCameraInput::SetUsesTouch(bool usesTouch)
     m_usesTouch = usesTouch;
 }
 
-}  // namespace spark::sample
+}  // namespace spark::camera

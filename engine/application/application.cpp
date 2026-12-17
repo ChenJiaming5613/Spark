@@ -4,8 +4,8 @@
 #include "utils/frame_clock.h"
 #include "utils/png_writer.h"
 #include "file_system_sdl3.h"
-#include "wsi_platform_headless.h"
-#include "wsi_platform_sdl3.h"
+#include "application_platform_headless.h"
+#include "application_platform_sdl3.h"
 
 namespace spark::application {
 
@@ -66,7 +66,6 @@ bool Application::Run()
         SPARK_LOG_ERROR("Failed to initialize the platform.");
         return false;
     }
-    m_platform->SyncInitialState();
 
     m_fileSystem = CreateFileSystem();
     if(!m_fileSystem)
@@ -84,10 +83,16 @@ bool Application::Run()
     m_wsi.SetHeadless(m_config.wsiPlatformType == WSIPlatformType::Headless);
     if(!m_wsi.Init())
     {
+        if(m_platform->m_closeRequested)
+        {
+            m_inputTracker.DispatchCurrentState(0.F);
+            return true;
+        }
         SPARK_LOG_ERROR("Failed to initialize WSI.");
         return false;
     }
 
+    m_platform->SyncInitialState();
     utils::FrameClock clock(m_config.wsiPlatformType == WSIPlatformType::Headless);
     uint64_t          completedFrames = 0;
 
@@ -98,17 +103,17 @@ bool Application::Run()
         m_eventManager.DispatchQueued();
         m_inputTracker.BeginFrame();
 
-        const bool alive = m_platform->PollEvents();
-        if(!alive)
+        const bool alive = m_platform->PollFrameEvents();
+        const bool ready = alive && m_wsi.BeginFrame();
+        if(!alive || m_platform->m_closeRequested)
         {
-            // Quit/close: publish the final state so held input is released and
-            // subscribers see the Close notification, but render no more frames.
+            // Also deliver close if the swapchain restore loop consumed it.
             m_inputTracker.DispatchCurrentState(0.F);
             m_eventManager.DispatchQueued();
             break;
         }
 
-        if(!m_wsi.BeginFrame())
+        if(!ready)
         {
             SPARK_LOG_ERROR("Failed to begin frame.");
             return false;

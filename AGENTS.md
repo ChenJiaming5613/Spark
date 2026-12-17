@@ -29,15 +29,20 @@
 |---|---|
 | `engine/base` · `spark_base` | 日志、哈希、侵入式引用计数。保持基础层独立。 |
 | `engine/utils` · `spark_utils` | 文件系统、帧时钟、JSON 与 PNG 工具。可使用 Base，不依赖 RHI 或 Application。 |
-| `engine/event` · `spark_event` | 通用事件、键鼠与触摸事件、输入状态、输入过滤、InputTracker 与虚拟摇杆。普通事件结构体无基类或元数据。公开依赖 `spark_glm`，不依赖 SDL3、ImGui、Vulkan 或 Application。 |
+| `engine/event` · `spark_event` | 通用事件、键鼠与触摸事件、输入状态、输入过滤、InputTracker 与虚拟摇杆。具体事件为公开继承 IEvent 的 final 类型，使用 RTTI 和 std::type_index 精确分桶。公开依赖 `spark_glm`，不依赖 SDL3、ImGui、Vulkan 或 Application。 |
 | `engine/rhi` · `spark_rhi` | Vulkan Context、Device、队列、命令录制、同步、资源和 WSI。不依赖上层场景、渲染策略或应用。 |
 | `engine/application` | 窗口、平台适配（`ApplicationPlatform` / SDL3 / Headless）、文件系统注册、应用生命周期和帧循环。拥有 `EventManager` 与 `InputTracker`，公开依赖 `spark_event`，不含 ImGui。 |
 | `engine/scene` · `spark_scene` | CPU 逻辑世界、场景独立资源、Flecs 层级、变换与实体克隆。可独立于图形设备运行。 |
 | `engine/camera` · `spark_camera` | 相机位姿、投影与平台无关的输入意图和控制逻辑。仅依赖 `spark_glm`，可脱离 Application 单独构建。 |
+| `engine/camera` · `spark_camera_input` | 可选输入映射，依赖 spark_camera 和 spark_event。FlyCameraInput 消费过滤后的状态，平台负责执行鼠标锁定请求。 |
 | `engine/asset` · `spark_asset` | 读取文件并转换为 Scene 定义的 CPU 数据。解析器是私有实现。通过 Scene 接口创建实体，不创建 GPU 资源。 |
 | `engine/render` · `spark_render` | 从 Scene 读取逻辑数据，通过 RHI 管理 GPU 资源、准备绘制数据并录制命令。不依赖 Asset 或具体文件格式。 |
-| `engine/ui` · `spark_ui` | ImGui 上下文与控件 API；SDL3 与 Vulkan 后端为私有实现。实现 `InputFilter`，不进入 RHI 或通用事件头。 |
-| `samples` / `samples/common` | 组合模块，展示正常调用路径，验证阶段目标。输入映射与 UI 接线放在 common，由需要的 Sample 显式链接。 |
+| `engine/ui` · `spark_ui` | ImGuiLayer 负责平台接线、输入过滤与通用控件。私有依赖 spark_application，隐藏 SDL3 和 Vulkan 后端。 |
+| `engine/ui/panels` · `spark_ui_panels` | 可选调试面板，依赖 spark_ui 和 spark_camera。 |
+| `samples` | 组合模块并显式链接所需输入和面板 target。公共能力放在对应引擎模块，不另设 common 层。 |
+
+- 事件统一通过 EventManager 在主线程分发。内部类型放在 private，非模板逻辑放在 cpp。EventSubscription 通过 RAII 解除订阅，不能比管理器长寿。借用事件必须禁用入队。新增订阅在最外层分发结束后生效，取消立即生效。
+- 原生输入在平台层转译，由 InputTracker 按序确定归属。业务事件和查询必须经过相同的 UI 过滤。每逻辑帧只重置一次瞬时输入，失焦与挂起必须取消旧操作。UI 先解除回调和过滤器，再按 GPU 完成条件释放后端。
 | `third_party` / `android` | 第三方依赖与许可 / Android 工程、平台配置与资源打包。 |
 
 - Scene 是 Render 与未来 Physics 的公共底座。Scene 不依赖 Asset、Render、Physics、RHI 或 Vulkan。Asset 和 Render 都使用 Scene 的数据契约，二者互不依赖。未来 Physics 可独立读取几何和变换，本阶段不增加物理接口。

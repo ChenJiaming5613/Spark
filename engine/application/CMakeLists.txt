@@ -4,10 +4,10 @@ add_library(spark_application STATIC
         application_platform.h
         input_sdl3.h
         input_sdl3.cpp
-        wsi_platform_sdl3.h
-        wsi_platform_sdl3.cpp
-        wsi_platform_headless.h
-        wsi_platform_headless.cpp
+        application_platform_sdl3.h
+        application_platform_sdl3.cpp
+        application_platform_headless.h
+        application_platform_headless.cpp
         file_system_sdl3.h
         file_system_sdl3.cpp
         run_config.h

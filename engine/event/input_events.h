@@ -5,78 +5,143 @@
 
 #include <glm/glm.hpp>
 
-#include "event_manager.h"
+#include "event.h"
 #include "input_types.h"
 #include "input_state.h"
 
 namespace spark::event {
 
-struct KeyEvent
+struct KeyEvent final : public IEvent
 {
+    KeyEvent(Key key, KeyAction action)
+        : key(key)
+        , action(action)
+    {
+    }
+
     Key       key;
     KeyAction action;
 };
 
-struct MouseMoveEvent
+struct MouseMoveEvent final : public IEvent
 {
+    MouseMoveEvent(glm::vec2 position, glm::vec2 delta)
+        : position(position)
+        , delta(delta)
+    {
+    }
+
     glm::vec2 position;
     glm::vec2 delta;
 };
 
-struct MouseButtonEvent
+struct MouseButtonEvent final : public IEvent
 {
+    MouseButtonEvent(MouseButton button, bool pressed, glm::vec2 position)
+        : button(button)
+        , pressed(pressed)
+        , position(position)
+    {
+    }
+
     MouseButton button;
     bool        pressed;
     glm::vec2   position;
 };
 
-struct MouseWheelEvent
+struct MouseWheelEvent final : public IEvent
 {
+    MouseWheelEvent(glm::vec2 delta)
+        : delta(delta)
+    {
+    }
+
     glm::vec2 delta;
 };
 
-struct TouchDownEvent
+struct TouchDownEvent final : public IEvent
 {
+    TouchDownEvent(uint64_t id, glm::vec2 position)
+        : id(id)
+        , position(position)
+    {
+    }
+
     uint64_t  id;
     glm::vec2 position;
 };
 
-struct TouchMoveEvent
+struct TouchMoveEvent final : public IEvent
 {
+    TouchMoveEvent(uint64_t id, glm::vec2 position, glm::vec2 delta)
+        : id(id)
+        , position(position)
+        , delta(delta)
+    {
+    }
+
     uint64_t  id;
     glm::vec2 position;
     glm::vec2 delta;
 };
 
-struct TouchUpEvent
+struct TouchUpEvent final : public IEvent
 {
+    TouchUpEvent(uint64_t id, glm::vec2 position)
+        : id(id)
+        , position(position)
+    {
+    }
+
     uint64_t  id;
     glm::vec2 position;
 };
 
-struct TouchCancelEvent
+struct TouchCancelEvent final : public IEvent
 {
+    TouchCancelEvent(uint64_t id)
+        : id(id)
+    {
+    }
+
     uint64_t id;
 };
 
-struct WindowFocusEvent
+struct WindowFocusEvent final : public IEvent
 {
+    WindowFocusEvent(bool focused)
+        : focused(focused)
+    {
+    }
+
     bool focused;
 };
 
-struct WindowResizeEvent
+struct WindowResizeEvent final : public IEvent
 {
+    WindowResizeEvent(uint32_t width, uint32_t height)
+        : width(width)
+        , height(height)
+    {
+    }
+
     uint32_t width;
     uint32_t height;
 };
 
-struct WindowCloseEvent
+struct WindowCloseEvent final : public IEvent
 {
 };
 
 // Borrows the InputState owned by InputTracker; never enqueue this event.
-struct InputStateEvent
+struct InputStateEvent final : public IEvent
 {
+    InputStateEvent(const InputState& state, float deltaSeconds)
+        : state(state)
+        , deltaSeconds(deltaSeconds)
+    {
+    }
+
     const InputState& state;
     float             deltaSeconds;
 };

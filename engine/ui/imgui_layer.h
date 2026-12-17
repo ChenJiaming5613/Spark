@@ -1,71 +1,47 @@
 #pragma once
 
-#include <cstdint>
-#include <vector>
-
-#include <glm/glm.hpp>
-#include <volk.h>
-
+#include <memory>
 #include "event/input_filter.h"
-#include "ui/imgui_platform_sdl3.h"
-#include "ui/imgui_renderer.h"
 
-struct SDL_Window;
-typedef union SDL_Event SDL_Event;
+namespace spark::application {
+class Application;
+}
 
 namespace spark::rhi {
-class Context;
-class Device;
+class CommandBuffer;
 struct RenderPassInfo;
 }  // namespace spark::rhi
 
 namespace spark::ui {
 
-// Logical-coordinate rectangle for an interactive panel. Touch-downs inside a
-// registered region are owned by the UI; regions are refreshed each frame.
-struct UiRect
-{
-    float minX = 0.F;
-    float minY = 0.F;
-    float maxX = 0.F;
-    float maxY = 0.F;
-
-    [[nodiscard]] bool Contains(glm::vec2 point) const;
-};
-
-// Single ImGui context. Unified NewFrame/Render/Shutdown, capture queries for
-// InputFilter and per-frame hit regions for touch input. SDL3/Vulkan backends
-// are private implementation details.
+// Owns the ImGui context and reserves ImGuiIO::UserData for panel hit regions. Application and its device must outlive this layer.
 class ImGuiLayer final : public event::InputFilter
 {
 public:
-    ImGuiLayer() = default;
+    ImGuiLayer();
     ~ImGuiLayer() override;
     ImGuiLayer(const ImGuiLayer&)            = delete;
     ImGuiLayer& operator=(const ImGuiLayer&) = delete;
 
-    [[nodiscard]] bool Init(rhi::Context& context, rhi::Device& device, const rhi::RenderPassInfo& backbufferPass, SDL_Window* window);
-
-    void               ProcessEvent(const SDL_Event& event);
-    void               NewFrame();
-    void               Render(VkCommandBuffer cmd);
+    // Headless succeeds without creating a context. Shutdown requires completed GPU work.
+    [[nodiscard]] bool Init(application::Application& application, const rhi::RenderPassInfo& renderPass);
     void               Shutdown();
-    [[nodiscard]] bool IsInitialized() const { return m_initialized; }
+    void               NewFrame();
+    void               Render(rhi::CommandBuffer& cmd);
+    [[nodiscard]] bool IsInitialized() const { return m_backend != nullptr; }
+    [[nodiscard]] bool UsesTouch() const;
 
-    // Replaced every frame after the panels are built; hidden panels simply
-    // are not re-registered.
-    void SetHitRegions(std::vector<UiRect> regions);
+    // Call between Begin and End for each interactive panel, before input dispatch.
+    static void RegisterCurrentWindow();
 
-    // event::InputFilter
     [[nodiscard]] bool CaptureKeyboard() const override;
     [[nodiscard]] bool CaptureMouse() const override;
+    [[nodiscard]] bool CaptureMouseAt(glm::vec2 position) const override;
     [[nodiscard]] bool CaptureTouch(uint64_t id, glm::vec2 position) const override;
 
 private:
-    bool                m_initialized = false;
-    ImGuiPlatformSDL3   m_platform;
-    ImGuiRenderer       m_renderer;
-    std::vector<UiRect> m_hitRegions;
+    struct Backend;
+    std::unique_ptr<Backend> m_backend;
 };
 
 }  // namespace spark::ui

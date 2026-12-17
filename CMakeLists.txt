@@ -53,7 +53,6 @@ add_subdirectory(third_party/vma "${CMAKE_BINARY_DIR}/third_party/vma" EXCLUDE_F
 add_subdirectory(engine)
 
 if (SPARK_BUILD_APPLICATION)
-    add_subdirectory(samples/common)
     add_subdirectory(samples/s00_clear)
     add_subdirectory(samples/s01_triangle)
     add_subdirectory(samples/s02_indexed_quad)
@@ -66,6 +65,6 @@ if (SPARK_BUILD_APPLICATION)
     add_subdirectory(samples/sandbox)
 endif ()
 
-if (WIN32 AND BUILD_TESTING)
+if (BUILD_TESTING AND (WIN32 OR NOT SPARK_BUILD_APPLICATION))
     add_subdirectory(tests)
 endif ()

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <typeindex>
 
 namespace spark::event {
 
@@ -25,11 +26,11 @@ public:
 private:
     friend class EventManager;
 
-    EventSubscription(EventManager* manager, const void* typeKey, uint64_t subscriptionId);
+    EventSubscription(EventManager* manager, std::type_index type, uint64_t subscriptionId);
 
-    EventManager* m_manager = nullptr;
-    const void*   m_typeKey = nullptr;
-    uint64_t      m_id      = 0;
+    EventManager*   m_eventManager = nullptr;
+    std::type_index m_eventType{typeid(void)};
+    uint64_t        m_subscriptionId = 0;
 };
 
 }  // namespace spark::event

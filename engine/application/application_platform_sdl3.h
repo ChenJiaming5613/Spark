@@ -28,14 +28,13 @@ public:
 
     bool SetRelativeMouseMode(bool enabled) override;
 
-    // Single, clearable native-event callback for the UI backend. Always
-    // receives every SDL event, including those filtered from the business layer.
+    // Single, clearable native-event callback for the UI backend. Receives
+    // raw events before filtering, except stale gestures during suspension.
     using NativeEventCallback = std::function<void(const SDL_Event&)>;
     void SetNativeEventCallback(NativeEventCallback callback);
     void ClearNativeEventCallback();
 
-    // Seed focus and window size into the tracker during Init (WSI may poll
-    // before the first business frame).
+    // Seed focus and size after WSI initialization completes.
     void SyncInitialState() override;
 
 private:

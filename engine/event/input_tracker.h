@@ -49,24 +49,19 @@ public:
     // drop them in the first BeginFrame.
     void SeedWindowState(bool focused, glm::vec2 windowSize);
 
+    // Replace stale gestures during repeated zero-extent surface polls.
+    void ResetPendingWindowState(bool focused, uint32_t width, uint32_t height);
     void DispatchCurrentState(float deltaSeconds);
 
     [[nodiscard]] const InputState& GetState() const;
 
 private:
-    enum class MouseOwner : uint8_t
+    enum class InputOwner : uint8_t
     {
         None,
         UI,
         App,
-    };
-
-    struct RealTouch
-    {
-        uint64_t  id = 0;
-        glm::vec2 startPosition{0.F};
-        glm::vec2 position{0.F};
-        bool      appOwned = false;
+        Suppressed,
     };
 
     using PendingEvent =
@@ -78,26 +73,18 @@ private:
 
     std::vector<PendingEvent> m_pending;
 
-    // Physical device state (independent of filtering).
-    std::bitset<KeyCount>                    m_realKeysDown{};
-    std::bitset<KeyCount>                    m_keySuppressed{};
-    std::bitset<MouseButtonCount>            m_realButtonsDown{};
-    std::bitset<MouseButtonCount>            m_buttonSuppressed{};
-    std::array<MouseOwner, MouseButtonCount> m_buttonOwner{};
-
-    std::vector<RealTouch> m_realTouches;
-
-    glm::vec2 m_realMousePosition{0.F};
-
-    bool m_keyboardCaptured = false;
-    bool m_focusLost        = false;
-    bool m_ignoreNextDelta  = false;
+    // Only replay advances ownership. Later events in the batch cannot affect earlier ones.
+    std::array<InputOwner, KeyCount>         m_keyOwner{};
+    std::array<InputOwner, MouseButtonCount> m_buttonOwner{};
+    std::vector<uint64_t>                    m_uiTouches;
+    bool                                     m_focusLost       = false;
+    bool                                     m_ignoreNextDelta = false;
 
     [[nodiscard]] bool CaptureKeyboard() const;
     [[nodiscard]] bool CaptureMouse() const;
     [[nodiscard]] bool CaptureTouch(uint64_t id, glm::vec2 position) const;
 
-    [[nodiscard]] MouseOwner CurrentMouseOwner() const;
+    [[nodiscard]] InputOwner CurrentMouseOwner() const;
 
     void ReconcileCapture();
     void SynthesizeKeyRelease(Key key);
@@ -115,7 +102,7 @@ private:
     void DispatchOne(const WindowResizeEvent& event);
     void DispatchOne(const WindowCloseEvent& event);
 
-    [[nodiscard]] RealTouch* FindRealTouch(uint64_t id);
+    bool RemoveTouch(uint64_t id);
 };
 
 }  // namespace spark::event

@@ -8,24 +8,44 @@
 
 namespace spark::event::test {
 
-struct PanelEvent
+struct PanelEvent final : public IEvent
 {
+    PanelEvent(bool visible)
+        : visible(visible)
+    {
+    }
+
     bool visible;
 };
 
 // Same layout as PanelEvent but a distinct type: must not cross-deliver.
-struct OtherPanelEvent
+struct OtherPanelEvent final : public IEvent
 {
+    OtherPanelEvent(bool visible)
+        : visible(visible)
+    {
+    }
+
     bool visible;
 };
 
-struct ValueEvent
+struct ValueEvent final : public IEvent
 {
+    ValueEvent(int value)
+        : value(value)
+    {
+    }
+
     int value;
 };
 
-struct BorrowedEvent
+struct BorrowedEvent final : public IEvent
 {
+    BorrowedEvent(const std::string& text)
+        : text(text)
+    {
+    }
+
     const std::string& text;
 };
 

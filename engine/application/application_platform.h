@@ -22,7 +22,21 @@ public:
     virtual void SyncInitialState() = 0;
 
 protected:
-    event::InputTracker* m_inputTracker = nullptr;
+    event::InputTracker* m_inputTracker   = nullptr;
+    bool                 m_closeRequested = false;
+    bool                 m_pollingFrame   = false;
+
+private:
+    friend class Application;
+    // WSI calls PollEvents directly while waiting for a nonzero surface.
+    // Only the application pump collects gestures for a rendered frame.
+    bool PollFrameEvents()
+    {
+        m_pollingFrame   = true;
+        const bool alive = PollEvents();
+        m_pollingFrame   = false;
+        return alive;
+    }
 };
 
 }  // namespace spark::application

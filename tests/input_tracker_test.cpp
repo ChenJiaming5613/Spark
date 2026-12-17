@@ -78,7 +78,7 @@ TEST_CASE("InputTracker accumulates mouse deltas within a frame only", "[input]"
     REQUIRE(tracker.GetState().GetMouseDelta() == glm::vec2{0.F});
 }
 
-TEST_CASE("Keyboard capture suppresses keys and keeps suppression until re-press", "[input]")
+TEST_CASE("R03 Keyboard capture suppresses keys and keeps suppression until re-press", "[input]")
 {
     EventManager manager;
     InputTracker tracker(manager);
@@ -109,7 +109,7 @@ TEST_CASE("Keyboard capture suppresses keys and keeps suppression until re-press
     tracker.DispatchCurrentState(0.F);
     REQUIRE(delivered.size() == 2);
 
-    // UI releases capture while the key is still physically held: still suppressed.
+    // The physical release during capture must allow the next fresh press.
     filter.keyboard = false;
     tracker.BeginFrame();
     tracker.DispatchCurrentState(0.F);
@@ -117,7 +117,6 @@ TEST_CASE("Keyboard capture suppresses keys and keeps suppression until re-press
 
     // A fresh press works again.
     tracker.BeginFrame();
-    tracker.Process(KeyEvent{Key::W, KeyAction::Released});
     tracker.Process(KeyEvent{Key::W, KeyAction::Pressed});
     tracker.DispatchCurrentState(0.F);
     REQUIRE(tracker.GetState().IsKeyDown(Key::W));

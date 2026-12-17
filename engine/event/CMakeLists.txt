@@ -1,4 +1,5 @@
 add_library(spark_event STATIC
+        event.h
         event_manager.h
         event_manager.cpp
         event_subscription.h

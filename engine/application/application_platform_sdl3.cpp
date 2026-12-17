@@ -1,7 +1,7 @@
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_vulkan.h>
 
-#include "wsi_platform_sdl3.h"
+#include "application_platform_sdl3.h"
 
 #include "base/log.h"
 #include "input_sdl3.h"
@@ -23,6 +23,11 @@ ApplicationPlatformSDL3::~ApplicationPlatformSDL3()
 
 bool ApplicationPlatformSDL3::Init(const std::string& title, uint32_t width, uint32_t height)
 {
+#if defined(__ANDROID__)
+    SDL_SetHint(SDL_HINT_MOUSE_TOUCH_EVENTS, "0");
+#else
+    SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "0");
+#endif
     if(!SDL_Init(SDL_INIT_VIDEO))
     {
         SPARK_LOG_ERROR("Failed to init SDL.");
@@ -61,7 +66,14 @@ void ApplicationPlatformSDL3::SyncInitialState()
     // WSI initialization may poll before the first business frame. Seed the
     // initial focused state and logical window size directly; BeginFrame then
     // drops any stale gestures polled during that window.
-    m_inputTracker->SeedWindowState(true, glm::vec2{static_cast<float>(m_width), static_cast<float>(m_height)});
+    int width = 0, height = 0;
+    if(SDL_GetWindowSize(m_window, &width, &height))
+    {
+        m_width  = static_cast<uint32_t>(width);
+        m_height = static_cast<uint32_t>(height);
+    }
+    m_inputTracker->SeedWindowState(SDL_GetKeyboardFocus() == m_window,
+                                    glm::vec2{static_cast<float>(m_width), static_cast<float>(m_height)});
 }
 
 bool ApplicationPlatformSDL3::IsOurWindow(uint32_t windowId) const
@@ -82,17 +94,25 @@ void ApplicationPlatformSDL3::ClearNativeEventCallback()
 bool ApplicationPlatformSDL3::PollEvents()
 {
     const uint32_t ourId = m_window ? SDL_GetWindowID(m_window) : 0;
-    SDL_Event      event;
+    // Surface suspension can last many polls. Keep only the latest size and
+    // focus, and discard queued gestures before the next rendered frame.
+    bool      suspended = !m_pollingFrame || (SDL_GetWindowFlags(m_window) & SDL_WINDOW_MINIMIZED) != 0;
+    SDL_Event event;
     while(SDL_PollEvent(&event))
     {
-        // The UI backend always sees the raw event, including ones filtered
-        // from the business layer. Its return value is intentionally ignored.
+        if(event.type == SDL_EVENT_WINDOW_MINIMIZED && IsOurWindow(event.window.windowID))
+            suspended = true;
+        const bool windowEvent = event.type >= SDL_EVENT_WINDOW_FIRST && event.type <= SDL_EVENT_WINDOW_LAST;
+        // Do not fill ImGui's input queue with stale motion while no frames run.
+        if(suspended && !windowEvent && event.type != SDL_EVENT_QUIT)
+            continue;
         if(m_nativeCallback)
             m_nativeCallback(event);
 
         const bool alive = TranslateSdlEvent(event, *m_inputTracker, m_width, m_height, ourId);
         if(!alive)
         {
+            m_closeRequested = true;
             if(m_relativeEnabled)
                 SetRelativeMouseMode(false);
             return false;
@@ -118,6 +138,13 @@ bool ApplicationPlatformSDL3::PollEvents()
             }
         }
     }
+    if(suspended)
+    {
+        if(m_relativeEnabled)
+            SetRelativeMouseMode(false);
+        m_inputTracker->ResetPendingWindowState(
+            SDL_GetKeyboardFocus() == m_window && !(SDL_GetWindowFlags(m_window) & SDL_WINDOW_MINIMIZED), m_width, m_height);
+    }
     return true;
 }
 
@@ -132,10 +159,10 @@ bool ApplicationPlatformSDL3::SetRelativeMouseMode(bool enabled)
     if(!result)
         SPARK_LOG_ERROR("Failed to {} relative mouse mode.", enabled ? "enable" : "disable");
 
-    m_relativeEnabled = result ? enabled : false;
+    m_relativeEnabled = SDL_GetWindowRelativeMouseMode(m_window);
     if(m_inputTracker)
         m_inputTracker->SetRelativeMouseEnabled(m_relativeEnabled);
-    return result;
+    return result && m_relativeEnabled == enabled;
 }
 
 bool ApplicationPlatformSDL3::ConsumeResizeRequest()

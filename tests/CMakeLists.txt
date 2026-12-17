@@ -21,8 +21,9 @@ add_executable(spark_event_tests
         event_manager_test.cpp
         event_manager_test_tu2.cpp
         input_tracker_test.cpp
+        input_regression_test.cpp
 )
-target_link_libraries(spark_event_tests PRIVATE spark_event Catch2::Catch2WithMain)
+target_link_libraries(spark_event_tests PRIVATE spark_event spark_camera_input Catch2::Catch2WithMain)
 add_test(NAME spark_event_tests COMMAND spark_event_tests)
 
 if (NOT SPARK_BUILD_APPLICATION)

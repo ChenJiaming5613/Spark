@@ -4,10 +4,10 @@
 
 namespace spark::event {
 
-EventSubscription::EventSubscription(EventManager* manager, const void* typeKey, uint64_t subscriptionId)
-    : m_manager(manager)
-    , m_typeKey(typeKey)
-    , m_id(subscriptionId)
+EventSubscription::EventSubscription(EventManager* manager, std::type_index type, uint64_t subscriptionId)
+    : m_eventManager(manager)
+    , m_eventType(type)
+    , m_subscriptionId(subscriptionId)
 {
 }
 
@@ -17,13 +17,13 @@ EventSubscription::~EventSubscription()
 }
 
 EventSubscription::EventSubscription(EventSubscription&& other) noexcept
-    : m_manager(other.m_manager)
-    , m_typeKey(other.m_typeKey)
-    , m_id(other.m_id)
+    : m_eventManager(other.m_eventManager)
+    , m_eventType(other.m_eventType)
+    , m_subscriptionId(other.m_subscriptionId)
 {
-    other.m_manager = nullptr;
-    other.m_typeKey = nullptr;
-    other.m_id      = 0;
+    other.m_eventManager   = nullptr;
+    other.m_eventType      = typeid(void);
+    other.m_subscriptionId = 0;
 }
 
 EventSubscription& EventSubscription::operator=(EventSubscription&& other) noexcept
@@ -31,30 +31,30 @@ EventSubscription& EventSubscription::operator=(EventSubscription&& other) noexc
     if(this != &other)
     {
         Unsubscribe();
-        m_manager       = other.m_manager;
-        m_typeKey       = other.m_typeKey;
-        m_id            = other.m_id;
-        other.m_manager = nullptr;
-        other.m_typeKey = nullptr;
-        other.m_id      = 0;
+        m_eventManager         = other.m_eventManager;
+        m_eventType            = other.m_eventType;
+        m_subscriptionId       = other.m_subscriptionId;
+        other.m_eventManager   = nullptr;
+        other.m_eventType      = typeid(void);
+        other.m_subscriptionId = 0;
     }
     return *this;
 }
 
 void EventSubscription::Unsubscribe()
 {
-    if(m_manager)
+    if(m_eventManager)
     {
-        m_manager->Unsubscribe(m_id);
-        m_manager = nullptr;
-        m_typeKey = nullptr;
-        m_id      = 0;
+        m_eventManager->Unsubscribe(m_eventType, m_subscriptionId);
+        m_eventManager   = nullptr;
+        m_eventType      = typeid(void);
+        m_subscriptionId = 0;
     }
 }
 
 bool EventSubscription::IsSubscribed() const
 {
-    return m_manager != nullptr;
+    return m_eventManager != nullptr;
 }
 
 EventManager::DispatchScope::DispatchScope(EventManager& manager)
@@ -71,62 +71,95 @@ EventManager::DispatchScope::~DispatchScope()
     }
 }
 
-void EventManager::Unsubscribe(uint64_t id)
+EventSubscription EventManager::SubscribeInternal(EventType type, Callback callback)
 {
-    auto it = m_slotById.find(id);
-    if(it == m_slotById.end())
+    auto&      bucket = m_eventBuckets[type];
+    const auto id     = m_nextId++;
+    if(m_dispatchDepth)
+        MarkDirty(type, bucket);
+    auto& slots = m_dispatchDepth ? bucket.pending : bucket.handlers;
+    slots.push_back({id, std::move(callback)});
+    return EventSubscription(this, type, id);
+}
+
+void EventManager::Dispatch(const IEvent& event)
+{
+    auto it = m_eventBuckets.find(typeid(event));
+    if(it == m_eventBuckets.end())
+        return;
+
+    // References to buckets survive rehash during a nested subscription.
+    DispatchScope scope(*this);
+    for(auto& slot : it->second.handlers)
+        if(slot.active)
+            slot.callback(event);
+}
+
+void EventManager::Unsubscribe(EventType type, uint64_t id)
+{
+    auto it = m_eventBuckets.find(type);
+    if(it == m_eventBuckets.end())
+        return;
+    auto& bucket = it->second;
+    for(auto* slots : {&bucket.handlers, &bucket.pending})
     {
+        auto slot = std::find_if(slots->begin(), slots->end(), [id](const auto& entry) { return entry.id == id; });
+        if(slot == slots->end())
+            continue;
+        slot->active = false;
+        MarkDirty(type, bucket);
+        if(!m_dispatchDepth)
+            FlushAndCompact();
         return;
     }
+}
 
-    detail::HandlerSlot* slot = it->second;
-    slot->active              = false;
-    m_slotById.erase(it);
-
-    if(m_dispatchDepth == 0)
+void EventManager::MarkDirty(EventType type, EventBucket& bucket)
+{
+    if(!bucket.dirty)
     {
-        FlushAndCompact();
+        m_dirty.push_back(type);
+        bucket.dirty = true;
     }
 }
 
 void EventManager::FlushAndCompact()
 {
-    // Pending subscriptions become visible only after the outermost dispatch
-    // returns. Drop any that were cancelled while still pending.
-    for(auto& pending : m_pendingAdds)
+    // Destroy captures only after the buckets are stable, as destruction may unsubscribe.
+    std::list<HandlerSlot> retired;
+    for(auto type : m_dirty)
     {
-        if(pending.slot && pending.slot->active)
+        auto  it     = m_eventBuckets.find(type);
+        auto& bucket = it->second;
+        bucket.dirty = false;
+        auto& slots  = bucket.handlers;
+        slots.splice(slots.end(), bucket.pending);
+        for(auto slot = slots.begin(); slot != slots.end();)
         {
-            m_slots.push_back(std::move(pending.slot));
+            auto current = slot++;
+            if(!current->active)
+                retired.splice(retired.end(), slots, current);
         }
+        if(slots.empty())
+            m_eventBuckets.erase(it);
     }
-    m_pendingAdds.clear();
-
-    m_slots.erase(std::remove_if(m_slots.begin(), m_slots.end(),
-                                 [](const std::unique_ptr<detail::HandlerSlot>& slot) { return !slot || !slot->active; }),
-                  m_slots.end());
+    m_dirty.clear();
 }
 
 void EventManager::DispatchQueued()
 {
     if(m_draining)
-    {
         return;
-    }
     m_draining = true;
-
-    std::deque<std::unique_ptr<detail::QueueNode>> batch;
-    batch.swap(m_queue);
-
-    for(auto& node : batch)
+    struct DrainScope
     {
-        if(node)
-        {
-            node->DispatchTo(*this);
-        }
-    }
-
-    m_draining = false;
+        bool& draining;
+        ~DrainScope() { draining = false; }
+    } scope{m_draining};
+    std::vector<std::unique_ptr<IEvent>> batch;
+    batch.swap(m_queue);
+    for(const auto& event : batch)
+        Dispatch(*event);
 }
 
 void EventManager::ClearQueued()

@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "event_test_types.h"
+#include "event/input_events.h"
 
 using namespace spark::event;
 
@@ -136,4 +137,56 @@ TEST_CASE("Events with borrowed state cannot be enqueued", "[event]")
 {
     STATIC_REQUIRE_FALSE(CanEnqueue<test::BorrowedEvent>);
     STATIC_REQUIRE(CanEnqueue<test::ValueEvent>);
+}
+
+TEST_CASE("IEvent uses exact dynamic type, including nested cross-bucket dispatch", "[event]")
+{
+    STATIC_REQUIRE_FALSE(CanEnqueue<int>);
+    STATIC_REQUIRE_FALSE(CanEnqueue<IEvent>);
+    STATIC_REQUIRE_FALSE(CanEnqueue<InputStateEvent>);
+    EventManager      manager;
+    EventSubscription outer, added;
+    int               calls = 0;
+    outer                   = manager.Subscribe<test::PanelEvent>([&](const test::PanelEvent&) {
+        outer.Unsubscribe();
+        added          = manager.Subscribe<test::ValueEvent>([&](const auto&) { ++calls; });
+        auto cancelled = manager.Subscribe<test::ValueEvent>([&](const auto&) { calls += 100; });
+        cancelled.Unsubscribe();
+        manager.Dispatch(test::ValueEvent{0});
+    });
+    const test::PanelEvent panel{true};
+    const IEvent&          base = panel;
+    manager.Dispatch(base);
+    REQUIRE_FALSE(outer.IsSubscribed());
+    REQUIRE(calls == 0);
+    manager.Dispatch(test::ValueEvent{1});
+    REQUIRE(calls == 1);
+}
+
+TEST_CASE("Queue owns move-only event payloads and rejects recursive drains", "[event]")
+{
+    struct Payload final : IEvent
+    {
+        explicit Payload(int value)
+            : number(std::make_unique<int>(value))
+        {
+        }
+        std::unique_ptr<int> number;
+    };
+    EventManager     manager;
+    std::vector<int> values;
+    auto             sub = manager.Subscribe<Payload>([&](const Payload& event) {
+        values.push_back(*event.number);
+        if(*event.number == 1)
+        {
+            manager.Enqueue(Payload{3});
+            manager.DispatchQueued();
+            manager.ClearQueued();
+        }
+    });
+    manager.Enqueue(Payload{1});
+    manager.Enqueue(Payload{2});
+    manager.DispatchQueued();
+    manager.DispatchQueued();
+    REQUIRE(values == std::vector<int>{1, 2});
 }
