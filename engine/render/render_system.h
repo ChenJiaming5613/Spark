@@ -9,9 +9,6 @@
 #include "rhi/descriptor_set.h"
 #include "base/hash.h"
 
-namespace spark::event {
-class InputFilter;
-}
 namespace spark::scene {
 class Scene;
 class ResourceStorage;

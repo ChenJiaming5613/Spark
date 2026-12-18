@@ -1,6 +1,6 @@
 #pragma once
 
-namespace spark::event {
+namespace spark::input {
 class InputFilter;
 }
 
@@ -22,7 +22,7 @@ public:
     virtual void               NewFrame() = 0;
 
     // Installs the native event callback and the single input-filter slot.
-    virtual void AttachInput(const event::InputFilter& filter) = 0;
+    virtual void AttachInput(const input::InputFilter& filter) = 0;
     virtual void DetachInput()                                 = 0;
 
     virtual void               Shutdown()        = 0;

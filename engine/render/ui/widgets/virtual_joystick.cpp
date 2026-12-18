@@ -2,10 +2,10 @@
 
 #include <algorithm>
 #include <imgui.h>
-#include "event/virtual_joystick.h"
+#include "input/virtual_joystick.h"
 
 namespace spark::ui {
-void DrawVirtualJoystick(const event::JoystickState& stick)
+void DrawVirtualJoystick(const input::JoystickState& stick)
 {
     ImDrawList*  draw = ImGui::GetBackgroundDrawList();
     const ImVec2 center(stick.center.x, stick.center.y);

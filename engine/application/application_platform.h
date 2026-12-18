@@ -3,7 +3,7 @@
 #include <memory>
 #include <string>
 
-#include "event/input_tracker.h"
+#include "input/input_tracker.h"
 #include "rhi/wsi.h"
 
 namespace spark::application {
@@ -29,7 +29,7 @@ public:
     [[nodiscard]] bool       PrefersTouchInput() const;
 
     // Installed by Application before Init() and before any PollEvents().
-    void SetInputTracker(event::InputTracker& tracker) { m_inputTracker = &tracker; }
+    void SetInputTracker(input::InputTracker& tracker) { m_inputTracker = &tracker; }
 
     // Returns true only after the platform actually changed the mode.
     bool SetRelativeMouseMode(bool enabled);
@@ -43,7 +43,7 @@ private:
     std::unique_ptr<Impl> m_impl;
     uint32_t              m_width          = 0;
     uint32_t              m_height         = 0;
-    event::InputTracker*  m_inputTracker   = nullptr;
+    input::InputTracker*  m_inputTracker   = nullptr;
     bool                  m_closeRequested = false;
     bool                  m_pollingFrame   = false;
 

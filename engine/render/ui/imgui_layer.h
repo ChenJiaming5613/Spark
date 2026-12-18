@@ -2,7 +2,7 @@
 
 #include <memory>
 
-#include "event/input_filter.h"
+#include "input/input_filter.h"
 
 namespace spark::rhi {
 class CommandBuffer;
@@ -18,7 +18,7 @@ class ImGuiPlatform;
 // Owns exactly one ImGui context, the panel hit regions and an ImGuiPass.
 // Borrows ImGuiPlatform, which must outlive this layer. The context is owned;
 // ImGuiIO::UserData is reserved for panel registration. No copy or move.
-class ImGuiLayer final : public event::InputFilter
+class ImGuiLayer final : public input::InputFilter
 {
 public:
     ImGuiLayer();

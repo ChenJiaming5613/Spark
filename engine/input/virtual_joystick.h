@@ -4,7 +4,7 @@
 
 #include "input_types.h"
 
-namespace spark::event {
+namespace spark::input {
 
 struct JoystickState
 {
@@ -36,4 +36,4 @@ private:
     uint64_t      m_touchId = 0;
 };
 
-}  // namespace spark::event
+}  // namespace spark::input

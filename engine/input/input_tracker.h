@@ -8,12 +8,12 @@
 
 #include "math/math.h"
 
-#include "event_manager.h"
+#include "event/event_manager.h"
 #include "input_events.h"
 #include "input_filter.h"
 #include "input_state.h"
 
-namespace spark::event {
+namespace spark::input {
 
 // Owns the single InputState instance per Application. Device events are
 // staged by Process(), filtered once in DispatchCurrentState() against the
@@ -21,7 +21,7 @@ namespace spark::event {
 class InputTracker
 {
 public:
-    explicit InputTracker(EventManager& eventManager);
+    explicit InputTracker(event::EventManager& eventManager);
 
     // Non-owning; nullptr lets all input through. Only change on the main
     // thread and outside input dispatch. Existing ownership is preserved.
@@ -53,8 +53,6 @@ public:
     void ResetPendingWindowState(bool focused, uint32_t width, uint32_t height);
     void DispatchCurrentState(float deltaSeconds);
 
-    [[nodiscard]] const InputState& GetState() const;
-
 private:
     enum class InputOwner : uint8_t
     {
@@ -67,9 +65,9 @@ private:
     using PendingEvent =
         std::variant<KeyEvent, MouseMoveEvent, MouseButtonEvent, MouseWheelEvent, TouchDownEvent, TouchMoveEvent, TouchUpEvent, TouchCancelEvent, WindowFocusEvent, WindowResizeEvent, WindowCloseEvent>;
 
-    EventManager&      m_eventManager;
-    const InputFilter* m_filter = nullptr;
-    InputState         m_state;
+    event::EventManager& m_eventManager;
+    const InputFilter*   m_filter = nullptr;
+    InputState           m_state;
 
     std::vector<PendingEvent> m_pending;
 
@@ -105,4 +103,4 @@ private:
     bool RemoveTouch(uint64_t id);
 };
 
-}  // namespace spark::event
+}  // namespace spark::input

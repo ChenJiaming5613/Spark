@@ -20,11 +20,13 @@ add_test(NAME spark_camera_tests COMMAND spark_camera_tests)
 add_executable(spark_event_tests
         event_manager_test.cpp
         event_manager_test_tu2.cpp
-        input_tracker_test.cpp
-        input_regression_test.cpp
 )
-target_link_libraries(spark_event_tests PRIVATE spark_event spark_camera_input Catch2::Catch2WithMain)
+target_link_libraries(spark_event_tests PRIVATE spark_event Catch2::Catch2WithMain)
 add_test(NAME spark_event_tests COMMAND spark_event_tests)
+
+add_executable(spark_input_tests input_tracker_test.cpp input_regression_test.cpp)
+target_link_libraries(spark_input_tests PRIVATE spark_input spark_camera_input Catch2::Catch2WithMain)
+add_test(NAME spark_input_tests COMMAND spark_input_tests)
 
 if (NOT SPARK_BUILD_APPLICATION)
     return()
@@ -44,7 +46,17 @@ add_executable(spark_tests
 )
 
 if (SPARK_HEADLESS)
-    target_sources(spark_tests PRIVATE headless_test.cpp)
+    target_sources(spark_tests PRIVATE headless_test.cpp gltf_viewer_test.cpp)
+    target_link_libraries(spark_tests PRIVATE spark_application_gltf_viewer)
+    # Exercise the runtime file system without requiring the external Sponza checkout.
+    add_custom_target(spark_viewer_test_assets
+        COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different
+            "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/asset/models" "$<TARGET_FILE_DIR:spark_tests>/models"
+        COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different
+            "${CMAKE_BINARY_DIR}/samples/s08_gltf_scene/compiled/shaders" "$<TARGET_FILE_DIR:spark_tests>/shaders"
+        VERBATIM)
+    add_dependencies(spark_viewer_test_assets spark_s08_gltf_scene_shaders)
+    add_dependencies(spark_tests spark_viewer_test_assets)
 endif ()
 spark_deploy_application_runtime(spark_tests)
 

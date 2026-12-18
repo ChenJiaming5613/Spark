@@ -1,24 +1,27 @@
 #include <catch2/catch_test_macros.hpp>
 #include "math/math.h"
-#include "event/input_tracker.h"
+#include "input/input_tracker.h"
 #include "camera/fly_camera_controller_input.h"
 
 using namespace spark;
 using namespace spark::event;
+using namespace spark::input;
 namespace {
 struct InputFixture : InputFilter
 {
-    EventManager                  manager;
-    InputTracker                  tracker{manager};
-    const InputState&             state       = tracker.GetState();
-    bool                          mouse       = false;
-    bool                          useRegions  = false;
-    bool                          keyboard    = false;
-    bool                          allowChange = true;
-    std::vector<bool>             requests;
-    spark::camera::FlyCameraControllerInput fly;
-    MouseButtonEvent              down{MouseButton::Right, true, {}};
-    MouseButtonEvent              up{MouseButton::Right, false, {}};
+    EventManager      manager;
+    InputTracker      tracker{manager};
+    InputState        state;
+    EventSubscription snapshot = manager.Subscribe<InputStateEvent>([this](const auto& frame) { state = frame.state; });
+    bool              locked   = false;
+    bool              mouse    = false;
+    bool              useRegions  = false;
+    bool              keyboard    = false;
+    bool              allowChange = true;
+    std::vector<bool> requests;
+    spark::camera::FlyCameraControllerInput fly{manager};
+    MouseButtonEvent                        down{MouseButton::Right, true, {}};
+    MouseButtonEvent                        up{MouseButton::Right, false, {}};
 
     InputFixture()
     {
@@ -34,7 +37,10 @@ struct InputFixture : InputFilter
     {
         requests.push_back(enabled);
         if(allowChange)
+        {
+            locked = enabled;
             tracker.SetRelativeMouseEnabled(enabled);
+        }
         return allowChange;
     }
 
@@ -44,10 +50,9 @@ struct InputFixture : InputFilter
         tracker.BeginFrame();
         (tracker.Process(events), ...);
         tracker.DispatchCurrentState(0.016F);
-        auto input = fly.Update(state);
-        if(fly.WantsRelativeMouseMode() != state.IsRelativeMouseEnabled())
+        if(fly.WantsRelativeMouseMode() != fly.IsRelativeMouseEnabled())
             SetMode(fly.WantsRelativeMouseMode());
-        return input;
+        return fly.GetControlInput();
     }
 };
 }  // namespace
@@ -74,7 +79,7 @@ TEST_CASE_METHOD(InputFixture, "R04 Fast click within a frame", "[input]")
 {
     Frame(down, up);
     Frame();
-    REQUIRE_FALSE(state.IsRelativeMouseEnabled());
+    REQUIRE_FALSE(locked);
     REQUIRE(requests.empty());
 }
 
@@ -82,7 +87,7 @@ TEST_CASE_METHOD(InputFixture, "R05 Right click across two frames", "[input]")
 {
     Frame(down);
     Frame(up);
-    REQUIRE_FALSE(state.IsRelativeMouseEnabled());
+    REQUIRE_FALSE(locked);
     REQUIRE(requests == std::vector<bool>{true, false});
 }
 
@@ -136,7 +141,8 @@ TEST_CASE_METHOD(InputFixture, "Same-frame presses use their own coordinates", "
     mouse      = true;
     int  count = 0;
     auto sub   = manager.Subscribe<MouseButtonEvent>([&](const auto& event) {
-        CHECK(state.IsMouseButtonDown(event.button) == event.pressed);
+        CHECK(event.button == MouseButton::Right);
+        CHECK(event.pressed == (count == 0));
         ++count;
     });
     Frame(down, MouseMoveEvent{{110, 10}, {110, 10}}, up, MouseButtonEvent{MouseButton::Right, true, {110, 10}});
@@ -158,10 +164,10 @@ TEST_CASE_METHOD(InputFixture, "Mouse request failures do not enable movement or
     REQUIRE(Frame().move.z == 1);
     allowChange = false;
     REQUIRE(Frame(up).move == math::vec3(0));
-    REQUIRE(state.IsRelativeMouseEnabled());
+    REQUIRE(locked);
     allowChange = true;
     Frame();
-    REQUIRE_FALSE(state.IsRelativeMouseEnabled());
+    REQUIRE_FALSE(locked);
 }
 
 TEST_CASE_METHOD(InputFixture, "Touch roles use origin and reset on reused IDs", "[input]")
@@ -180,8 +186,8 @@ TEST_CASE_METHOD(InputFixture, "Suspension drops stale gestures and close has no
 {
     Frame(TouchDownEvent{1, {300, 300}}, KeyEvent{Key::W, KeyAction::Pressed});
     int  cancels = 0, states = 0, closes = 0;
-    auto cancel = manager.Subscribe<TouchCancelEvent>([&](const auto&) {
-        CHECK(state.GetTouches().empty());
+    auto cancel = manager.Subscribe<TouchCancelEvent>([&](const auto& event) {
+        CHECK(event.id == 1);
         ++cancels;
     });
     auto tick   = manager.Subscribe<InputStateEvent>([&](const auto&) { ++states; });
@@ -193,6 +199,7 @@ TEST_CASE_METHOD(InputFixture, "Suspension drops stale gestures and close has no
     tracker.ResetPendingWindowState(true, 1024, 768);
     tracker.DispatchCurrentState(0.F);
     REQUIRE(cancels == 1);
+    REQUIRE(state.GetTouches().empty());
     REQUIRE(state.IsFocused());
     REQUIRE(state.GetWindowSize() == math::vec2{1024, 768});
     REQUIRE_FALSE(state.IsKeyDown(Key::W));

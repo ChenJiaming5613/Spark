@@ -12,7 +12,7 @@ target_link_libraries(spark_render
         PUBLIC
         spark_scene
         spark_rhi
-        spark_event
+        spark_input
         spark_imgui
         PRIVATE
         spark_utils

@@ -27,7 +27,7 @@ public:
 
     [[nodiscard]] bool Init() override;
     void               NewFrame() override;
-    void               AttachInput(const event::InputFilter& filter) override;
+    void               AttachInput(const input::InputFilter& filter) override;
     void               DetachInput() override;
     void               Shutdown() override;
 
@@ -91,7 +91,7 @@ void ImGuiPlatformSDL3::NewFrame()
         ImGui_ImplSDL3_NewFrame();
 }
 
-void ImGuiPlatformSDL3::AttachInput(const event::InputFilter& filter)
+void ImGuiPlatformSDL3::AttachInput(const input::InputFilter& filter)
 {
     if(!m_initialized || m_inputAttached)
         return;

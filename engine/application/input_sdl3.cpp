@@ -1,14 +1,14 @@
 #include "input_sdl3.h"
 
-#include "event/input_events.h"
-#include "event/input_tracker.h"
+#include "input/input_events.h"
+#include "input/input_tracker.h"
 
 #include <SDL3/SDL.h>
 
 namespace spark::application {
 namespace {
 
-using namespace spark::event;
+using namespace spark::input;
 
 Key MapScancode(SDL_Scancode scancode)
 {
@@ -60,9 +60,9 @@ MouseButton MapMouseButton(uint8_t button)
 
 }  // namespace
 
-bool TranslateSdlEvent(const SDL_Event& event, event::InputTracker& tracker, uint32_t width, uint32_t height, uint32_t ourWindowId)
+bool TranslateSdlEvent(const SDL_Event& event, input::InputTracker& tracker, uint32_t width, uint32_t height, uint32_t ourWindowId)
 {
-    using namespace spark::event;
+    using namespace spark::input;
 
     const bool ours = ourWindowId != 0;
 

@@ -1,9 +1,9 @@
 #pragma once
 
-namespace spark::event {
+namespace spark::input {
 struct JoystickState;
 }
 
 namespace spark::ui {
-void DrawVirtualJoystick(const event::JoystickState& state);
+void DrawVirtualJoystick(const input::JoystickState& state);
 }

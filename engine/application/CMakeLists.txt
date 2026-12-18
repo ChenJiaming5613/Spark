@@ -1,6 +1,6 @@
 add_library(spark_application STATIC application.cpp)
 target_include_directories(spark_application PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/..")
-target_link_libraries(spark_application PUBLIC spark_rhi spark_utils spark_math spark_event Vulkan::Headers)
+target_link_libraries(spark_application PUBLIC spark_rhi spark_utils spark_math spark_event spark_input Vulkan::Headers)
 target_compile_definitions(spark_application PRIVATE SPARK_HEADLESS=$<BOOL:${SPARK_HEADLESS}>)
 
 add_library(spark_application_imgui STATIC)
@@ -36,4 +36,21 @@ function(spark_deploy_application_runtime target)
                 "$<TARGET_FILE:SDL3::SDL3-shared>" "$<TARGET_FILE_DIR:${target}>"
             VERBATIM)
     endif ()
+endfunction()
+
+add_library(spark_application_gltf_viewer STATIC gltf_viewer_application.cpp)
+target_link_libraries(spark_application_gltf_viewer
+    PUBLIC spark_application spark_scene spark_camera_input spark_render
+    PRIVATE spark_asset spark_application_imgui spark_render_panels)
+
+function(add_spark_gltf_viewer target)
+    add_spark_application(${target} ${ARGN})
+    target_link_libraries(${target} PRIVATE spark_application_gltf_viewer)
+    set(shader_dir "${PROJECT_SOURCE_DIR}/engine/render/shaders")
+    add_spark_shaders(${target}
+        CONFIG "${shader_dir}/scene.cfg"
+        SOURCES "${shader_dir}/forward.slang" "${shader_dir}/common/transform.slang"
+                "${shader_dir}/material/surface.slang" "${shader_dir}/lighting/brdf.slang"
+                "${shader_dir}/lighting/lighting.slang" "${shader_dir}/postprocess/tonemapping.slang"
+        OUTPUTS forward_VSMain.vert.spv forward_PSMain.frag.spv forward_PSMain.srgb.frag.spv)
 endfunction()

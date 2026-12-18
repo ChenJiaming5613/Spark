@@ -37,7 +37,7 @@ public:
         io.DeltaTime               = 1.F / 60.F;
     }
 
-    void AttachInput(const event::InputFilter&) override {}
+    void AttachInput(const input::InputFilter&) override {}
     void DetachInput() override {}
     void Shutdown() override {}
 

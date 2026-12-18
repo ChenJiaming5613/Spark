@@ -9,14 +9,13 @@
 
 #include "input_types.h"
 
-namespace spark::event {
+namespace spark::input {
 
 class InputTracker;
 
 // Read-only view of the filtered input for the current frame. The storage is
-// owned and updated exclusively by InputTracker; GetState() and InputStateEvent
-// both refer to this same instance. Do not retain pointers/spans across the
-// next update.
+// owned and updated exclusively by InputTracker; InputStateEvent borrows it only
+// during synchronous dispatch. Do not retain pointers or spans.
 class InputState
 {
 public:
@@ -60,4 +59,4 @@ private:
     bool m_relativeMouseEnabled = false;
 };
 
-}  // namespace spark::event
+}  // namespace spark::input

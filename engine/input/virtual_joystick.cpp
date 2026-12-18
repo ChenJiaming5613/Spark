@@ -2,7 +2,7 @@
 
 #include <algorithm>
 
-namespace spark::event {
+namespace spark::input {
 
 namespace {
 
@@ -74,4 +74,4 @@ const JoystickState& VirtualJoystick::GetState() const
     return m_state;
 }
 
-}  // namespace spark::event
+}  // namespace spark::input

@@ -3,6 +3,7 @@ add_subdirectory(rhi)
 
 add_subdirectory(math)
 add_subdirectory(event)
+add_subdirectory(input)
 add_subdirectory(camera)
 
 set(FLECS_STATIC ON CACHE BOOL "Build the Flecs static library" FORCE)

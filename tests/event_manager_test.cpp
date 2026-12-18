@@ -5,7 +5,6 @@
 #include <vector>
 
 #include "event_test_types.h"
-#include "event/input_events.h"
 
 using namespace spark::event;
 
@@ -143,7 +142,6 @@ TEST_CASE("IEvent uses exact dynamic type, including nested cross-bucket dispatc
 {
     STATIC_REQUIRE_FALSE(CanEnqueue<int>);
     STATIC_REQUIRE_FALSE(CanEnqueue<IEvent>);
-    STATIC_REQUIRE_FALSE(CanEnqueue<InputStateEvent>);
     EventManager      manager;
     EventSubscription outer, added;
     int               calls = 0;

@@ -23,7 +23,7 @@ public:
         return false;
     }
     void NewFrame() override {}
-    void AttachInput(const event::InputFilter&) override { ++attachments; }
+    void AttachInput(const input::InputFilter&) override { ++attachments; }
     void DetachInput() override {}
     void Shutdown() override { ++shutdowns; }
 

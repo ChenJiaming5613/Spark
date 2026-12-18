@@ -106,6 +106,12 @@ bool Application::Run(int argc, char** argv)
         return false;
     }
 
+    struct RunScope
+    {
+        Application& app;
+        ~RunScope() { app.FinishRun(); }
+    } runScope{*this};
+
     m_platform.SyncInitialState();
     utils::FrameClock clock(SPARK_HEADLESS != 0);
 

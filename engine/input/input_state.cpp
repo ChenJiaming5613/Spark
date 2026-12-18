@@ -1,6 +1,6 @@
 #include "input_state.h"
 
-namespace spark::event {
+namespace spark::input {
 
 size_t InputState::KeyIndex(Key key)
 {
@@ -77,4 +77,4 @@ bool InputState::IsRelativeMouseEnabled() const
     return m_relativeMouseEnabled;
 }
 
-}  // namespace spark::event
+}  // namespace spark::input

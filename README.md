@@ -2,6 +2,8 @@
 
 Spark 是面向 Windows、Linux 和 Android 的 Vulkan 1.1 实时渲染框架。
 
+输入消费和新样例接入见 [输入订阅与 glTF Viewer](docs/Event-Input-GltfViewer.md)。基础样例继续使用 Application。场景浏览样例可派生 GltfViewerApplication，在 OnInit 中加载一个或多个模型，按需覆盖 OnUI、OnUpdate 和 OnRender。
+
 ## Scene 样例
 
 `spark_s07_scene` 用 Flecs 父子关系和 Cascade 查询驱动三个立方体。三个立方体共享同一个 MeshID 和一组 GeometryGpu 顶点及索引缓冲。父节点带动左右立方体绕转，中间立方体同时绕自身 X 轴旋转。Scene 使用 Flecs `v4.2.0`（`6566d4b7bdc597d0b74d5e0a4104d4ae6ac49402`，MIT）。

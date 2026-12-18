@@ -2,9 +2,9 @@
 
 #include <algorithm>
 
-namespace spark::event {
+namespace spark::input {
 
-InputTracker::InputTracker(EventManager& eventManager)
+InputTracker::InputTracker(event::EventManager& eventManager)
     : m_eventManager(eventManager)
 {
 }
@@ -125,11 +125,6 @@ void InputTracker::SeedWindowState(bool focused, math::vec2 windowSize)
     m_state.m_focused    = focused;
     m_state.m_windowSize = windowSize;
     m_focusLost          = !focused;
-}
-
-const InputState& InputTracker::GetState() const
-{
-    return m_state;
 }
 
 void InputTracker::SynthesizeKeyRelease(Key key)
@@ -393,4 +388,4 @@ void InputTracker::DispatchCurrentState(float deltaSeconds)
     m_eventManager.Dispatch(InputStateEvent{m_state, deltaSeconds});
 }
 
-}  // namespace spark::event
+}  // namespace spark::input

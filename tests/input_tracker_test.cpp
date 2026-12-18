@@ -6,15 +6,29 @@
 #include "math/math.h"
 
 #include "event/event_manager.h"
-#include "event/input_events.h"
-#include "event/input_filter.h"
-#include "event/input_tracker.h"
-#include "event/virtual_joystick.h"
+#include "input/input_events.h"
+#include "input/input_filter.h"
+#include "input/input_tracker.h"
+#include "input/virtual_joystick.h"
 
 using namespace spark;
 using namespace spark::event;
+using namespace spark::input;
 
 namespace {
+
+template <class T>
+concept CanQueue = requires(EventManager& manager, T event) { manager.Enqueue(event); };
+static_assert(!CanQueue<InputStateEvent>);
+static_assert(CanQueue<KeyEvent>);
+
+struct InputSnapshot
+{
+    EventManager      manager;
+    InputTracker      tracker{manager};
+    InputState        state;
+    EventSubscription snapshot = manager.Subscribe<InputStateEvent>([this](const auto& frame) { state = frame.state; });
+};
 
 class FakeFilter final : public InputFilter
 {
@@ -35,11 +49,8 @@ public:
 
 }  // namespace
 
-TEST_CASE("InputTracker reports per-frame edges and publishes one state event", "[input]")
+TEST_CASE_METHOD(InputSnapshot, "InputTracker reports per-frame edges and publishes one state event", "[input]")
 {
-    EventManager manager;
-    InputTracker tracker(manager);
-
     int  stateEvents = 0;
     auto stateSub    = manager.Subscribe<InputStateEvent>([&](const InputStateEvent&) { ++stateEvents; });
 
@@ -49,41 +60,36 @@ TEST_CASE("InputTracker reports per-frame edges and publishes one state event", 
     tracker.Process(KeyEvent{Key::W, KeyAction::Released});
     tracker.DispatchCurrentState(0.016F);
 
-    REQUIRE(tracker.GetState().IsKeyPressed(Key::W));
-    REQUIRE(tracker.GetState().IsKeyReleased(Key::W));
-    REQUIRE_FALSE(tracker.GetState().IsKeyDown(Key::W));
+    REQUIRE(state.IsKeyPressed(Key::W));
+    REQUIRE(state.IsKeyReleased(Key::W));
+    REQUIRE_FALSE(state.IsKeyDown(Key::W));
     REQUIRE(stateEvents == 1);
 
     tracker.BeginFrame();
     tracker.DispatchCurrentState(0.016F);
-    REQUIRE_FALSE(tracker.GetState().IsKeyPressed(Key::W));
-    REQUIRE_FALSE(tracker.GetState().IsKeyReleased(Key::W));
+    REQUIRE_FALSE(state.IsKeyPressed(Key::W));
+    REQUIRE_FALSE(state.IsKeyReleased(Key::W));
     REQUIRE(stateEvents == 2);
 }
 
-TEST_CASE("InputTracker accumulates mouse deltas within a frame only", "[input]")
+TEST_CASE_METHOD(InputSnapshot, "InputTracker accumulates mouse deltas within a frame only", "[input]")
 {
-    EventManager manager;
-    InputTracker tracker(manager);
-
     tracker.BeginFrame();
     tracker.Process(MouseButtonEvent{MouseButton::Right, true, {10.F, 10.F}});
     tracker.Process(MouseMoveEvent{{12.F, 13.F}, {2.F, 3.F}});
     tracker.Process(MouseMoveEvent{{16.F, 14.F}, {4.F, 1.F}});
     tracker.DispatchCurrentState(0.016F);
 
-    REQUIRE(tracker.GetState().GetMouseDelta() == math::vec2{6.F, 4.F});
+    REQUIRE(state.GetMouseDelta() == math::vec2{6.F, 4.F});
 
     tracker.BeginFrame();
     tracker.DispatchCurrentState(0.016F);
-    REQUIRE(tracker.GetState().GetMouseDelta() == math::vec2{0.F});
+    REQUIRE(state.GetMouseDelta() == math::vec2{0.F});
 }
 
-TEST_CASE("R03 Keyboard capture suppresses keys and keeps suppression until re-press", "[input]")
+TEST_CASE_METHOD(InputSnapshot, "R03 Keyboard capture suppresses keys and keeps suppression until re-press", "[input]")
 {
-    EventManager manager;
-    InputTracker tracker(manager);
-    FakeFilter   filter;
+    FakeFilter filter;
 
     std::vector<KeyAction> delivered;
     auto keySub = manager.Subscribe<KeyEvent>([&](const KeyEvent& e) { delivered.push_back(e.action); });
@@ -95,14 +101,14 @@ TEST_CASE("R03 Keyboard capture suppresses keys and keeps suppression until re-p
     tracker.Process(KeyEvent{Key::W, KeyAction::Pressed});
     tracker.DispatchCurrentState(0.F);
     REQUIRE(delivered == std::vector<KeyAction>{KeyAction::Pressed});
-    REQUIRE(tracker.GetState().IsKeyDown(Key::W));
+    REQUIRE(state.IsKeyDown(Key::W));
 
     // UI starts capturing; even with no new event, one synthetic release is emitted.
     filter.keyboard = true;
     tracker.BeginFrame();
     tracker.DispatchCurrentState(0.F);
     REQUIRE(delivered == std::vector<KeyAction>{KeyAction::Pressed, KeyAction::Released});
-    REQUIRE_FALSE(tracker.GetState().IsKeyDown(Key::W));
+    REQUIRE_FALSE(state.IsKeyDown(Key::W));
 
     // Physical release while captured is blocked.
     tracker.BeginFrame();
@@ -114,20 +120,18 @@ TEST_CASE("R03 Keyboard capture suppresses keys and keeps suppression until re-p
     filter.keyboard = false;
     tracker.BeginFrame();
     tracker.DispatchCurrentState(0.F);
-    REQUIRE_FALSE(tracker.GetState().IsKeyDown(Key::W));
+    REQUIRE_FALSE(state.IsKeyDown(Key::W));
 
     // A fresh press works again.
     tracker.BeginFrame();
     tracker.Process(KeyEvent{Key::W, KeyAction::Pressed});
     tracker.DispatchCurrentState(0.F);
-    REQUIRE(tracker.GetState().IsKeyDown(Key::W));
+    REQUIRE(state.IsKeyDown(Key::W));
 }
 
-TEST_CASE("Key pressed over UI is suppressed and its release does not leak", "[input]")
+TEST_CASE_METHOD(InputSnapshot, "Key pressed over UI is suppressed and its release does not leak", "[input]")
 {
-    EventManager manager;
-    InputTracker tracker(manager);
-    FakeFilter   filter;
+    FakeFilter filter;
     filter.keyboard = true;
 
     int  keyEvents = 0;
@@ -138,7 +142,7 @@ TEST_CASE("Key pressed over UI is suppressed and its release does not leak", "[i
     tracker.Process(KeyEvent{Key::W, KeyAction::Pressed});
     tracker.DispatchCurrentState(0.F);
     REQUIRE(keyEvents == 0);
-    REQUIRE_FALSE(tracker.GetState().IsKeyDown(Key::W));
+    REQUIRE_FALSE(state.IsKeyDown(Key::W));
 
     filter.keyboard = false;
     tracker.BeginFrame();
@@ -147,11 +151,9 @@ TEST_CASE("Key pressed over UI is suppressed and its release does not leak", "[i
     REQUIRE(keyEvents == 0);
 }
 
-TEST_CASE("Mouse capture blocks UI clicks but preserves an app-owned drag across panels", "[input]")
+TEST_CASE_METHOD(InputSnapshot, "Mouse capture blocks UI clicks but preserves an app-owned drag across panels", "[input]")
 {
-    EventManager manager;
-    InputTracker tracker(manager);
-    FakeFilter   filter;
+    FakeFilter filter;
 
     int  mouseDown = 0;
     auto buttonSub = manager.Subscribe<MouseButtonEvent>([&](const MouseButtonEvent& e) {
@@ -170,7 +172,7 @@ TEST_CASE("Mouse capture blocks UI clicks but preserves an app-owned drag across
     tracker.DispatchCurrentState(0.F);
     REQUIRE(mouseDown == 0);
     REQUIRE(moves == 0);
-    REQUIRE(tracker.GetState().GetMouseDelta() == math::vec2{0.F});
+    REQUIRE(state.GetMouseDelta() == math::vec2{0.F});
 
     // Release the UI click.
     tracker.BeginFrame();
@@ -190,14 +192,12 @@ TEST_CASE("Mouse capture blocks UI clicks but preserves an app-owned drag across
     tracker.Process(MouseMoveEvent{{240.F, 200.F}, {40.F, 0.F}});
     tracker.DispatchCurrentState(0.F);
     REQUIRE(moves == 1);
-    REQUIRE(tracker.GetState().GetMouseDelta() == math::vec2{40.F, 0.F});
+    REQUIRE(state.GetMouseDelta() == math::vec2{40.F, 0.F});
 }
 
-TEST_CASE("Touch ownership is per id and never truncated", "[input]")
+TEST_CASE_METHOD(InputSnapshot, "Touch ownership is per id and never truncated", "[input]")
 {
-    EventManager manager;
-    InputTracker tracker(manager);
-    FakeFilter   filter;
+    FakeFilter filter;
 
     const uint64_t appId     = 0x1'0000'0001ULL;  // low 32 bits collide with uiId
     const uint64_t uiId      = 0x0000'0001ULL;
@@ -215,8 +215,8 @@ TEST_CASE("Touch ownership is per id and never truncated", "[input]")
     tracker.DispatchCurrentState(0.F);
 
     REQUIRE(downs == 1);
-    REQUIRE(tracker.GetState().GetTouches().size() == 1);
-    REQUIRE(tracker.GetState().GetTouches()[0].id == appId);
+    REQUIRE(state.GetTouches().size() == 1);
+    REQUIRE(state.GetTouches()[0].id == appId);
 
     // UI touch moving/cancelling must not affect business touches.
     tracker.BeginFrame();
@@ -224,21 +224,18 @@ TEST_CASE("Touch ownership is per id and never truncated", "[input]")
     tracker.Process(TouchCancelEvent{uiId});
     tracker.DispatchCurrentState(0.F);
     REQUIRE(cancels == 0);
-    REQUIRE(tracker.GetState().GetTouches().size() == 1);
+    REQUIRE(state.GetTouches().size() == 1);
 
     // App touch cancel removes it.
     tracker.BeginFrame();
     tracker.Process(TouchCancelEvent{appId});
     tracker.DispatchCurrentState(0.F);
     REQUIRE(cancels == 1);
-    REQUIRE(tracker.GetState().GetTouches().empty());
+    REQUIRE(state.GetTouches().empty());
 }
 
-TEST_CASE("Focus loss releases held input and clears accumulated state", "[input]")
+TEST_CASE_METHOD(InputSnapshot, "Focus loss releases held input and clears accumulated state", "[input]")
 {
-    EventManager manager;
-    InputTracker tracker(manager);
-
     auto keySub    = manager.Subscribe<KeyEvent>([](const KeyEvent&) {});
     auto buttonSub = manager.Subscribe<MouseButtonEvent>([](const MouseButtonEvent&) {});
 
@@ -248,29 +245,29 @@ TEST_CASE("Focus loss releases held input and clears accumulated state", "[input
     tracker.Process(MouseMoveEvent{{12.F, 12.F}, {2.F, 2.F}});
     tracker.DispatchCurrentState(0.F);
 
-    REQUIRE(tracker.GetState().IsKeyDown(Key::W));
-    REQUIRE(tracker.GetState().IsMouseButtonDown(MouseButton::Right));
+    REQUIRE(state.IsKeyDown(Key::W));
+    REQUIRE(state.IsMouseButtonDown(MouseButton::Right));
 
     tracker.BeginFrame();
     tracker.Process(WindowFocusEvent{false});
     tracker.DispatchCurrentState(0.F);
 
-    REQUIRE_FALSE(tracker.GetState().IsKeyDown(Key::W));
-    REQUIRE_FALSE(tracker.GetState().IsMouseButtonDown(MouseButton::Right));
-    REQUIRE_FALSE(tracker.GetState().IsFocused());
-    REQUIRE(tracker.GetState().GetMouseDelta() == math::vec2{0.F});
-    REQUIRE_FALSE(tracker.GetState().IsRelativeMouseEnabled());
+    REQUIRE_FALSE(state.IsKeyDown(Key::W));
+    REQUIRE_FALSE(state.IsMouseButtonDown(MouseButton::Right));
+    REQUIRE_FALSE(state.IsFocused());
+    REQUIRE(state.GetMouseDelta() == math::vec2{0.F});
+    REQUIRE_FALSE(state.IsRelativeMouseEnabled());
 
     // Repeated/move events after focus loss are ignored until focus is regained.
     tracker.BeginFrame();
     tracker.Process(KeyEvent{Key::W, KeyAction::Repeated});
     tracker.DispatchCurrentState(0.F);
-    REQUIRE_FALSE(tracker.GetState().IsKeyDown(Key::W));
+    REQUIRE_FALSE(state.IsKeyDown(Key::W));
 
     tracker.BeginFrame();
     tracker.Process(WindowFocusEvent{true});
     tracker.DispatchCurrentState(0.F);
-    REQUIRE(tracker.GetState().IsFocused());
+    REQUIRE(state.IsFocused());
 }
 
 TEST_CASE("VirtualJoystick maps screen directions, dead zone and rim, resets on idle", "[input]")

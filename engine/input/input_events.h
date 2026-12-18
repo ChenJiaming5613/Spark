@@ -5,13 +5,13 @@
 
 #include "math/math.h"
 
-#include "event.h"
+#include "event/event.h"
 #include "input_types.h"
 #include "input_state.h"
 
-namespace spark::event {
+namespace spark::input {
 
-struct KeyEvent final : public IEvent
+struct KeyEvent final : public event::IEvent
 {
     KeyEvent(Key key, KeyAction action)
         : key(key)
@@ -23,7 +23,7 @@ struct KeyEvent final : public IEvent
     KeyAction action;
 };
 
-struct MouseMoveEvent final : public IEvent
+struct MouseMoveEvent final : public event::IEvent
 {
     MouseMoveEvent(math::vec2 position, math::vec2 delta)
         : position(position)
@@ -35,7 +35,7 @@ struct MouseMoveEvent final : public IEvent
     math::vec2 delta;
 };
 
-struct MouseButtonEvent final : public IEvent
+struct MouseButtonEvent final : public event::IEvent
 {
     MouseButtonEvent(MouseButton button, bool pressed, math::vec2 position)
         : button(button)
@@ -49,7 +49,7 @@ struct MouseButtonEvent final : public IEvent
     math::vec2  position;
 };
 
-struct MouseWheelEvent final : public IEvent
+struct MouseWheelEvent final : public event::IEvent
 {
     MouseWheelEvent(math::vec2 delta)
         : delta(delta)
@@ -59,7 +59,7 @@ struct MouseWheelEvent final : public IEvent
     math::vec2 delta;
 };
 
-struct TouchDownEvent final : public IEvent
+struct TouchDownEvent final : public event::IEvent
 {
     TouchDownEvent(uint64_t id, math::vec2 position)
         : id(id)
@@ -71,7 +71,7 @@ struct TouchDownEvent final : public IEvent
     math::vec2 position;
 };
 
-struct TouchMoveEvent final : public IEvent
+struct TouchMoveEvent final : public event::IEvent
 {
     TouchMoveEvent(uint64_t id, math::vec2 position, math::vec2 delta)
         : id(id)
@@ -85,7 +85,7 @@ struct TouchMoveEvent final : public IEvent
     math::vec2 delta;
 };
 
-struct TouchUpEvent final : public IEvent
+struct TouchUpEvent final : public event::IEvent
 {
     TouchUpEvent(uint64_t id, math::vec2 position)
         : id(id)
@@ -97,7 +97,7 @@ struct TouchUpEvent final : public IEvent
     math::vec2 position;
 };
 
-struct TouchCancelEvent final : public IEvent
+struct TouchCancelEvent final : public event::IEvent
 {
     TouchCancelEvent(uint64_t id)
         : id(id)
@@ -107,7 +107,7 @@ struct TouchCancelEvent final : public IEvent
     uint64_t id;
 };
 
-struct WindowFocusEvent final : public IEvent
+struct WindowFocusEvent final : public event::IEvent
 {
     WindowFocusEvent(bool focused)
         : focused(focused)
@@ -117,7 +117,7 @@ struct WindowFocusEvent final : public IEvent
     bool focused;
 };
 
-struct WindowResizeEvent final : public IEvent
+struct WindowResizeEvent final : public event::IEvent
 {
     WindowResizeEvent(uint32_t width, uint32_t height)
         : width(width)
@@ -129,12 +129,12 @@ struct WindowResizeEvent final : public IEvent
     uint32_t height;
 };
 
-struct WindowCloseEvent final : public IEvent
+struct WindowCloseEvent final : public event::IEvent
 {
 };
 
 // Borrows the InputState owned by InputTracker; never enqueue this event.
-struct InputStateEvent final : public IEvent
+struct InputStateEvent final : public event::IEvent
 {
     InputStateEvent(const InputState& state, float deltaSeconds)
         : state(state)
@@ -146,9 +146,12 @@ struct InputStateEvent final : public IEvent
     float             deltaSeconds;
 };
 
+}  // namespace spark::input
+
+namespace spark::event {
 // InputStateEvent borrows state owned by InputTracker; it must not be enqueued.
 template <>
-struct Enqueueable<InputStateEvent> : std::false_type
+struct Enqueueable<input::InputStateEvent> : std::false_type
 {
 };
 

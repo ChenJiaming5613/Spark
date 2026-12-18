@@ -5,7 +5,7 @@
 
 #include "math/math.h"
 
-namespace spark::event {
+namespace spark::input {
 
 enum class Key : uint8_t
 {
@@ -54,4 +54,4 @@ struct TouchPoint
     bool       pressed = false;
 };
 
-}  // namespace spark::event
+}  // namespace spark::input

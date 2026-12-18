@@ -4,7 +4,7 @@
 
 #include "math/math.h"
 
-namespace spark::event {
+namespace spark::input {
 
 // Non-owning capture query installed into InputTracker by the UI layer.
 class InputFilter
@@ -18,4 +18,4 @@ public:
     [[nodiscard]] virtual bool CaptureTouch(uint64_t id, math::vec2 position) const = 0;
 };
 
-}  // namespace spark::event
+}  // namespace spark::input
