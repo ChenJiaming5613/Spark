@@ -1,5 +1,5 @@
 #include <catch2/catch_test_macros.hpp>
-#include <fstream>
+#include <filesystem>
 #include <vector>
 
 #include "application/application.h"
@@ -68,33 +68,6 @@ TEST_CASE("Offscreen platform requires no presentation extensions", "[applicatio
     CHECK_FALSE(platform.SetRelativeMouseMode(true));
     CHECK(platform.SetRelativeMouseMode(false));
     CHECK_FALSE(platform.PrefersTouchInput());
-}
-
-TEST_CASE("Headless file search preserves previous bytes on failure", "[application][headless]")
-{
-    namespace fs = std::filesystem;
-    FileSystem files;
-    REQUIRE(files.Init());
-    const fs::path name   = "spark-test-headless-file.tmp";
-    const auto     shared = fs::path("assets") / name;
-    REQUIRE_FALSE(fs::exists(name));
-    REQUIRE_FALSE(fs::exists(shared));
-    fs::create_directories(shared.parent_path());
-    std::ofstream(shared) << "b";
-    std::ofstream(name) << "a";
-    std::vector<uint8_t> bytes;
-    REQUIRE(files.ReadFile(name.string().c_str(), bytes));
-    CHECK(bytes == std::vector<uint8_t>{'a'});
-    std::ofstream(name).close();
-    REQUIRE(files.ReadFile(name.string().c_str(), bytes));
-    CHECK(bytes.empty());
-    fs::remove(name);
-    REQUIRE(files.ReadFile(name.string().c_str(), bytes));
-    CHECK(bytes == std::vector<uint8_t>{'b'});
-    fs::remove(shared);
-    CHECK_FALSE(files.ReadFile(name.string().c_str(), bytes));
-    CHECK_FALSE(files.ReadFile("", bytes));
-    CHECK(bytes == std::vector<uint8_t>{'b'});
 }
 
 namespace {

@@ -34,14 +34,18 @@ add_executable(spark_tests
         asset_test.cpp
         context_test.cpp
         intrusive_test.cpp
+        file_system_test.cpp
         file_test.cpp
         frame_clock_test.cpp
+        imgui_platform_test.cpp
         mesh_test.cpp
         renderer_test.cpp
         rhi_resource_test.cpp
 )
 
-spark_add_application_tests(spark_tests)
+if (SPARK_HEADLESS)
+    target_sources(spark_tests PRIVATE headless_test.cpp)
+endif ()
 spark_deploy_application_runtime(spark_tests)
 
 target_link_libraries(spark_tests PRIVATE
@@ -72,4 +76,4 @@ add_spark_shaders(spark_tests
             multiple_sets_VSMain.vert.spv multiple_sets_PSMain.frag.spv
             pbr_probe_VSMain.vert.spv pbr_probe_PSMain.frag.spv)
 
-add_test(NAME spark_tests COMMAND spark_tests)
+add_test(NAME spark_tests COMMAND spark_tests WORKING_DIRECTORY "$<TARGET_FILE_DIR:spark_tests>")

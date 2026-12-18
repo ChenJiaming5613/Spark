@@ -52,14 +52,14 @@ endif ()
 
 function(add_spark_application target)
     if (ANDROID AND NOT SPARK_HEADLESS)
-        add_library(${target} SHARED ${ARGN} $<TARGET_OBJECTS:spark_android_main>)
+        add_library(${target} SHARED ${ARGN})
     elseif (ANDROID OR WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
-        add_executable(${target} ${ARGN} $<TARGET_OBJECTS:spark_native_main>)
+        add_executable(${target} ${ARGN})
     else ()
         message(FATAL_ERROR "Unsupported platform for ${target}")
     endif ()
 
-    target_link_libraries(${target} PRIVATE spark_engine)
+    target_link_libraries(${target} PRIVATE spark_engine spark_application_main)
     spark_deploy_application_runtime(${target})
 endfunction()
 
