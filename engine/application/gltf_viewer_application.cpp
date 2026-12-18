@@ -34,11 +34,12 @@ bool GltfViewerApplication::InitViewer()
     if(!CreateImGuiPlatform(*this, m_imguiPlatform))
         return false;
     auto pass = device.GetBackbufferRenderPassInfo(rhi::BackbufferRenderPassType::ColorDepth);
-    if(!m_renderer.Init({.device = &device, .context = &GetWSI().GetContext(), .imguiPlatform = m_imguiPlatform.get(), .imguiRenderPass = &pass}))
+    if(!m_renderSystem.Init(
+           {.device = &device, .context = &GetWSI().GetContext(), .imguiPlatform = m_imguiPlatform.get(), .imguiRenderPass = &pass}))
         return false;
 
-    auto* scene = m_scenes.CreateScene();
-    if(!scene)
+    auto* scene = m_sceneSystem.CreateScene();
+    if(scene == nullptr)
         return false;
     m_cameraInput.SetUsesTouch(PrefersTouchInput());
     m_initializing   = true;
@@ -57,13 +58,13 @@ bool GltfViewerApplication::InitViewer()
             auto light = scene->CreateEntity();
             if(!light)
                 return false;
-            light.set(scene::DirectionalLightComponent{{1.F, 1.F, 1.F}, direction.x < 0 ? 4.F : 1.5F});
+            light.set(scene::DirectionalLightComponent{.color = {1.F, 1.F, 1.F}, .intensity = direction.x < 0 ? 4.F : 1.5F});
             light.get_mut<scene::TransformComponent>().rotation =
                 math::quatLookAtRH(math::normalize(direction), math::vec3(0, 1, 0));
         }
     }
     scene->UpdateTransforms();
-    if(!m_renderer.LoadScene(*scene))
+    if(!m_renderSystem.LoadScene(*scene))
         return false;
     scene->ReleaseCpuData();
     return true;
@@ -71,11 +72,11 @@ bool GltfViewerApplication::InitViewer()
 
 bool GltfViewerApplication::PrepareFrame()
 {
-    if(!m_scenes.GetActiveScene() && !InitViewer())
+    if((m_sceneSystem.GetActiveScene() == nullptr) && !InitViewer())
         return false;
-    if(!m_renderer.BeginFrame())
+    if(!m_renderSystem.BeginFrame())
         return false;
-    if(m_renderer.HasImGui())
+    if(m_renderSystem.HasImGui())
     {
         if(m_showCameraPanel)
             ui::DrawCameraPanel(m_camera, m_controller);
@@ -94,12 +95,12 @@ bool GltfViewerApplication::RenderFrame(double deltaTime, double elapsedTime)
     OnUpdate(static_cast<float>(deltaTime), elapsedTime);
     GetScene().UpdateTransforms();
 
-    if(m_enableController && m_renderer.HasImGui() && m_cameraInput.UsesTouch())
+    if(m_enableController && m_renderSystem.HasImGui() && m_cameraInput.UsesTouch())
         ui::DrawVirtualJoystick(m_cameraInput.GetVirtualJoystick().GetState());
 
     auto&      device = GetWSI().GetDevice();
     const auto extent = device.GetBackbufferImageView().GetImage().GetExtent();
-    if(!extent.width || !extent.height)
+    if(extent.width == 0U || extent.height == 0U)
         return false;
     const float              aspect = static_cast<float>(extent.width) / static_cast<float>(extent.height);
     const render::RenderView view{
@@ -119,17 +120,17 @@ bool GltfViewerApplication::RenderScene(rhi::CommandBuffer& cmd, const render::R
 {
     auto pass = GetWSI().GetDevice().GetBackbufferRenderPassInfo(rhi::BackbufferRenderPassType::ColorDepth);
     pass.clearColorValue[0]     = VkClearColorValue{.float32 = {0.04F, 0.04F, 0.04F, 1.F}};
-    pass.clearDepthStencilValue = {1.F, 0};
+    pass.clearDepthStencilValue = {.depth = 1.F, .stencil = 0};
     if(!cmd.BeginRenderPass(pass))
         return false;
-    const bool recorded = m_renderer.Render(cmd, pass, view);
+    const bool recorded = m_renderSystem.Render(cmd, pass, view);
     cmd.EndRenderPass();
     return recorded;
 }
 
 void GltfViewerApplication::FinishRun()
 {
-    if(m_scenes.GetActiveScene())
+    if(m_sceneSystem.GetActiveScene() != nullptr)
     {
         GetWSI().GetDevice().WaitIdle();
         OnShutdown();

@@ -31,24 +31,25 @@ protected:
     [[nodiscard]] bool          RenderScene(rhi::CommandBuffer& cmd, const render::RenderView& view);
 
     // Available from OnInit through OnShutdown.
-    scene::Scene&                GetScene() { return *m_scenes.GetActiveScene(); }
-    render::RenderSystem&        GetRenderSystem() { return m_renderer; }
+    scene::Scene&                GetScene() { return *m_sceneSystem.GetActiveScene(); }
+    render::RenderSystem&        GetRenderSystem() { return m_renderSystem; }
     camera::PerspectiveCamera&   GetCamera() { return m_camera; }
     camera::FlyCameraController& GetCameraController() { return m_controller; }
 
     void SetCameraPanelEnabled(bool enabled) { m_showCameraPanel = enabled; }
     void SetCameraControllerEnabled(bool enabled) { m_enableController = enabled; }
 
-private:
-    bool InitViewer();
     bool PrepareFrame() final;
     bool RenderFrame(double deltaTime, double elapsedTime) final;
     void FinishRun() final;
 
+private:
+    bool InitViewer();
+
     // RenderSystem borrows both the scene and platform. Destroy it first.
-    scene::SceneSystem                     m_scenes;
+    scene::SceneSystem                     m_sceneSystem;
     std::unique_ptr<render::ImGuiPlatform> m_imguiPlatform;
-    render::RenderSystem                   m_renderer;
+    render::RenderSystem                   m_renderSystem;
     camera::PerspectiveCamera              m_camera;
     camera::FlyCameraController            m_controller;
     camera::FlyCameraControllerInput       m_cameraInput{GetEventManager()};
