@@ -1,28 +1,27 @@
 #pragma once
 
 #include "math/math.h"
-
 #include "camera/camera.h"
 
 namespace spark::camera {
 
-struct PerspectiveDesc
+struct PerspectiveCameraDesc
 {
-    float verticalFovRadians = math::radians(60.F);
-    float nearPlane          = 0.1F;
-    float farPlane           = 1000.F;
+    float fovY = math::radians(60.F);
+    float near = 0.1F;
+    float far  = 1000.F;
 };
 
 class PerspectiveCamera final : public Camera
 {
 public:
-    explicit PerspectiveCamera(const PerspectiveDesc& desc = {});
+    explicit PerspectiveCamera(const PerspectiveCameraDesc& desc = {});
 
-    void                     SetPerspective(const PerspectiveDesc& desc);
+    void                     SetPerspective(const PerspectiveCameraDesc& desc);
     [[nodiscard]] math::mat4 GetProjectionMatrix(float aspectRatio) const override;
 
 private:
-    PerspectiveDesc m_perspective{};
+    PerspectiveCameraDesc m_desc{};
 };
 
 }  // namespace spark::camera

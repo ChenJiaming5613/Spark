@@ -8,7 +8,7 @@
 #include "asset/gltf_importer.h"
 #include "camera/fly_camera_controller.h"
 #include "camera/perspective_camera.h"
-#include "camera/fly_camera_input.h"
+#include "camera/fly_camera_controller_input.h"
 #include "render/render_system.h"
 #include "render/ui/panels/camera_panel.h"
 #include "render/ui/widgets/virtual_joystick.h"
@@ -62,9 +62,9 @@ protected:
     bool RenderFrame(double deltaTime, double) override
     {
         const float                      dt    = static_cast<float>(std::min(deltaTime, 0.1));
-        const camera::CameraControlInput input = m_flyCameraInput.Update(GetInputState());
-        if(m_flyCameraInput.WantsRelativeMouseMode() != GetInputState().IsRelativeMouseEnabled())
-            SetRelativeMouseMode(m_flyCameraInput.WantsRelativeMouseMode());
+        const camera::CameraControlInput input = m_flyCameraControllerInput.Update(GetInputState());
+        if(m_flyCameraControllerInput.WantsRelativeMouseMode() != GetInputState().IsRelativeMouseEnabled())
+            SetRelativeMouseMode(m_flyCameraControllerInput.WantsRelativeMouseMode());
         m_flyCameraController.Update(m_camera, input, dt);
 
         auto&      device = GetWSI().GetDevice();
@@ -77,8 +77,8 @@ protected:
 
         // The joystick is an input-state visualization, not an interactive
         // window: draw it after dispatch but never register a hit region.
-        if(m_renderSystem.HasImGui() && m_flyCameraInput.UsesTouch())
-            ui::DrawVirtualJoystick(m_flyCameraInput.GetVirtualJoystick().GetState());
+        if(m_renderSystem.HasImGui() && m_flyCameraControllerInput.UsesTouch())
+            ui::DrawVirtualJoystick(m_flyCameraControllerInput.GetVirtualJoystick().GetState());
 
         const float              aspectRatio = float(extent.width) / float(extent.height);
         const render::RenderView view{
@@ -126,7 +126,7 @@ private:
         if(!m_renderSystem.Init(info) || !m_renderSystem.LoadScene(*scene))
             return false;
         scene->ReleaseCpuData();
-        m_flyCameraInput.SetUsesTouch(PrefersTouchInput());
+        m_flyCameraControllerInput.SetUsesTouch(PrefersTouchInput());
         return true;
     }
 
@@ -138,7 +138,7 @@ private:
     render::RenderSystem                   m_renderSystem;
     camera::PerspectiveCamera              m_camera;
     camera::FlyCameraController            m_flyCameraController;
-    camera::FlyCameraInput                 m_flyCameraInput;
+    camera::FlyCameraControllerInput       m_flyCameraControllerInput;
 };
 
 int SparkMain(int, char**)

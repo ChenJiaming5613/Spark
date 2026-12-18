@@ -9,18 +9,13 @@
 
 namespace spark::camera {
 
-// Maps already-filtered InputState to a platform-agnostic CameraControlInput.
-// Owns the virtual joystick and the two touch ids (left stick / right look).
-// Uses active state queries only; never subscribes to InputStateEvent, so the
-// intent is applied exactly once per frame.
-class FlyCameraInput
+class FlyCameraControllerInput
 {
 public:
     [[nodiscard]] CameraControlInput            Update(const event::InputState& state);
     [[nodiscard]] bool                          WantsRelativeMouseMode() const { return m_wantsRelativeMouseMode; }
     [[nodiscard]] const event::VirtualJoystick& GetVirtualJoystick() const { return m_joystick; }
 
-    // True once a touch has been observed; the sample decides whether to draw the hint.
     [[nodiscard]] bool UsesTouch() const;
     void               SetUsesTouch(bool usesTouch);
 

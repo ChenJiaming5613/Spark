@@ -1,17 +1,15 @@
 #include "camera/fly_camera_controller.h"
 
-#include "camera/camera.h"
-
-#include <algorithm>
 #include <cassert>
 #include <cmath>
-
+#include "camera/camera.h"
 #include "math/math.h"
+#include "base/log.h"
 
 namespace spark::camera {
 namespace {
 
-bool IsValid(const FlyCameraSettings& settings)
+bool IsValid(const FlyCameraControllerSettings& settings)
 {
     return math::IsFinite(settings.moveSpeed) && settings.moveSpeed >= settings.minMoveSpeed
            && settings.moveSpeed <= settings.maxMoveSpeed && math::IsFinite(settings.boostMultiplier)
@@ -29,14 +27,14 @@ math::quat BuildOrientation(float yaw, float pitch)
 
 }  // namespace
 
-FlyCameraController::FlyCameraController(const FlyCameraSettings& settings)
+FlyCameraController::FlyCameraController(const FlyCameraControllerSettings& settings)
     : m_settings(settings)
     , m_moveSpeed(settings.moveSpeed)
 {
     if(!IsValid(settings))
     {
-        assert(false && "Invalid FlyCameraSettings; using defaults.");
-        m_settings  = FlyCameraSettings{};
+        SPARK_LOG_ERROR("Invalid FlyCameraSettings; using defaults.");
+        m_settings  = FlyCameraControllerSettings{};
         m_moveSpeed = m_settings.moveSpeed;
     }
 }
@@ -63,7 +61,7 @@ void FlyCameraController::SetHomeView(const math::vec3& position, const math::qu
     }
 }
 
-void FlyCameraController::ResetView(Camera& camera)
+void FlyCameraController::ResetView(Camera& camera) const
 {
     camera.SetPosition(m_homePosition);
     camera.SetRotation(m_homeRotation);
