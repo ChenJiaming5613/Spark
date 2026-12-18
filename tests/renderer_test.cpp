@@ -612,7 +612,7 @@ TEST_CASE("Production PBR shader matches glTF BRDF and neutral tone mapping refe
     test::RenderFixture f;
     f.BeginFrame();
     const auto read = [](const char* name) {
-        std::ifstream stream(std::string(SPARK_TEST_ARRAY_SHADER_DIR) + name, std::ios::binary | std::ios::ate);
+        std::ifstream stream(std::string(SPARK_TEST_PBR_SHADER_DIR) + name, std::ios::binary | std::ios::ate);
         REQUIRE(stream);
         const auto size = static_cast<size_t>(stream.tellg());
         REQUIRE(size % sizeof(uint32_t) == 0);

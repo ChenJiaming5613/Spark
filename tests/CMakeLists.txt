@@ -28,64 +28,70 @@ add_executable(spark_input_tests input_tracker_test.cpp input_regression_test.cp
 target_link_libraries(spark_input_tests PRIVATE spark_input spark_camera_input Catch2::Catch2WithMain)
 add_test(NAME spark_input_tests COMMAND spark_input_tests)
 
+add_executable(spark_base_tests intrusive_test.cpp)
+target_link_libraries(spark_base_tests PRIVATE spark_base Catch2::Catch2WithMain)
+add_test(NAME spark_base_tests COMMAND spark_base_tests)
+
 if (NOT SPARK_BUILD_APPLICATION)
     return()
 endif ()
 
-add_executable(spark_tests
-        asset_test.cpp
-        context_test.cpp
-        intrusive_test.cpp
-        file_system_test.cpp
-        file_test.cpp
-        frame_clock_test.cpp
-        imgui_platform_test.cpp
-        mesh_test.cpp
-        renderer_test.cpp
-        rhi_resource_test.cpp
-)
+add_executable(spark_utils_tests file_test.cpp frame_clock_test.cpp)
+target_link_libraries(spark_utils_tests PRIVATE spark_utils Catch2::Catch2WithMain)
+add_test(NAME spark_utils_tests COMMAND spark_utils_tests)
+
+set(asset_fixture_dir "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/asset/")
+add_executable(spark_asset_tests asset_test.cpp)
+target_link_libraries(spark_asset_tests PRIVATE spark_asset spark_utils Catch2::Catch2WithMain)
+target_compile_definitions(spark_asset_tests PRIVATE SPARK_ASSET_FIXTURE_DIR="${asset_fixture_dir}")
+add_test(NAME spark_asset_tests COMMAND spark_asset_tests)
+
+add_executable(spark_rhi_tests context_test.cpp rhi_resource_test.cpp)
+target_link_libraries(spark_rhi_tests PRIVATE spark_rhi Catch2::Catch2WithMain)
+target_compile_definitions(spark_rhi_tests PRIVATE
+        SPARK_TEST_SHADER_DIR="${CMAKE_BINARY_DIR}/samples/s01_triangle/compiled/shaders/"
+        SPARK_TEST_ARRAY_SHADER_DIR="${CMAKE_CURRENT_BINARY_DIR}/compiled/shaders/")
+add_dependencies(spark_rhi_tests spark_s01_triangle_shaders)
+add_spark_shaders(spark_rhi_tests
+    CONFIG shaders/descriptor_arrays.cfg
+    SOURCES shaders/descriptor_arrays.slang shaders/five_descriptors.slang shaders/multiple_sets.slang
+    OUTPUTS descriptor_arrays_VSMain.vert.spv descriptor_arrays_PSMain.frag.spv
+            five_descriptors_VSMain.vert.spv five_descriptors_PSMain.frag.spv
+            multiple_sets_VSMain.vert.spv multiple_sets_PSMain.frag.spv)
+add_test(NAME spark_rhi_tests COMMAND spark_rhi_tests)
+
+add_executable(spark_render_tests mesh_test.cpp renderer_test.cpp)
+target_link_libraries(spark_render_tests PRIVATE spark_render spark_asset spark_utils Catch2::Catch2WithMain)
+target_compile_definitions(spark_render_tests PRIVATE
+        SPARK_ASSET_FIXTURE_DIR="${asset_fixture_dir}"
+        SPARK_TEST_RENDER_SHADER_DIR="${CMAKE_BINARY_DIR}/samples/s08_gltf_scene/compiled/"
+        SPARK_TEST_PBR_SHADER_DIR="${CMAKE_CURRENT_BINARY_DIR}/compiled/shaders/")
+add_dependencies(spark_render_tests spark_s08_gltf_scene_shaders)
+add_spark_shaders(spark_render_tests
+    CONFIG shaders/pbr_probe.cfg
+    SOURCES shaders/pbr_probe.slang
+            "${PROJECT_SOURCE_DIR}/engine/render/shaders/lighting/brdf.slang"
+            "${PROJECT_SOURCE_DIR}/engine/render/shaders/postprocess/tonemapping.slang"
+    OUTPUTS pbr_probe_VSMain.vert.spv pbr_probe_PSMain.frag.spv)
+add_test(NAME spark_render_tests COMMAND spark_render_tests)
+
+add_executable(spark_application_tests file_system_test.cpp imgui_platform_test.cpp)
+target_link_libraries(spark_application_tests PRIVATE
+        spark_application spark_application_imgui spark_render Catch2::Catch2WithMain)
 
 if (SPARK_HEADLESS)
-    target_sources(spark_tests PRIVATE headless_test.cpp gltf_viewer_test.cpp)
-    target_link_libraries(spark_tests PRIVATE spark_application_gltf_viewer)
+    target_sources(spark_application_tests PRIVATE headless_test.cpp gltf_viewer_test.cpp)
+    target_link_libraries(spark_application_tests PRIVATE spark_application_gltf_viewer)
     # Exercise the runtime file system without requiring the external Sponza checkout.
     add_custom_target(spark_viewer_test_assets
         COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different
-            "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/asset/models" "$<TARGET_FILE_DIR:spark_tests>/models"
+            "${asset_fixture_dir}models" "$<TARGET_FILE_DIR:spark_application_tests>/models"
         COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different
-            "${CMAKE_BINARY_DIR}/samples/s08_gltf_scene/compiled/shaders" "$<TARGET_FILE_DIR:spark_tests>/shaders"
+            "${CMAKE_BINARY_DIR}/samples/s08_gltf_scene/compiled/shaders" "$<TARGET_FILE_DIR:spark_application_tests>/shaders"
         VERBATIM)
     add_dependencies(spark_viewer_test_assets spark_s08_gltf_scene_shaders)
-    add_dependencies(spark_tests spark_viewer_test_assets)
+    add_dependencies(spark_application_tests spark_viewer_test_assets)
 endif ()
-spark_deploy_application_runtime(spark_tests)
-
-target_link_libraries(spark_tests PRIVATE
-        spark_application
-        spark_application_imgui
-        spark_rhi
-        spark_utils
-        spark_asset
-        spark_render
-        Catch2::Catch2WithMain
-)
-
-target_compile_definitions(spark_tests PRIVATE
-        SPARK_ASSET_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/asset/"
-        SPARK_TEST_SHADER_DIR="${CMAKE_BINARY_DIR}/samples/s01_triangle/compiled/shaders/"
-        SPARK_TEST_RENDER_SHADER_DIR="${CMAKE_BINARY_DIR}/samples/s08_gltf_scene/compiled/"
-        SPARK_TEST_ARRAY_SHADER_DIR="${CMAKE_CURRENT_BINARY_DIR}/compiled/shaders/")
-
-# The PSO cache tests read the compiled triangle shaders from the s01 build output.
-add_dependencies(spark_tests spark_s01_triangle_shaders spark_s07_scene_shaders spark_s08_gltf_scene_shaders)
-add_spark_shaders(spark_tests
-    CONFIG shaders/descriptor_arrays.cfg
-    SOURCES shaders/descriptor_arrays.slang shaders/five_descriptors.slang shaders/multiple_sets.slang shaders/pbr_probe.slang
-            "${PROJECT_SOURCE_DIR}/engine/render/shaders/lighting/brdf.slang"
-            "${PROJECT_SOURCE_DIR}/engine/render/shaders/postprocess/tonemapping.slang"
-    OUTPUTS descriptor_arrays_VSMain.vert.spv descriptor_arrays_PSMain.frag.spv
-            five_descriptors_VSMain.vert.spv five_descriptors_PSMain.frag.spv
-            multiple_sets_VSMain.vert.spv multiple_sets_PSMain.frag.spv
-            pbr_probe_VSMain.vert.spv pbr_probe_PSMain.frag.spv)
-
-add_test(NAME spark_tests COMMAND spark_tests WORKING_DIRECTORY "$<TARGET_FILE_DIR:spark_tests>")
+spark_deploy_application_runtime(spark_application_tests)
+add_test(NAME spark_application_tests COMMAND spark_application_tests
+    WORKING_DIRECTORY "$<TARGET_FILE_DIR:spark_application_tests>")
