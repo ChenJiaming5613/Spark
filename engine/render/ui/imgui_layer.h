@@ -35,7 +35,6 @@ public:
     // Abandons an open frame without generating draw data. Used on error paths.
     void CancelFrame();
 
-    [[nodiscard]] bool UsesTouch() const;
 
     // Call between Begin and End for each interactive panel, before input dispatch.
     static void RegisterCurrentWindow();

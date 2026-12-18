@@ -16,7 +16,7 @@ if (SPARK_BUILD_APPLICATION)
     set(IMGUI_DIR "${PROJECT_SOURCE_DIR}/third_party/imgui")
     set(IMGUI_BACKENDS_DIR "${IMGUI_DIR}/backends")
 
-    if (NOT EXISTS "${IMGUI_DIR}/imgui.cpp" OR NOT EXISTS "${IMGUI_BACKENDS_DIR}/imgui_impl_sdl3.cpp" OR NOT EXISTS "${IMGUI_BACKENDS_DIR}/imgui_impl_vulkan.cpp")
+    if (NOT EXISTS "${IMGUI_DIR}/imgui.cpp" OR NOT EXISTS "${IMGUI_BACKENDS_DIR}/imgui_impl_vulkan.cpp")
         message(FATAL_ERROR "imgui submodule sources not found at: ${IMGUI_DIR}")
     endif ()
 
@@ -28,7 +28,7 @@ if (SPARK_BUILD_APPLICATION)
             "${IMGUI_DIR}/imgui_widgets.cpp"
             "${IMGUI_DIR}/imgui_tables.cpp"
     )
-    target_include_directories(spark_imgui PUBLIC "${IMGUI_DIR}")
+    target_include_directories(spark_imgui PUBLIC "${IMGUI_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}")
 
     add_subdirectory(utils)
     add_subdirectory(asset)
@@ -52,7 +52,7 @@ endif ()
 
 function(add_spark_application target)
     if (ANDROID)
-        add_library(${target} SHARED ${ARGN})
+        add_library(${target} SHARED ${ARGN} $<TARGET_OBJECTS:spark_android_main>)
     elseif (WIN32)
         add_executable(${target} ${ARGN})
     else ()
@@ -60,6 +60,7 @@ function(add_spark_application target)
     endif ()
 
     target_link_libraries(${target} PRIVATE spark_engine)
+    spark_deploy_application_runtime(${target})
 endfunction()
 
 function(add_spark_shaders target)

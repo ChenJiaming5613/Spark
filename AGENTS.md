@@ -42,6 +42,7 @@
 | `engine/render/ui/panels` · `spark_render_panels` | 可选调试面板，依赖 spark_render 和 spark_camera，保留 `spark::ui` 命名空间。widgets 编入 spark_render。 |
 | `samples` | 组合模块并显式链接所需输入和面板 target。公共能力放在对应引擎模块，不另设 common 层。 |
 
+- 引擎的 SDL3 直接依赖限于 engine/application，包含平台专属测试、Android 入口与 Windows 运行库部署。Sample 统一使用 add_spark_application。render/ui/imgui_platform.h 定义唯一平台契约，application/imgui_platform_sdl3.h 公开工厂，具体类留在 cpp。spark_application_imgui 私有链接 spark_imgui 和 SDL3，不链接 spark_render。初始触摸偏好通过 Application::PrefersTouchInput 获取。
 - 事件统一通过 EventManager 在主线程分发。内部类型放在 private，非模板逻辑放在 cpp。EventSubscription 通过 RAII 解除订阅，不能比管理器长寿。借用事件必须禁用入队。新增订阅在最外层分发结束后生效，取消立即生效。
 - 原生输入在平台层转译，由 InputTracker 按序确定归属。业务事件和查询必须经过相同的 UI 过滤。每逻辑帧只重置一次瞬时输入，失焦与挂起必须取消旧操作。UI 先解除回调和过滤器，再按 GPU 完成条件释放后端。
 | `third_party` / `android` | 第三方依赖与许可 / Android 工程、平台配置与资源打包。 |

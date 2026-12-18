@@ -26,6 +26,8 @@ public:
     [[nodiscard]] event::EventManager&     GetEventManager() { return m_eventManager; }
     [[nodiscard]] const event::InputState& GetInputState() const { return m_inputTracker.GetState(); }
     void SetInputFilter(const event::InputFilter* filter) { m_inputTracker.SetInputFilter(filter); }
+    // Initial input hint only. Real touch events remain available on all platforms.
+    [[nodiscard]] bool PrefersTouchInput() const;
     bool SetRelativeMouseMode(bool enabled);
 
     virtual std::string GetName() { return "SparkApp"; }
@@ -57,9 +59,8 @@ private:
 }  // namespace spark::application
 
 #ifdef __ANDROID__
-#include <SDL3/SDL_main.h>
 #define SPARK_APPLICATION_MAIN(UserMain)                                                                               \
-    extern "C" int SDL_main(int argc, char* argv[])                                                                    \
+    extern "C" int SparkApplicationMain(int argc, char* argv[])                                                        \
     {                                                                                                                  \
         spark::InitializeLog();                                                                                        \
         const int result = (UserMain)(argc, argv);                                                                     \

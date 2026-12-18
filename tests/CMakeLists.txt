@@ -42,8 +42,12 @@ add_executable(spark_tests
         rhi_resource_test.cpp
 )
 
+spark_add_application_tests(spark_tests)
+spark_deploy_application_runtime(spark_tests)
+
 target_link_libraries(spark_tests PRIVATE
         spark_application
+        spark_application_imgui
         spark_rhi
         spark_utils
         spark_asset

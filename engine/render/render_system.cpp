@@ -121,11 +121,6 @@ bool RenderSystem::Init(const RenderSystemCreateInfo& info)
     return true;
 }
 
-bool RenderSystem::ImGuiUsesTouch() const
-{
-    return m_imguiLayer && m_imguiLayer->UsesTouch();
-}
-
 bool RenderSystem::BeginFrame()
 {
     if(!m_device)

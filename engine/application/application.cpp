@@ -21,6 +21,16 @@ std::unique_ptr<utils::IFileSystem> Application::CreateFileSystem()
     return std::make_unique<FileSystemSDL3>();
 }
 
+bool Application::PrefersTouchInput() const
+{
+#if defined(__ANDROID__)
+    const auto* window = dynamic_cast<const ApplicationPlatformSDL3*>(m_platform.get());
+    return window && window->GetSdlWindow();
+#else
+    return false;
+#endif
+}
+
 bool Application::SetRelativeMouseMode(bool enabled)
 {
     return m_platform ? m_platform->SetRelativeMouseMode(enabled) : !enabled;

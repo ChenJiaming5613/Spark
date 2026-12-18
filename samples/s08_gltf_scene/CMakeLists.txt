@@ -15,11 +15,4 @@ add_spark_shaders(spark_s08_gltf_scene
             "${shader_dir}/lighting/lighting.slang" "${shader_dir}/postprocess/tonemapping.slang"
     OUTPUTS forward_VSMain.vert.spv forward_PSMain.frag.spv forward_PSMain.srgb.frag.spv)
 
-if (WIN32 AND TARGET SDL3::SDL3-shared)
-    add_custom_command(TARGET spark_s08_gltf_scene POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            $<TARGET_FILE:SDL3::SDL3-shared> $<TARGET_FILE_DIR:spark_s08_gltf_scene>
-        VERBATIM)
-endif ()
-
 add_spark_assets(spark_s08_gltf_scene glTF-Sample-Assets/Models/Sponza)

@@ -52,7 +52,6 @@ public:
     [[nodiscard]] bool Init(const RenderSystemCreateInfo& info);
 
     [[nodiscard]] bool HasImGui() const { return m_imguiLayer != nullptr; }
-    [[nodiscard]] bool ImGuiUsesTouch() const;
 
     // Call from PrepareFrame to open the UI frame. No-op when UI is disabled.
     [[nodiscard]] bool BeginFrame();

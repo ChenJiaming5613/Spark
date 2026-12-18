@@ -4,13 +4,12 @@
 #include "math/math.h"
 
 #include "application/application.h"
-#include "application/imgui_platform.h"
+#include "application/imgui_platform_sdl3.h"
 #include "asset/gltf_importer.h"
 #include "camera/fly_camera_controller.h"
 #include "camera/perspective_camera.h"
 #include "camera/fly_camera_input.h"
 #include "render/render_system.h"
-#include "render/ui/imgui_platform.h"
 #include "render/ui/panels/camera_panel.h"
 #include "render/ui/widgets/virtual_joystick.h"
 #include "rhi/command_buffer.h"
@@ -127,7 +126,7 @@ private:
         if(!m_renderSystem.Init(info) || !m_renderSystem.LoadScene(*scene))
             return false;
         scene->ReleaseCpuData();
-        m_flyCameraInput.SetUsesTouch(m_renderSystem.ImGuiUsesTouch());
+        m_flyCameraInput.SetUsesTouch(PrefersTouchInput());
         return true;
     }
 

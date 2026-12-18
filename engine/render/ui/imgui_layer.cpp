@@ -120,11 +120,6 @@ void ImGuiLayer::CancelFrame()
     ImGui::EndFrame();
 }
 
-bool ImGuiLayer::UsesTouch() const
-{
-    return m_backend && m_backend->platform.UsesTouch();
-}
-
 void ImGuiLayer::RegisterCurrentWindow()
 {
     auto* backend = static_cast<Backend*>(ImGui::GetIO().UserData);

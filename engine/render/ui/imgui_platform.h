@@ -25,7 +25,6 @@ public:
     virtual void AttachInput(const event::InputFilter& filter) = 0;
     virtual void DetachInput()                                 = 0;
 
-    [[nodiscard]] virtual bool UsesTouch() const = 0;
     virtual void               Shutdown()        = 0;
 
 protected:

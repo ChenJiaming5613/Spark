@@ -6,12 +6,6 @@ set(JSON_BuildTests OFF CACHE BOOL "" FORCE)
 set(JSON_Install OFF CACHE BOOL "" FORCE)
 add_subdirectory("${JSON_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/json" EXCLUDE_FROM_ALL)
 
-set(SDL_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../third_party/SDL")
-if (NOT EXISTS "${SDL_SOURCE_DIR}/CMakeLists.txt")
-    message(FATAL_ERROR "SDL not found at: ${SDL_SOURCE_DIR}")
-endif ()
-add_subdirectory("${SDL_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/SDL" EXCLUDE_FROM_ALL)
-
 add_library(spark_utils STATIC
         file.h
         file.cpp
