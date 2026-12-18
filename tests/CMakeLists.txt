@@ -38,7 +38,6 @@ add_executable(spark_tests
         frame_clock_test.cpp
         mesh_test.cpp
         renderer_test.cpp
-        run_config_test.cpp
         rhi_resource_test.cpp
 )
 
@@ -57,9 +56,9 @@ target_link_libraries(spark_tests PRIVATE
 
 target_compile_definitions(spark_tests PRIVATE
         SPARK_ASSET_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/asset/"
-        SPARK_TEST_SHADER_DIR="${CMAKE_BINARY_DIR}/samples/s01_triangle/shaders/"
-        SPARK_TEST_RENDER_SHADER_DIR="${CMAKE_BINARY_DIR}/samples/s08_gltf_scene/"
-        SPARK_TEST_ARRAY_SHADER_DIR="${CMAKE_CURRENT_BINARY_DIR}/shaders/")
+        SPARK_TEST_SHADER_DIR="${CMAKE_BINARY_DIR}/samples/s01_triangle/compiled/shaders/"
+        SPARK_TEST_RENDER_SHADER_DIR="${CMAKE_BINARY_DIR}/samples/s08_gltf_scene/compiled/"
+        SPARK_TEST_ARRAY_SHADER_DIR="${CMAKE_CURRENT_BINARY_DIR}/compiled/shaders/")
 
 # The PSO cache tests read the compiled triangle shaders from the s01 build output.
 add_dependencies(spark_tests spark_s01_triangle_shaders spark_s07_scene_shaders spark_s08_gltf_scene_shaders)

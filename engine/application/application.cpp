@@ -1,42 +1,29 @@
 #include "application.h"
-#include <system_error>
+
+#include <cstdio>
+#include <string_view>
 #include "base/log.h"
 #include "utils/frame_clock.h"
+
+#if SPARK_HEADLESS
+#include <limits>
+#include "headless_options.h"
 #include "utils/png_writer.h"
-#include "file_system_sdl3.h"
-#include "application_platform_headless.h"
-#include "application_platform_sdl3.h"
+#endif
 
 namespace spark::application {
 
-std::unique_ptr<ApplicationPlatform> Application::CreateApplicationPlatform(const RunConfig& config)
-{
-    if(config.wsiPlatformType == WSIPlatformType::Headless)
-        return std::make_unique<ApplicationPlatformHeadless>();
-    return std::make_unique<ApplicationPlatformSDL3>();
-}
-
-std::unique_ptr<utils::IFileSystem> Application::CreateFileSystem()
-{
-    return std::make_unique<FileSystemSDL3>();
-}
-
 bool Application::PrefersTouchInput() const
 {
-#if defined(__ANDROID__)
-    const auto* window = dynamic_cast<const ApplicationPlatformSDL3*>(m_platform.get());
-    return window && window->GetSdlWindow();
-#else
-    return false;
-#endif
+    return m_platform.PrefersTouchInput();
 }
 
 bool Application::SetRelativeMouseMode(bool enabled)
 {
-    return m_platform ? m_platform->SetRelativeMouseMode(enabled) : !enabled;
+    return m_platform.SetRelativeMouseMode(enabled);
 }
 
-bool Application::Run()
+bool Application::Run(int argc, char** argv)
 {
     if(m_runStarted)
     {
@@ -45,40 +32,57 @@ bool Application::Run()
     }
     m_runStarted = true;
 
-    const auto      configPath = ResolveRunConfigPath();
-    std::error_code configError;
-    std::string     errorMsg;
-    if(!std::filesystem::exists(configPath, configError))
+    auto width  = GetDefaultWidth();
+    auto height = GetDefaultHeight();
+#if SPARK_HEADLESS
+    constexpr auto usage =
+        "Usage: sample --capture-frame N --output PATH [--width W] [--height H] [--ui]\n"
+        "N starts at 1. Assets and relative output paths use the working directory.";
+    if(argc == 2 && std::string_view(argv[1]) == "--help")
     {
-        SPARK_LOG_INFO("Run config not found at {}; using default settings.", configPath.string());
-        LoadDefaultRunConfig(GetDefaultWidth(), GetDefaultHeight(), m_config);
+        std::puts(usage);
+        return true;
     }
-    else
+    HeadlessOptions options;
+    std::string     error;
+    if(!ParseHeadlessOptions(argc, argv, options, error))
     {
-        if(!LoadRunConfig(configPath, GetDefaultWidth(), GetDefaultHeight(), m_config, errorMsg))
-        {
-            SPARK_LOG_ERROR("Failed to load configuration from {}: {}; using default settings.", configPath.string(), errorMsg);
-            LoadDefaultRunConfig(GetDefaultWidth(), GetDefaultHeight(), m_config);
-        }
-    }
-
-    m_platform = CreateApplicationPlatform(m_config);
-    if(!m_platform)
-    {
-        SPARK_LOG_ERROR("Failed to create the application platform.");
+        std::fprintf(stderr, "%s\n%s\n", error.c_str(), usage);
         return false;
     }
+    if(options.width)
+        width = options.width;
+    if(options.height)
+        height = options.height;
+    // stb's PNG encoder uses signed int lengths, including a filter byte per row.
+    if(!width || !height || (uint64_t(width) * 4 + 1) > uint64_t((std::numeric_limits<int>::max)()) / height)
+    {
+        SPARK_LOG_ERROR("Invalid PNG extent {}x{}", width, height);
+        return false;
+    }
+    m_enableUi               = options.enableUi;
+    uint64_t completedFrames = 0;
+#else
+    for(int i = 1; i < argc; ++i)
+    {
+        const std::string_view arg(argv[i]);
+        if(arg == "--capture-frame" || arg == "--output" || arg == "--ui" || arg == "--width" || arg == "--height")
+        {
+            SPARK_LOG_ERROR("{} requires a Headless build (SPARK_HEADLESS=ON)", arg);
+            return false;
+        }
+    }
+#endif
     // Install the tracker before Init and before any PollEvents: WSI init may
     // poll while waiting for a suspended surface to recover.
-    m_platform->SetInputTracker(m_inputTracker);
-    if(!m_platform->Init(GetName(), m_config.width, m_config.height))
+    m_platform.SetInputTracker(m_inputTracker);
+    if(!m_platform.Init(GetName(), width, height))
     {
         SPARK_LOG_ERROR("Failed to initialize the platform.");
         return false;
     }
 
-    m_fileSystem = CreateFileSystem();
-    if(!m_fileSystem)
+    if(!m_fileSystem.Init())
     {
         SPARK_LOG_ERROR("Failed to create the application file system.");
         return false;
@@ -87,24 +91,23 @@ bool Application::Run()
     {
         explicit FileSystemRegistration(utils::IFileSystem* fileSystem) { utils::SetFileSystem(fileSystem); }
         ~FileSystemRegistration() { utils::SetFileSystem(nullptr); }
-    } fileSystemRegistration(m_fileSystem.get());
+    } fileSystemRegistration(&m_fileSystem);
 
-    m_wsi.SetWSIPlatform(m_platform.get());
-    m_wsi.SetHeadless(m_config.wsiPlatformType == WSIPlatformType::Headless);
+    m_wsi.SetWSIPlatform(&m_platform);
+    m_wsi.SetHeadless(SPARK_HEADLESS != 0);
     if(!m_wsi.Init())
     {
-        if(m_platform->m_closeRequested)
+        if(m_platform.m_closeRequested)
         {
             m_inputTracker.DispatchCurrentState(0.F);
-            return true;
+            return SPARK_HEADLESS == 0;
         }
         SPARK_LOG_ERROR("Failed to initialize WSI.");
         return false;
     }
 
-    m_platform->SyncInitialState();
-    utils::FrameClock clock(m_config.wsiPlatformType == WSIPlatformType::Headless);
-    uint64_t          completedFrames = 0;
+    m_platform.SyncInitialState();
+    utils::FrameClock clock(SPARK_HEADLESS != 0);
 
     for(;;)
     {
@@ -113,9 +116,9 @@ bool Application::Run()
         m_eventManager.DispatchQueued();
         m_inputTracker.BeginFrame();
 
-        const bool alive = m_platform->PollFrameEvents();
+        const bool alive = m_platform.PollFrameEvents();
         const bool ready = alive && m_wsi.BeginFrame();
-        if(!alive || m_platform->m_closeRequested)
+        if(!alive || m_platform.m_closeRequested)
         {
             // Also deliver close if the swapchain restore loop consumed it.
             m_inputTracker.DispatchCurrentState(0.F);
@@ -145,7 +148,8 @@ bool Application::Run()
             return false;
         }
 
-        const bool capture = m_config.wsiPlatformType == WSIPlatformType::Headless && completedFrames + 1 == m_config.captureFrameId;
+#if SPARK_HEADLESS
+        const bool         capture = completedFrames + 1 == options.captureFrame;
         rhi::CapturedFrame pixels;
         if(!m_wsi.EndFrame(capture ? &pixels : nullptr))
         {
@@ -156,19 +160,25 @@ bool Application::Run()
         ++completedFrames;
         if(capture)
         {
-            std::string error;
-            const bool  bgra = pixels.format == VK_FORMAT_B8G8R8A8_SRGB || pixels.format == VK_FORMAT_B8G8R8A8_UNORM;
-            if(!utils::WritePng(m_config.path, pixels.width, pixels.height, pixels.rowPitch, bgra, pixels.bytes, error))
+            const bool bgra = pixels.format == VK_FORMAT_B8G8R8A8_SRGB || pixels.format == VK_FORMAT_B8G8R8A8_UNORM;
+            if(!utils::WritePng(options.output, pixels.width, pixels.height, pixels.rowPitch, bgra, pixels.bytes, error))
             {
                 SPARK_LOG_ERROR("Failed to write PNG: {}", error);
                 return false;
             }
             return true;
         }
+#else
+        if(!m_wsi.EndFrame())
+        {
+            SPARK_LOG_ERROR("Failed to end frame.");
+            return false;
+        }
+#endif
     }
 
     // Headless must reach the requested frame; a windowed run ends on a normal quit.
-    return m_config.wsiPlatformType != WSIPlatformType::Headless;
+    return SPARK_HEADLESS == 0;
 }
 
 }  // namespace spark::application

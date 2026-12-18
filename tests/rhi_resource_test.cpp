@@ -10,15 +10,15 @@
 #include <catch2/catch_test_macros.hpp>
 #include <volk.h>
 
-#include "buffer.h"
-#include "context.h"
-#include "descriptor_set.h"
-#include "device.h"
-#include "fence.h"
-#include "graphics_pipeline.h"
-#include "image.h"
-#include "render_pass.h"
-#include "sampler.h"
+#include "rhi/buffer.h"
+#include "rhi/context.h"
+#include "rhi/descriptor_set.h"
+#include "rhi/device.h"
+#include "rhi/fence.h"
+#include "rhi/graphics_pipeline.h"
+#include "rhi/image.h"
+#include "rhi/render_pass.h"
+#include "rhi/sampler.h"
 
 namespace {
 

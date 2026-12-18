@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """Headless PNG regression runner for the Spark samples.
 
-The runner uses the normal executable entry point: it writes a spark.run.json
-in each sample's working directory and compares the decoded PNG with a baseline.
+Runs Headless executables from their resource directories, then compares PNGs.
 
 Usage:
   python tests/regression/run_regression.py --exe-dir <build>/samples \
@@ -125,9 +124,10 @@ def compare(expected, actual, tolerance):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--exe-dir", required=True, help="directory containing sample build subdirectories")
-    parser.add_argument("--work-dir", required=True, help="writable directory for configs, output and failure artifacts")
+    parser.add_argument("--work-dir", required=True, help="writable directory for output and failure artifacts")
     parser.add_argument("--baseline", required=True, help="baseline manifest JSON")
     parser.add_argument("--configuration", default="Debug")
+    parser.add_argument("--timeout", type=float, default=120.0, help="seconds per sample")
     parser.add_argument("--update", action="store_true", help="regenerate baselines (requires human approval before commit)")
     args = parser.parse_args()
 
@@ -145,32 +145,30 @@ def main():
     failures = []
     for sample in SAMPLES:
         print(f"[regression] {sample}")
-        run_dir = work_dir / sample
-        run_dir.mkdir(exist_ok=True)
-        config_path = run_dir / "spark.run.json"
         output_path = work_dir / f"{sample}.png"
-        config_path.write_text(
-            json.dumps(
-                {
-                    "wsiPlatformType": "Headless",
-                    "width": WIDTH,
-                    "height": HEIGHT,
-                    "captureFrameId": FRAME,
-                    "path": str(output_path),
-                }
-            ),
-            encoding="utf-8",
-        )
-        if output_path.exists():
-            output_path.unlink()
-        executable = exe_dir / sample / args.configuration / f"spark_{sample}.exe"
-        process = subprocess.run([str(executable)], cwd=run_dir, capture_output=True, text=True)
-        if process.returncode != 0:
-            failures.append({"sample": sample, "reason": f"exit code {process.returncode}", "stderr": process.stderr[-2000:]})
-            print(process.stderr[-1000:])
+        output_path.unlink(missing_ok=True)
+        name = f"spark_{sample}" + (".exe" if sys.platform == "win32" else "")
+        root = exe_dir / sample
+        candidates = {root / name, root / args.configuration / name}
+        matches = [path for path in candidates if path.is_file()]
+        if len(matches) != 1:
+            failures.append({"sample": sample, "reason": "missing or ambiguous executable",
+                             "candidates": sorted(map(str, candidates))})
             continue
-        if not output_path.exists():
-            failures.append({"sample": sample, "reason": "PNG was not produced"})
+        executable = matches[0]
+        command = [str(executable), "--capture-frame", str(FRAME), "--width", str(WIDTH),
+                   "--height", str(HEIGHT), "--output", str(output_path)]
+        try:
+            process = subprocess.run(command, cwd=executable.parent, capture_output=True,
+                                     text=True, errors="replace", timeout=args.timeout)
+        except (OSError, subprocess.TimeoutExpired) as error:
+            failures.append({"sample": sample, "reason": str(error), "command": command,
+                             "output": str(getattr(error, "output", ""))[-2000:],
+                             "stderr": str(getattr(error, "stderr", ""))[-2000:]})
+            continue
+        if process.returncode != 0 or not output_path.is_file():
+            failures.append({"sample": sample, "reason": f"exit code {process.returncode} or missing PNG",
+                             "command": command, "stdout": process.stdout[-2000:], "stderr": process.stderr[-2000:]})
             continue
 
         try:
@@ -179,6 +177,9 @@ def main():
             failures.append({"sample": sample, "reason": f"invalid PNG: {error}"})
             continue
 
+        if (width, height) != (WIDTH, HEIGHT):
+            failures.append({"sample": sample, "reason": "unexpected capture size", "actual": [width, height]})
+            continue
         digest = hashlib.sha256(pixels).hexdigest()
         entry = {
             "width": width,
@@ -233,7 +234,7 @@ def main():
                 }
             )
 
-    if args.update:
+    if args.update and not failures:
         baseline_path.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
         print(f"[regression] baselines updated: {baseline_path}")
         return 0

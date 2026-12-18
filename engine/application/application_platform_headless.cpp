@@ -1,10 +1,45 @@
-#include "application_platform_headless.h"
+#include "application_platform.h"
 
 #include "base/log.h"
 
 namespace spark::application {
 
-bool ApplicationPlatformHeadless::Init(const std::string& /*title*/, uint32_t width, uint32_t height)
+struct ApplicationPlatform::Impl
+{
+};
+ApplicationPlatform::ApplicationPlatform()  = default;
+ApplicationPlatform::~ApplicationPlatform() = default;
+
+bool ApplicationPlatform::PollEvents()
+{
+    return true;
+}
+bool ApplicationPlatform::SetRelativeMouseMode(bool enabled)
+{
+    return !enabled;
+}
+bool ApplicationPlatform::PrefersTouchInput() const
+{
+    return false;
+}
+bool ApplicationPlatform::ConsumeResizeRequest()
+{
+    return false;
+}
+VkSurfaceKHR ApplicationPlatform::CreateSurface(VkInstance)
+{
+    return VK_NULL_HANDLE;
+}
+std::vector<const char*> ApplicationPlatform::GetInstanceExtensions()
+{
+    return {};
+}
+std::vector<const char*> ApplicationPlatform::GetDeviceExtensions()
+{
+    return {};
+}
+
+bool ApplicationPlatform::Init(const std::string& /*title*/, uint32_t width, uint32_t height)
 {
     if(width == 0 || height == 0)
     {
@@ -16,7 +51,7 @@ bool ApplicationPlatformHeadless::Init(const std::string& /*title*/, uint32_t wi
     return true;
 }
 
-void ApplicationPlatformHeadless::SyncInitialState()
+void ApplicationPlatform::SyncInitialState()
 {
     if(!m_inputTracker)
     {

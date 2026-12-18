@@ -12,6 +12,13 @@ constexpr const char* kFlyHelp = "RMB + WASD/QE; touch: left half joystick, righ
 void DrawCameraPanel(camera::Camera& camera, camera::FlyCameraController& controller)
 {
     ImGui::SetNextWindowPos(ImVec2(16.F, 16.F), ImGuiCond_FirstUseEver);
+    // Give ImGui a first-frame size so it need not hide the panel for measurement.
+    // Subsequent frames keep the normal auto-fit behavior.
+    const auto& style = ImGui::GetStyle();
+    const float width = ImGui::CalcTextSize(kFlyHelp).x + 2.F * style.WindowPadding.x;
+    const float height = 3.F * (ImGui::GetFrameHeight() + ImGui::GetTextLineHeight())
+                         + 2.F * style.WindowPadding.y + 4.F * style.ItemSpacing.y;
+    ImGui::SetNextWindowSize(ImVec2(width, height), ImGuiCond_FirstUseEver);
     const bool visible = ImGui::Begin("Spark", nullptr, ImGuiWindowFlags_AlwaysAutoResize);
     render::ImGuiLayer::RegisterCurrentWindow();
     if(visible && ImGui::CollapsingHeader("Camera", ImGuiTreeNodeFlags_DefaultOpen))

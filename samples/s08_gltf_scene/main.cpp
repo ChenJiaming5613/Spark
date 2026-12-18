@@ -4,7 +4,7 @@
 #include "math/math.h"
 
 #include "application/application.h"
-#include "application/imgui_platform_sdl3.h"
+#include "application/imgui.h"
 #include "asset/gltf_importer.h"
 #include "camera/fly_camera_controller.h"
 #include "camera/perspective_camera.h"
@@ -141,10 +141,10 @@ private:
     camera::FlyCameraControllerInput       m_flyCameraControllerInput;
 };
 
-int SparkMain(int, char**)
+int SparkMain(int argc, char** argv)
 {
     SceneApp app;
-    return app.Run() ? 0 : 1;
+    return app.Run(argc, argv) ? 0 : 1;
 }
 
 }  // namespace

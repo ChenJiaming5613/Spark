@@ -19,6 +19,8 @@ include(CTest)
 
 option(SPARK_BUILD_APPLICATION "Build the application layer, samples and tests" ON)
 
+option(SPARK_HEADLESS "Build offscreen command-line applications without SDL3" OFF)
+
 if (SPARK_BUILD_APPLICATION)
     # ShaderMake is a host tool; Slang is fetched once at configure time and shared by all targets.
     set(SHADERMAKE_FIND_COMPILERS ON CACHE BOOL "")
@@ -65,6 +67,6 @@ if (SPARK_BUILD_APPLICATION)
     add_subdirectory(samples/sandbox)
 endif ()
 
-if (BUILD_TESTING AND (WIN32 OR NOT SPARK_BUILD_APPLICATION))
+if (BUILD_TESTING AND (WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux" OR NOT SPARK_BUILD_APPLICATION))
     add_subdirectory(tests)
 endif ()

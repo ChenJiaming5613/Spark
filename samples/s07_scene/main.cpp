@@ -192,10 +192,10 @@ private:
     std::array<flecs::entity, 3> m_cubes;
 };
 
-int SparkMain(int, char**)
+int SparkMain(int argc, char** argv)
 {
     SceneApp app;
-    return app.Run() ? 0 : 1;
+    return app.Run(argc, argv) ? 0 : 1;
 }
 
 }  // namespace

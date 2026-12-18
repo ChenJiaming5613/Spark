@@ -67,10 +67,10 @@ private:
     std::vector<uint32_t> m_fragmentSpirv;
 };
 
-int SparkMain(int, char**)
+int SparkMain(int argc, char** argv)
 {
     TriangleSampleApp app;
-    return app.Run() ? 0 : 1;
+    return app.Run(argc, argv) ? 0 : 1;
 }
 
 }  // namespace

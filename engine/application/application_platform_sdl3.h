@@ -1,52 +1,22 @@
 #pragma once
 
-#include "application/application_platform.h"
-#include "rhi/wsi.h"
-
+#include "application_platform.h"
 #include <functional>
-#include <string>
-#include <vector>
 
 struct SDL_Window;
-typedef union SDL_Event SDL_Event;
+union SDL_Event;
 
 namespace spark::application {
 
-class ApplicationPlatformSDL3 final : public ApplicationPlatform
+// Private to the SDL platform and its ImGui adapter.
+struct ApplicationPlatform::Impl
 {
-public:
-    ~ApplicationPlatformSDL3() override;
-    bool                     Init(const std::string& title, uint32_t width, uint32_t height) override;
-    bool                     PollEvents() override;
-    VkSurfaceKHR             CreateSurface(VkInstance instance) override;
-    std::vector<const char*> GetInstanceExtensions() override;
-    uint32_t                 GetSurfaceWidth() override { return m_width; }
-    uint32_t                 GetSurfaceHeight() override { return m_height; }
-    bool                     ConsumeResizeRequest() override;
-
-    [[nodiscard]] SDL_Window* GetSdlWindow() const { return m_window; }
-
-    bool SetRelativeMouseMode(bool enabled) override;
-
-    // Single, clearable native-event callback for the UI backend. Receives
-    // raw events before filtering, except stale gestures during suspension.
-    using NativeEventCallback = std::function<void(const SDL_Event&)>;
-    void SetNativeEventCallback(NativeEventCallback callback);
-    void ClearNativeEventCallback();
-
-    // Seed focus and size after WSI initialization completes.
-    void SyncInitialState() override;
-
-private:
-    [[nodiscard]] bool IsOurWindow(uint32_t windowId) const;
-
-    SDL_Window* m_window          = nullptr;
-    uint32_t    m_width           = 0;
-    uint32_t    m_height          = 0;
-    bool        m_resizeRequested = false;
-    bool        m_relativeEnabled = false;
-
-    NativeEventCallback m_nativeCallback;
+    SDL_Window*                           window          = nullptr;
+    bool                                  initialized     = false;
+    bool                                  resizeRequested = false;
+    bool                                  relativeEnabled = false;
+    bool                                  prefersTouch    = false;
+    std::function<void(const SDL_Event&)> nativeCallback;
 };
 
 }  // namespace spark::application

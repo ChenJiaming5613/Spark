@@ -10,12 +10,6 @@
 #include "base/log.h"
 #include "vma.h"
 
-#ifdef _WIN32
-#ifdef CreateSemaphore
-#undef CreateSemaphore
-#endif
-#endif
-
 namespace spark::rhi {
 
 namespace {

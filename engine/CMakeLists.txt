@@ -51,10 +51,10 @@ if (SPARK_BUILD_APPLICATION)
 endif ()
 
 function(add_spark_application target)
-    if (ANDROID)
+    if (ANDROID AND NOT SPARK_HEADLESS)
         add_library(${target} SHARED ${ARGN} $<TARGET_OBJECTS:spark_android_main>)
-    elseif (WIN32)
-        add_executable(${target} ${ARGN})
+    elseif (ANDROID OR WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        add_executable(${target} ${ARGN} $<TARGET_OBJECTS:spark_native_main>)
     else ()
         message(FATAL_ERROR "Unsupported platform for ${target}")
     endif ()
@@ -106,7 +106,7 @@ function(add_spark_shaders target)
         endif ()
     endforeach ()
 
-    set(shader_dir "${CMAKE_CURRENT_BINARY_DIR}/shaders")
+    set(shader_dir "${CMAKE_CURRENT_BINARY_DIR}/compiled/shaders")
     set(spv_files)
     foreach (output IN LISTS SHADER_OUTPUTS)
         if (IS_ABSOLUTE "${output}" OR "${output}" MATCHES "[/\\\\]")
@@ -134,33 +134,28 @@ function(add_spark_shaders target)
     endif ()
     add_dependencies(${target} ${target}_shaders)
 
-    if (WIN32)
-        add_custom_command(TARGET ${target} POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:${target}>/shaders"
-            VERBATIM)
-        foreach (spv IN LISTS spv_files)
-            add_custom_command(TARGET ${target} POST_BUILD
-                COMMAND ${CMAKE_COMMAND} -E copy_if_different
-                    "${spv}" "$<TARGET_FILE_DIR:${target}>/shaders/"
-                VERBATIM)
-        endforeach ()
-    endif ()
+    spark_stage_files(${target} shaders ${spv_files})
+endfunction()
 
-    if (ANDROID)
-        set(assets_dir "${CMAKE_SOURCE_DIR}/android/app/build/generated/${target}_assets/shaders")
-        file(MAKE_DIRECTORY "${assets_dir}")
-        foreach (spv IN LISTS spv_files)
-            add_custom_command(TARGET ${target} POST_BUILD
-                COMMAND ${CMAKE_COMMAND} -E copy_if_different
-                    "${spv}" "${assets_dir}/"
-                VERBATIM)
-        endforeach ()
+# Keep deployment up to date even when only a shader or texture changed.
+function(spark_stage_files target subdir)
+    if (ANDROID AND NOT SPARK_HEADLESS)
+        set(root "${PROJECT_SOURCE_DIR}/android/app/build/generated/${target}_assets")
+    else ()
+        set(root "$<TARGET_FILE_DIR:${target}>")
     endif ()
+    string(MD5 key "${subdir};${ARGN}")
+    add_custom_target(${target}_stage_${key}
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "${root}/${subdir}"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different ${ARGN} "${root}/${subdir}/"
+        DEPENDS ${ARGN}
+        VERBATIM)
+    add_dependencies(${target} ${target}_stage_${key})
 endfunction()
 
 # Stage only the resources declared by this sample. Configuration stays asset-independent.
 function(add_spark_assets target)
-    if (ANDROID)
+    if (ANDROID AND NOT SPARK_HEADLESS)
         set(destination "${PROJECT_SOURCE_DIR}/android/app/build/generated/${target}_assets/assets")
     else ()
         set(destination "$<TARGET_FILE_DIR:${target}>/assets")

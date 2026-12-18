@@ -1,4 +1,4 @@
-#include "file_system_sdl3.h"
+#include "file_system.h"
 
 #include <memory>
 #include <utility>
@@ -11,34 +11,19 @@
 
 namespace spark::application {
 
-FileSystemSDL3::FileSystemSDL3()
+bool FileSystem::Init()
 {
-#ifndef __ANDROID__
-    const char* basePath = SDL_GetBasePath();
-    if(basePath != nullptr)
-    {
-        m_basePath    = basePath;
-        m_hasBasePath = true;
-    }
-    else
-    {
-        SPARK_LOG_ERROR("SDL_GetBasePath failed: {}", SDL_GetError());
-    }
-#endif
+    const char* base = SDL_GetBasePath();
+    if(!base)
+        return false;
+    m_basePath = base;
+    return true;
 }
 
-bool FileSystemSDL3::ReadFile(const char* path, std::vector<uint8_t>& outBytes)
+bool FileSystem::ReadFile(const char* path, std::vector<uint8_t>& outBytes)
 {
     if(!path || !*path)
         return false;
-#ifndef __ANDROID__
-    if(!m_hasBasePath)
-    {
-        SPARK_LOG_ERROR("Cannot resolve '{}' without an application base path.", path);
-        return false;
-    }
-#endif
-
     const auto closeIO = [](SDL_IOStream* io) {
         if(io != nullptr)
             SDL_CloseIO(io);

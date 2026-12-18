@@ -1,6 +1,6 @@
 # Spark
 
-Spark 是面向 Windows 和 Android 的 Vulkan 1.1 实时渲染框架。
+Spark 是面向 Windows、Linux 和 Android 的 Vulkan 1.1 实时渲染框架。
 
 ## Scene 样例
 
@@ -12,7 +12,7 @@ Spark 是面向 Windows 和 Android 的 Vulkan 1.1 实时渲染框架。
 git clone https://github.com/KhronosGroup/glTF-Sample-Assets.git assets/glTF-Sample-Assets
 ```
 
-根目录 `assets/` 由用户维护，Git 忽略。S08 只打包 `glTF-Sample-Assets/Models/Sponza` 子树。通过 `add_spark_assets(target relative_path ...)` 声明所需目录或文件。运行时传入相对路径，先查 Sample 私有目录，再查其下的 `assets/`。Windows 使用可执行文件目录，Android 使用 APK assets 根。外部图片和 .bin 相对于模型解析。没有模型时仍可单独构建其他目标和测试。
+根目录 `assets/` 由用户维护，Git 忽略。S08 只打包 `glTF-Sample-Assets/Models/Sponza` 子树。通过 `add_spark_assets(target relative_path ...)` 声明所需目录或文件。运行时传入相对路径，先查 Sample 私有目录，再查其下的 `assets/`。Window 使用 SDL 应用目录（Android 为 APK assets 根），Headless 使用进程启动时的工作目录，截图相对路径也从该目录解析。外部图片和 .bin 相对于模型解析。没有模型时仍可单独构建其他目标和测试。
 
 S08 基准图由 Spark 对 [DamagedHelmet](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/6927e3f720516e33929f0361d564a2c075f4b3d2/Models/DamagedHelmet) 进行无光照渲染生成。模型重建和转换 © 2018 ctxwing，遵循 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)。早期模型 © 2016 theblueturtle_，遵循 [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/)。模型文件不随 Spark 分发。该基准对应早期 DamagedHelmet 版本；当前样例使用 Sponza，验收相机改动时应在同一环境抓取改动前后截图对比，不要直接覆盖既有基准。
 
@@ -38,12 +38,69 @@ cmake --build build/scene-cpu --target spark_scene_tests spark_camera_tests
 ctest --test-dir build/scene-cpu -R "^spark_(camera|scene)_tests$" --output-on-failure
 ```
 
-从构建根目录运行 Headless 回归。脚本在每个样例的工作目录写入 `spark.run.json`。
+## Window 与 Headless
 
-```powershell
-cmake --build build/debug
-python tests/regression/run_regression.py --exe-dir build/debug/samples --configuration . --work-dir build/debug/regression --baseline tests/regression/baselines.json
+使用 CMake 3.30 及以上版本、C++20 和宿主机上的 slangc。默认从 PATH 或 VULKAN_SDK 查找 slangc，也可配置 `-DSPARK_USE_LOCAL_SLANGC=OFF` 由 ShaderMake 获取。两种模式使用不同的构建目录，`SPARK_BUILD_APPLICATION=OFF` 仍可单独构建核心库与 CPU 测试。
+
+| 平台 | Window，SPARK_HEADLESS=OFF | Headless，SPARK_HEADLESS=ON |
+|---|---|---|
+| Windows | 桌面 EXE，部署 SDL3 DLL | 命令行 EXE |
+| Linux | SDL3 桌面窗口，需要对应桌面后端的开发包 | ELF，无需显示服务器 |
+| Android | Gradle 构建 APK，SDL Activity 加载共享库 | NDK 原生 ELF，通过 adb shell 运行 |
+
+平台和模式由引擎选择。Sample 使用 `SPARK_APPLICATION_MAIN(SparkMain)`，将参数透传给 `app.Run(argc, argv)`，使用 Backbuffer API 录制相同的命令。带 UI 的 Sample 包含 `application/imgui.h`，调用 CreateImGuiPlatform，按 HasImGui() 绘制面板。应用层与 Render 共用同一套可选 UI 接口。
+
+### 桌面离屏截图
+
+以下命令从仓库根执行。仅构建 Headless 时可跳过 SDL 子模块，仍需 Dear ImGui 与其 Vulkan backend。Window 则需要完整子模块。
+
+```sh
+git submodule update --init --recursive -- 'third_party/*' ':(exclude)third_party/SDL'
+cmake --preset ninja-headless-release
+cmake --build build/headless-release --target spark_s00_clear
+cd build/headless-release/samples/s00_clear
+./spark_s00_clear --capture-frame 2 --width 240 --height 180 --output out/clear.png
 ```
+
+Windows 运行对应的 .exe。截图帧号从 1 开始，首帧时间为 0，以后每帧增加 1/60 秒。必须提供正数 `--capture-frame` 和非空 `--output`，宽高可单独覆盖。文件按 PNG 编码，按需创建父目录，出错时返回非零。使用 `--help` 查看参数。程序不读取旧运行配置，命令行无法改变构建模式。
+
+默认不创建 ImGui Context。需要截图包含面板时，在已部署资源的 s08 运行目录执行以下命令。没有接入 UI 的 Sample 不会因为传参自动出现面板。
+
+```sh
+./spark_s08_gltf_scene --capture-frame 3 --output scene.png
+./spark_s08_gltf_scene --capture-frame 3 --output scene-ui.png --ui
+```
+
+### 桌面回归
+
+准备好 Sponza 后，从仓库根执行。脚本自动识别单配置和多配置目录；多配置生成器使用 `--configuration Release` 等指定实际配置。s08 的历史基准对应旧模型，需单独核对同环境下的 Sponza 截图。
+
+```sh
+cmake --build build/headless-release
+ctest --test-dir build/headless-release --output-on-failure
+python tests/regression/run_regression.py --exe-dir build/headless-release/samples --work-dir build/headless-release/regression --baseline tests/regression/baselines.json
+```
+
+### Android Headless
+
+以下命令使用 POSIX Shell、NDK、Ninja 和一台已授权的 arm64 设备。API 31 与当前 APK 最低版本一致。设备仍需可用的 Vulkan 1.1 驱动。只构建 s00 可省去模型资产。
+
+```sh
+cmake -S . -B build/android-headless -G Ninja \
+  -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" \
+  -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-31 -DANDROID_STL=c++_static \
+  -DCMAKE_BUILD_TYPE=Release -DSPARK_HEADLESS=ON -DBUILD_TESTING=OFF
+cmake --build build/android-headless --target spark_s00_clear
+adb shell 'mkdir -p /data/local/tmp/spark/s00'
+adb push build/android-headless/samples/s00_clear/spark_s00_clear /data/local/tmp/spark/s00/
+adb shell 'cd /data/local/tmp/spark/s00 && chmod 755 spark_s00_clear && ./spark_s00_clear --capture-frame 2 --output clear.png'
+adb pull /data/local/tmp/spark/s00/clear.png ./android-clear.png
+```
+
+运行其他样例时，同时推送输出目录下的 shaders、assets 和需要的私有文件（如 s06 的 texture.jpg），保持相对路径。通过 adb shell 切换到该目录再启动程序，无需安装 APK。
+
+### Android Window
+
 
 在已配置 SDK、NDK 和 JDK 的主机，从 `android` 构建样例 APK。
 

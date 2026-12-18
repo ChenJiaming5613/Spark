@@ -145,10 +145,10 @@ private:
     std::vector<uint32_t>      m_sceneVS, m_scenePS, m_quadVS, m_quadPS;
 };
 
-int SparkMain(int, char**)
+int SparkMain(int argc, char** argv)
 {
     RenderToTexture app;
-    return app.Run() ? 0 : 1;
+    return app.Run(argc, argv) ? 0 : 1;
 }
 }  // namespace
 

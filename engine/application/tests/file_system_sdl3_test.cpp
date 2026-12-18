@@ -1,7 +1,7 @@
 #include <filesystem>
 #include <fstream>
 #include <SDL3/SDL_filesystem.h>
-#include "application/file_system_sdl3.h"
+#include "application/file_system.h"
 #include <cstdint>
 #include <vector>
 
@@ -12,7 +12,8 @@ TEST_CASE("SDL searches sample files before packaged shared assets", "[applicati
     namespace fs     = std::filesystem;
     const char* base = SDL_GetBasePath();
     REQUIRE(base);
-    spark::application::FileSystemSDL3 files;
+    spark::application::FileSystem files;
+    REQUIRE(files.Init());
     const char*                        name   = "spark-test-search-order.tmp";
     const auto                         local  = fs::path(base) / name;
     const auto                         shared = fs::path(base) / "assets" / name;

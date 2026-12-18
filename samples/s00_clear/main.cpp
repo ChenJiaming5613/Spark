@@ -47,10 +47,10 @@ private:
     }
 };
 
-int SparkMain(int, char**)
+int SparkMain(int argc, char** argv)
 {
     ClearSampleApp app;
-    return app.Run() ? 0 : 1;
+    return app.Run(argc, argv) ? 0 : 1;
 }
 
 }  // namespace

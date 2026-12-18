@@ -25,6 +25,24 @@
                 "CMAKE_BUILD_TYPE": "Release",
                 "CMAKE_EXPORT_COMPILE_COMMANDS": "ON"
             }
+        },
+        {
+            "name": "ninja-headless-debug",
+            "inherits": "ninja-debug",
+            "displayName": "Ninja Headless Debug",
+            "binaryDir": "${sourceDir}/build/headless-debug",
+            "cacheVariables": {
+                "SPARK_HEADLESS": "ON"
+            }
+        },
+        {
+            "name": "ninja-headless-release",
+            "inherits": "ninja-release",
+            "displayName": "Ninja Headless Release",
+            "binaryDir": "${sourceDir}/build/headless-release",
+            "cacheVariables": {
+                "SPARK_HEADLESS": "ON"
+            }
         }
     ]
 }

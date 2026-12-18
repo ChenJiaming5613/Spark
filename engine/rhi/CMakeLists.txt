@@ -18,14 +18,6 @@ add_subdirectory("${VOLK_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/volk" EXCLUDE_FROM_A
 
 target_link_libraries(volk PUBLIC Vulkan::Headers)
 
-if (WIN32)
-    target_compile_definitions(volk PUBLIC VK_USE_PLATFORM_WIN32_KHR)
-endif ()
-
-if (ANDROID)
-    target_compile_definitions(volk PUBLIC VK_USE_PLATFORM_ANDROID_KHR)
-endif ()
-
 add_library(spark_rhi STATIC
         vma.h
         vma.cpp
@@ -59,15 +51,7 @@ add_library(spark_rhi STATIC
         fence.h
 )
 
-target_include_directories(spark_rhi PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
-
-if (WIN32)
-    target_compile_definitions(spark_rhi PUBLIC VK_USE_PLATFORM_WIN32_KHR)
-endif ()
-
-if (ANDROID)
-    target_compile_definitions(spark_rhi PUBLIC VK_USE_PLATFORM_ANDROID_KHR)
-endif ()
+target_include_directories(spark_rhi PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/..")
 
 target_link_libraries(spark_rhi PUBLIC
         Vulkan::Headers

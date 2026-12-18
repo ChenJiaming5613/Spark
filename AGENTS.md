@@ -4,7 +4,7 @@
 
 ## 1. 项目范围
 
-- Spark 是轻量实时渲染框架，只使用 Vulkan，只支持 Windows 和 Android。最低图形 API 目标为 Vulkan 1.1。
+- Spark 是轻量实时渲染框架，只使用 Vulkan，支持 Windows、Linux 和 Android。最低图形 API 目标为 Vulkan 1.1。
 - 封装和接口设计优先参考 [Granite](https://github.com/Themaister/Granite)。沿用适合 Spark 的职责划分和核心流程，由用户决定接口调整、简化和优化。可以直接使用 Vulkan 类型和术语。
 - 抽象应服务于当前场景。未经用户确认，不引入多后端接口、预留层或新的调度与资源管理机制。
 
@@ -32,7 +32,7 @@
 | `engine/math` · `spark_math` | 基于 `third_party/glm` 的第一方数学门面，公开 `spark::math` 类型、函数与 `IsFinite` 等工具。仅提供头文件和 include 路径，不依赖上层模块。 |
 | `engine/event` · `spark_event` | 通用事件、键鼠与触摸事件、输入状态、输入过滤、InputTracker 与虚拟摇杆。具体事件为公开继承 IEvent 的 final 类型，使用 RTTI 和 std::type_index 精确分桶。公开依赖 `spark_math`，不依赖 SDL3、ImGui、Vulkan 或 Application。 |
 | `engine/rhi` · `spark_rhi` | Vulkan Context、Device、队列、命令录制、同步、资源和 WSI。不依赖上层场景、渲染策略或应用。 |
-| `engine/application` | 窗口、平台适配（`ApplicationPlatform` / SDL3 / Headless）、文件系统注册、应用生命周期和帧循环。拥有 `EventManager` 与 `InputTracker`，公开依赖 `spark_event`。核心 `spark_application` 不含 ImGui；可选 `spark_application_imgui` 提供 ImGui 平台工厂与 SDL3 适配。 |
+| `engine/application` | 窗口、平台适配（`ApplicationPlatform` / SDL3 / Headless）、文件系统注册、应用生命周期和帧循环。拥有 `EventManager` 与 `InputTracker`，公开依赖 `spark_event`。核心 `spark_application` 不含 ImGui；可选 `spark_application_imgui` 提供统一工厂与构建期选择的 SDL3 或 Headless 适配。 |
 | `engine/scene` · `spark_scene` | CPU 逻辑世界、场景独立资源、Flecs 层级、变换与实体克隆。可独立于图形设备运行。 |
 | `engine/camera` · `spark_camera` | 相机位姿、投影与平台无关的输入意图和控制逻辑。仅依赖 `spark_math`，可脱离 Application 单独构建。 |
 | `engine/camera` · `spark_camera_input` | 可选输入映射，依赖 spark_camera 和 spark_event。FlyCameraInput 消费过滤后的状态，平台负责执行鼠标锁定请求。 |
@@ -42,7 +42,9 @@
 | `engine/render/ui/panels` · `spark_render_panels` | 可选调试面板，依赖 spark_render 和 spark_camera，保留 `spark::ui` 命名空间。widgets 编入 spark_render。 |
 | `samples` | 组合模块并显式链接所需输入和面板 target。公共能力放在对应引擎模块，不另设 common 层。 |
 
-- 引擎的 SDL3 直接依赖限于 engine/application，包含平台专属测试、Android 入口与 Windows 运行库部署。Sample 统一使用 add_spark_application。render/ui/imgui_platform.h 定义唯一平台契约，application/imgui_platform_sdl3.h 公开工厂，具体类留在 cpp。spark_application_imgui 私有链接 spark_imgui 和 SDL3，不链接 spark_render。初始触摸偏好通过 Application::PrefersTouchInput 获取。
+- 引擎的 SDL3 直接依赖限于 engine/application，包含平台专属测试、Android 入口与 Windows 运行库部署。Sample 统一使用 add_spark_application。render/ui/imgui_platform.h 定义唯一平台契约，application/imgui.h 公开工厂，具体类留在 cpp。spark_application_imgui 私有链接 spark_imgui，仅 Window 链接 SDL3，不链接 spark_render。初始触摸偏好通过 Application::PrefersTouchInput 获取。
+- s00–s08 在 Windows、Linux、Android 两种模式下使用同一份 Sample C++ 和 CMake 源列表。禁止在 Sample 判断操作系统、SPARK_HEADLESS、Surface、窗口类型或 CLI 参数。透传 argc/argv 到 Application::Run，按 HasImGui()、输入状态及设备能力使用功能。资源部署由引擎 CMake 函数处理。
+- SPARK_HEADLESS 在配置期决定模式。Headless 必须在没有 SDL 子模块时正常构建和运行，保留 ImGui Core 与 Vulkan backend。通过 --capture-frame 和 --output 截图，可选 --width、--height、--ui。运行目录为资源根。Android Window 构建 APK，Headless 生成独立原生可执行文件。
 - 事件统一通过 EventManager 在主线程分发。内部类型放在 private，非模板逻辑放在 cpp。EventSubscription 通过 RAII 解除订阅，不能比管理器长寿。借用事件必须禁用入队。新增订阅在最外层分发结束后生效，取消立即生效。
 - 原生输入在平台层转译，由 InputTracker 按序确定归属。业务事件和查询必须经过相同的 UI 过滤。每逻辑帧只重置一次瞬时输入，失焦与挂起必须取消旧操作。UI 先解除回调和过滤器，再按 GPU 完成条件释放后端。
 | `third_party` / `android` | 第三方依赖与许可 / Android 工程、平台配置与资源打包。 |
@@ -90,10 +92,10 @@
 
 ## 8. 兼容性、代码与验证
 
-- 基础路径保持 Vulkan 1.1 兼容。Timeline Semaphore、Synchronization2、Dynamic Rendering 等按需启用，先查询能力并说明不可用时的行为。Windows 和 Android 的平台调用放在对应适配层。涉及 Android 渲染时，按实际设备能力考虑附件 load/store、瞬态内存及 Render Pass/Subpass。
+- 基础路径保持 Vulkan 1.1 兼容。Timeline Semaphore、Synchronization2、Dynamic Rendering 等按需启用，先查询能力并说明不可用时的行为。三个操作系统的窗口和输入统一走 SDL3。涉及 Android 渲染时，按实际设备能力考虑附件 load/store、瞬态内存及 Render Pass/Subpass。
 - 遵循 C++20、现有命名和格式、CMake targets、presets 与 Android 构建入口。优先复用已有依赖。引入新依赖、升级第三方或提高最低版本前，须经用户确认。
 - 检查 Vulkan 创建、分配、提交、等待和其他关键操作的返回值，使用项目已有的日志和错误处理。用 RAII 管理拥有的句柄，明确移动时如何转移销毁权。
-- 按变更范围运行现有测试或最小 Sample，环境允许时执行适用的 Windows 或 Android 构建。Vulkan 运行验证优先使用 Validation Layer，重点检查创建、失败清理、提交、回收与相关的交换链行为。
+- 按变更范围运行现有测试或最小 Sample，环境允许时执行适用的 Windows、Linux 或 Android 构建。Vulkan 运行验证优先使用 Validation Layer，重点检查创建、失败清理、提交、回收与相关的交换链行为。
 - S08 分层验收。先在无 Device 条件下测试导入、材质映射、克隆、变换与失败前后的场景一致性。再验证资源复用、提交次数、绘制计数和失败清理。最后检查 S07 原基准、S08 Headless 图像（相机改动前后同环境对比）和 Android 资源打包。禁止用更新既有基准掩盖回归。
 - 使用 `tests/fixtures/asset/models/pair.gltf` 验证共享行为时显式选择场景 0。导入一次、递归克隆一次，预期一份 CPU 几何、一组 GPU VB/IB、两个 Mesh、两个材质、同一源图片的两份色域记录、八个可绘制实体和八次索引绘制。文件默认场景为 1，单实例只产生两次绘制。
 - 只修改用户确认的范围，保留无关的用户改动。交付时说明改动、实际完成的验证和仍未验证的内容。变更本文的核心约束须由用户确认。

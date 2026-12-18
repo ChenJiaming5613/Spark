@@ -18,6 +18,7 @@ android {
         externalNativeBuild {
             cmake {
                 cppFlags += "-std=c++20"
+                arguments += "-DSPARK_HEADLESS=OFF"
                 abiFilters += listOf("arm64-v8a")
             }
         }
@@ -80,6 +81,18 @@ android {
             }
 
             buildConfigField("String", "NATIVE_LIB_NAME", "\"spark_s01_triangle\"")
+        }
+        create("spark_s02_indexed_quad") {
+            dimension = "sample"
+
+            externalNativeBuild {
+                cmake {
+                    targets += "spark_s02_indexed_quad"
+                    arguments += "-DSPARK_ANDROID_FLAVOR=spark_s02_indexed_quad"
+                }
+            }
+
+            buildConfigField("String", "NATIVE_LIB_NAME", "\"spark_s02_indexed_quad\"")
         }
         create("spark_s03_textured_quad") {
             dimension = "sample"
@@ -166,6 +179,9 @@ android {
         getByName("spark_s01_triangle") {
             assets.directories.add("build/generated/spark_s01_triangle_assets")
         }
+        getByName("spark_s02_indexed_quad") {
+            assets.directories.add("build/generated/spark_s02_indexed_quad_assets")
+        }
         getByName("spark_s03_textured_quad") {
             assets.directories.add("build/generated/spark_s03_textured_quad_assets")
         }
@@ -193,6 +209,14 @@ tasks.matching { task ->
 }.configureEach {
     val buildType = if (name.contains("Release")) "Release" else "Debug"
     dependsOn("externalNativeBuildSpark_s01_triangle$buildType")
+}
+
+tasks.matching { task ->
+    task.name.startsWith("mergeSpark_s02_indexed_quad") && task.name.endsWith("Assets")
+        && !task.name.contains("AndroidTest")
+}.configureEach {
+    val buildType = if (name.contains("Release")) "Release" else "Debug"
+    dependsOn("externalNativeBuildSpark_s02_indexed_quad$buildType")
 }
 
 tasks.matching { task ->

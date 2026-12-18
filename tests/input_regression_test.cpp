@@ -1,7 +1,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include "math/math.h"
 #include "event/input_tracker.h"
-#include "camera/fly_camera_input.h"
+#include "camera/fly_camera_controller_input.h"
 
 using namespace spark;
 using namespace spark::event;
@@ -16,7 +16,7 @@ struct InputFixture : InputFilter
     bool                          keyboard    = false;
     bool                          allowChange = true;
     std::vector<bool>             requests;
-    spark::camera::FlyCameraInput fly;
+    spark::camera::FlyCameraControllerInput fly;
     MouseButtonEvent              down{MouseButton::Right, true, {}};
     MouseButtonEvent              up{MouseButton::Right, false, {}};
 

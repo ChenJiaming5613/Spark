@@ -1,15 +1,19 @@
-#include "application/imgui_platform_sdl3.h"
+#include "application/imgui.h"
 
 #include <SDL3/SDL_video.h>
 #include <imgui.h>
 #include <imgui_impl_sdl3.h>
 
 #include "application/application.h"
-#include "application/application_platform_headless.h"
 #include "application/application_platform_sdl3.h"
 #include "base/log.h"
 
 namespace spark::application {
+
+struct ApplicationUiAccess
+{
+    static auto& Get(Application& app) { return *app.m_platform.m_impl; }
+};
 
 namespace {
 
@@ -18,7 +22,7 @@ namespace {
 class ImGuiPlatformSDL3 final : public render::ImGuiPlatform
 {
 public:
-    ImGuiPlatformSDL3(Application& app, ApplicationPlatformSDL3& platform);
+    ImGuiPlatformSDL3(Application& app);
     ~ImGuiPlatformSDL3() override;
 
     [[nodiscard]] bool Init() override;
@@ -30,15 +34,13 @@ public:
 private:
     void ProcessEvent(const SDL_Event& event);
 
-    Application&             m_app;
-    ApplicationPlatformSDL3& m_windowPlatform;
-    bool                     m_initialized   = false;
-    bool                     m_inputAttached = false;
+    Application& m_app;
+    bool         m_initialized   = false;
+    bool         m_inputAttached = false;
 };
 
-ImGuiPlatformSDL3::ImGuiPlatformSDL3(Application& app, ApplicationPlatformSDL3& platform)
+ImGuiPlatformSDL3::ImGuiPlatformSDL3(Application& app)
     : m_app(app)
-    , m_windowPlatform(platform)
 {
 }
 
@@ -52,7 +54,7 @@ bool ImGuiPlatformSDL3::Init()
     if(m_initialized)
         return false;
 
-    auto* window = m_windowPlatform.GetSdlWindow();
+    auto* window = ApplicationUiAccess::Get(m_app).window;
     if(!window)
     {
         SPARK_LOG_ERROR("ImGui SDL3 platform requires an initialized window.");
@@ -65,9 +67,8 @@ bool ImGuiPlatformSDL3::Init()
         ImGui::GetStyle().ScaleAllSizes(displayScale);
         ImGui::GetStyle().FontScaleDpi = displayScale;
     }
-#if defined(__ANDROID__)
-    ImGui::GetStyle().TouchExtraPadding = ImVec2(4.F, 4.F);
-#endif
+    if(m_app.PrefersTouchInput())
+        ImGui::GetStyle().TouchExtraPadding = ImVec2(4.F, 4.F);
 
     if(!ImGui_ImplSDL3_InitForVulkan(window))
     {
@@ -96,7 +97,7 @@ void ImGuiPlatformSDL3::AttachInput(const event::InputFilter& filter)
         return;
 
     // The callback is cleared by DetachInput/Shutdown before this object dies.
-    m_windowPlatform.SetNativeEventCallback([this](const SDL_Event& event) { ProcessEvent(event); });
+    ApplicationUiAccess::Get(m_app).nativeCallback = [this](const SDL_Event& event) { ProcessEvent(event); };
     m_app.SetInputFilter(&filter);
     m_inputAttached = true;
 }
@@ -107,7 +108,7 @@ void ImGuiPlatformSDL3::DetachInput()
         return;
     m_inputAttached = false;
     m_app.SetInputFilter(nullptr);
-    m_windowPlatform.ClearNativeEventCallback();
+    ApplicationUiAccess::Get(m_app).nativeCallback = nullptr;
 }
 
 void ImGuiPlatformSDL3::Shutdown()
@@ -127,19 +128,10 @@ bool CreateImGuiPlatform(Application& app, std::unique_ptr<render::ImGuiPlatform
     if(out)
         return false;
 
-    auto& platform = app.GetWSI().GetWSIPlatform();
-    if(auto* window = dynamic_cast<ApplicationPlatformSDL3*>(&platform))
-    {
-        if(!window->GetSdlWindow())
-            return false;
-        out = std::make_unique<ImGuiPlatformSDL3>(app, *window);
-        return true;
-    }
-    if(dynamic_cast<ApplicationPlatformHeadless*>(&platform))
-        return true;
-
-    SPARK_LOG_ERROR("Unsupported window platform for ImGui.");
-    return false;
+    if(!ApplicationUiAccess::Get(app).window)
+        return false;
+    out = std::make_unique<ImGuiPlatformSDL3>(app);
+    return true;
 }
 
 }  // namespace spark::application

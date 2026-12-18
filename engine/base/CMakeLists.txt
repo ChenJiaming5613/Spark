@@ -25,6 +25,7 @@ target_include_directories(spark_base PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/..")
 
 target_link_libraries(spark_base PUBLIC spdlog::spdlog)
 
-if (ANDROID)
+if (ANDROID AND NOT SPARK_HEADLESS)
+    target_compile_definitions(spark_base PRIVATE SPARK_LOG_ANDROID)
     target_link_libraries(spark_base PUBLIC log)
 endif ()

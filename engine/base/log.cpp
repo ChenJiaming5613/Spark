@@ -2,7 +2,7 @@
 
 #include <memory>
 
-#if defined(__ANDROID__)
+#if defined(SPARK_LOG_ANDROID)
 #include <android/log.h>
 #include <spdlog/sinks/sink.h>
 #define SPARK_LOG_TAG "Spark"
@@ -13,7 +13,7 @@
 namespace spark {
 namespace {
 
-#if defined(__ANDROID__)
+#if defined(SPARK_LOG_ANDROID)
 class AndroidLogSink final : public spdlog::sinks::sink
 {
 public:
@@ -59,7 +59,7 @@ void InitializeLog()
 {
     spdlog::drop_all();
 
-#if defined(__ANDROID__)
+#if defined(SPARK_LOG_ANDROID)
     auto logger = std::make_shared<spdlog::logger>("spark", std::make_shared<AndroidLogSink>());
     spdlog::set_default_logger(logger);
     spdlog::set_pattern("%v");

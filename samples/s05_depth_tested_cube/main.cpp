@@ -161,10 +161,10 @@ private:
     std::vector<uint32_t>      m_vs, m_ps;
 };
 
-int SparkMain(int, char**)
+int SparkMain(int argc, char** argv)
 {
     CubeApp app;
-    return app.Run() ? 0 : 1;
+    return app.Run(argc, argv) ? 0 : 1;
 }
 }  // namespace
 SPARK_APPLICATION_MAIN(SparkMain)
