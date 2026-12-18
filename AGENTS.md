@@ -44,6 +44,7 @@
 
 - 引擎的 SDL3 直接依赖限于 engine/application，包含平台专属测试、Android 入口与 Windows 运行库部署。Sample 统一使用 add_spark_application。render/ui/imgui_platform.h 定义唯一平台契约，application/imgui.h 公开工厂，具体类留在 cpp。spark_application_imgui 私有链接 spark_imgui，仅 Window 链接 SDL3，不链接 spark_render。初始触摸偏好通过 Application::PrefersTouchInput 获取。
 - s00–s08 在 Windows、Linux、Android 两种模式下使用同一份 Sample C++ 和 CMake 源列表。禁止在 Sample 判断操作系统、SPARK_HEADLESS、Surface、窗口类型或 CLI 参数。透传 argc/argv 到 Application::Run，按 HasImGui()、输入状态及设备能力使用功能。资源部署由引擎 CMake 函数处理。
+- 使用同名 CMake 配置和构建预设。桌面 Window 输出到 build/<platform>/<debug|release>/，三平台 Headless 输出到 build/<platform>/headless_<debug|release>/。平台目录为 windows、linux、android。Android Window 只通过 android/ 下的 Gradle 工程构建。
 - SPARK_HEADLESS 在配置期决定模式。Headless 必须在没有 SDL 子模块时正常构建和运行，保留 ImGui Core 与 Vulkan backend。通过 --capture-frame 和 --output 截图，可选 --width、--height、--ui。运行目录为资源根。Android Window 构建 APK，Headless 生成独立原生可执行文件。
 - 事件统一通过 EventManager 在主线程分发。内部类型放在 private，非模板逻辑放在 cpp。EventSubscription 通过 RAII 解除订阅，不能比管理器长寿。借用事件必须禁用入队。新增订阅在最外层分发结束后生效，取消立即生效。
 - 原生输入在平台层转译，由 InputTracker 按序确定归属。业务事件和查询必须经过相同的 UI 过滤。每逻辑帧只重置一次瞬时输入，失焦与挂起必须取消旧操作。UI 先解除回调和过滤器，再按 GPU 完成条件释放后端。

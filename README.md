@@ -20,22 +20,36 @@ S08 基准图由 Spark 对 [DamagedHelmet](https://github.com/KhronosGroup/glTF-
 
 S08 持有一台透视飞行相机。窗口有焦点且按住鼠标右键时隐藏光标进入飞越；松开右键、窗口失焦或关闭窗口会结束捕获，重新聚焦后须再次按下右键。W/S 沿视线前后（含俯仰后的垂直分量），A/D 沿相机左右，Q/E 始终沿世界上下，按住 Shift 临时加速，滚轮按档调整基础移动速度。未按右键时鼠标和键盘不改变相机。Headless 运行沿用固定初始视角，不接入键鼠输入。
 
+## 构建目录与预设
+
+从仓库根执行 `cmake --list-presets` 查看可用配置。配置和构建使用同名 Ninja 预设。桌面预设按宿主系统显示。设置 `ANDROID_NDK_HOME` 指向 NDK 根目录后可使用 Android Headless 预设。Android 窗口应用由 `android/` 下的 Gradle 工程管理，保留其构建目录和 flavor。
+
+| Debug 预设 | 输出目录 | Release 预设 |
+|---|---|---|
+| `windows-debug` | `build/windows/debug/` | `windows-release` |
+| `windows-headless-debug` | `build/windows/headless_debug/` | `windows-headless-release` |
+| `linux-debug` | `build/linux/debug/` | `linux-release` |
+| `linux-headless-debug` | `build/linux/headless_debug/` | `linux-headless-release` |
+| `android-headless-debug` | `build/android/headless_debug/` | `android-headless-release` |
+
+Release 目录使用 `release/` 和 `headless_release/`。每个预设在对应目录生成 compile_commands.json。仓库 .clangd 默认指向 Windows Debug；使用其他配置时可用 clangd 的 `--compile-commands-dir` 指向相应构建目录。切换平台或模式请重新配置，不要移动旧 CMake 缓存。
+
 在 Windows C++ 开发终端构建并运行样例。
 
 ```powershell
 git submodule update --init --recursive
-cmake --preset ninja-debug -DBUILD_TESTING=ON
-cmake --build build/debug --target spark_s07_scene spark_s08_gltf_scene spark_scene_tests spark_camera_tests
-ctest --test-dir build/debug -R "^spark_(camera|scene)_tests$" --output-on-failure
-.\build\debug\samples\s07_scene\spark_s07_scene.exe
+cmake --preset windows-debug -DBUILD_TESTING=ON
+cmake --build --preset windows-debug --target spark_s07_scene spark_s08_gltf_scene spark_scene_tests spark_camera_tests
+ctest --test-dir build/windows/debug -R "^spark_(camera|scene)_tests$" --output-on-failure
+.\build\windows\debug\samples\s07_scene\spark_s07_scene.exe
 ```
 
 若只运行 CPU 测试，可使用独立构建目录并关闭 Application。
 
 ```powershell
-cmake --preset ninja-debug -B build/scene-cpu -DSPARK_BUILD_APPLICATION=OFF -DBUILD_TESTING=ON
-cmake --build build/scene-cpu --target spark_scene_tests spark_camera_tests
-ctest --test-dir build/scene-cpu -R "^spark_(camera|scene)_tests$" --output-on-failure
+cmake --preset windows-debug -B build/windows/scene_cpu -DSPARK_BUILD_APPLICATION=OFF -DBUILD_TESTING=ON
+cmake --build build/windows/scene_cpu --target spark_scene_tests spark_camera_tests
+ctest --test-dir build/windows/scene_cpu -R "^spark_(camera|scene)_tests$" --output-on-failure
 ```
 
 ## Window 与 Headless
@@ -52,13 +66,13 @@ ctest --test-dir build/scene-cpu -R "^spark_(camera|scene)_tests$" --output-on-f
 
 ### 桌面离屏截图
 
-以下命令从仓库根执行。仅构建 Headless 时可跳过 SDL 子模块，仍需 Dear ImGui 与其 Vulkan backend。Window 则需要完整子模块。
+下例使用 Linux，Windows 使用对应的 windows-headless-release 预设和 build/windows/headless_release 目录。从仓库根执行。仅构建 Headless 时可跳过 SDL 子模块，仍需 Dear ImGui 与其 Vulkan backend。Window 则需要完整子模块。
 
 ```sh
 git submodule update --init --recursive -- 'third_party/*' ':(exclude)third_party/SDL'
-cmake --preset ninja-headless-release
-cmake --build build/headless-release --target spark_s00_clear
-cd build/headless-release/samples/s00_clear
+cmake --preset linux-headless-release
+cmake --build --preset linux-headless-release --target spark_s00_clear
+cd build/linux/headless_release/samples/s00_clear
 ./spark_s00_clear --capture-frame 2 --width 240 --height 180 --output out/clear.png
 ```
 
@@ -76,9 +90,9 @@ Windows 运行对应的 .exe。截图帧号从 1 开始，首帧时间为 0，�
 准备好 Sponza 后，从仓库根执行。脚本自动识别单配置和多配置目录；多配置生成器使用 `--configuration Release` 等指定实际配置。s08 的历史基准对应旧模型，需单独核对同环境下的 Sponza 截图。
 
 ```sh
-cmake --build build/headless-release
-ctest --test-dir build/headless-release --output-on-failure
-python tests/regression/run_regression.py --exe-dir build/headless-release/samples --work-dir build/headless-release/regression --baseline tests/regression/baselines.json
+cmake --build --preset linux-headless-release
+ctest --test-dir build/linux/headless_release --output-on-failure
+python tests/regression/run_regression.py --exe-dir build/linux/headless_release/samples --work-dir build/linux/headless_release/regression --baseline tests/regression/baselines.json
 ```
 
 ### Android Headless
@@ -86,13 +100,10 @@ python tests/regression/run_regression.py --exe-dir build/headless-release/sampl
 以下命令使用 POSIX Shell、NDK、Ninja 和一台已授权的 arm64 设备。API 31 与当前 APK 最低版本一致。设备仍需可用的 Vulkan 1.1 驱动。只构建 s00 可省去模型资产。
 
 ```sh
-cmake -S . -B build/android-headless -G Ninja \
-  -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" \
-  -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-31 -DANDROID_STL=c++_static \
-  -DCMAKE_BUILD_TYPE=Release -DSPARK_HEADLESS=ON -DBUILD_TESTING=OFF
-cmake --build build/android-headless --target spark_s00_clear
+cmake --preset android-headless-debug
+cmake --build --preset android-headless-debug --target spark_s00_clear
 adb shell 'mkdir -p /data/local/tmp/spark/s00'
-adb push build/android-headless/samples/s00_clear/spark_s00_clear /data/local/tmp/spark/s00/
+adb push build/android/headless_debug/samples/s00_clear/spark_s00_clear /data/local/tmp/spark/s00/
 adb shell 'cd /data/local/tmp/spark/s00 && chmod 755 spark_s00_clear && ./spark_s00_clear --capture-frame 2 --output clear.png'
 adb pull /data/local/tmp/spark/s00/clear.png ./android-clear.png
 ```
@@ -100,7 +111,6 @@ adb pull /data/local/tmp/spark/s00/clear.png ./android-clear.png
 运行其他样例时，同时推送输出目录下的 shaders、assets 和需要的私有文件（如 s06 的 texture.jpg），保持相对路径。通过 adb shell 切换到该目录再启动程序，无需安装 APK。
 
 ### Android Window
-
 
 在已配置 SDK、NDK 和 JDK 的主机，从 `android` 构建样例 APK。
 
