@@ -24,10 +24,10 @@ static_assert(CanQueue<KeyEvent>);
 
 struct InputSnapshot
 {
-    EventManager      manager;
-    InputTracker      tracker{manager};
-    InputState        state;
-    EventSubscription snapshot = manager.Subscribe<InputStateEvent>([this](const auto& frame) { state = frame.state; });
+    EventManager manager;
+    InputTracker tracker{manager};
+    InputState   state;
+    EventSubscription snapshot = manager.Subscribe<InputStateEvent>([this](const auto& frame) { state = *frame.state; });
 };
 
 class FakeFilter final : public InputFilter

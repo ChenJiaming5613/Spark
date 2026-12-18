@@ -9,16 +9,16 @@ using namespace spark::input;
 namespace {
 struct InputFixture : InputFilter
 {
-    EventManager      manager;
-    InputTracker      tracker{manager};
-    InputState        state;
-    EventSubscription snapshot = manager.Subscribe<InputStateEvent>([this](const auto& frame) { state = frame.state; });
-    bool              locked   = false;
-    bool              mouse    = false;
-    bool              useRegions  = false;
-    bool              keyboard    = false;
-    bool              allowChange = true;
-    std::vector<bool> requests;
+    EventManager manager;
+    InputTracker tracker{manager};
+    InputState   state;
+    EventSubscription snapshot = manager.Subscribe<InputStateEvent>([this](const auto& frame) { state = *frame.state; });
+    bool                                    locked      = false;
+    bool                                    mouse       = false;
+    bool                                    useRegions  = false;
+    bool                                    keyboard    = false;
+    bool                                    allowChange = true;
+    std::vector<bool>                       requests;
     spark::camera::FlyCameraControllerInput fly{manager};
     MouseButtonEvent                        down{MouseButton::Right, true, {}};
     MouseButtonEvent                        up{MouseButton::Right, false, {}};

@@ -385,7 +385,7 @@ void InputTracker::DispatchCurrentState(float deltaSeconds)
             return;
     }
 
-    m_eventManager.Dispatch(InputStateEvent{m_state, deltaSeconds});
+    m_eventManager.Dispatch(InputStateEvent{&m_state, deltaSeconds});
 }
 
 }  // namespace spark::input

@@ -5,7 +5,7 @@ namespace spark::camera {
 
 FlyCameraControllerInput::FlyCameraControllerInput(event::EventManager& manager)
     : m_subscription(manager.Subscribe<input::InputStateEvent>(
-          [this](const input::InputStateEvent& frame) { OnInputState(frame.state); }))
+          [this](const input::InputStateEvent& frame) { OnInputState(*frame.state); }))
 {
 }
 
