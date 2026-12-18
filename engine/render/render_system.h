@@ -1,12 +1,17 @@
 #pragma once
 
+#include <memory>
 #include <vector>
 #include "geometry_gpu.h"
 #include "rhi/image.h"
 #include "rhi/sampler.h"
 #include "render_view.h"
 #include "rhi/descriptor_set.h"
+#include "base/hash.h"
 
+namespace spark::event {
+class InputFilter;
+}
 namespace spark::scene {
 class Scene;
 class ResourceStorage;
@@ -14,13 +19,25 @@ class ResourceStorage;
 
 namespace spark::rhi {
 class CommandBuffer;
+class Context;
+class Device;
 class PipelineLayout;
 struct RenderPassInfo;
 }  // namespace spark::rhi
 
 namespace spark::render {
 
+class ImGuiLayer;
+class ImGuiPlatform;
 class RenderScene;
+
+struct RenderSystemCreateInfo
+{
+    rhi::Device*               device          = nullptr;
+    rhi::Context*              context         = nullptr;
+    ImGuiPlatform*             imguiPlatform   = nullptr;
+    const rhi::RenderPassInfo* imguiRenderPass = nullptr;
+};
 
 // Single-threaded and single-view. The caller owns the frame, render pass and submission.
 class RenderSystem
@@ -32,6 +49,13 @@ public:
     RenderSystem& operator=(const RenderSystem&) = delete;
 
     [[nodiscard]] bool Init(rhi::Device& device);
+    [[nodiscard]] bool Init(const RenderSystemCreateInfo& info);
+
+    [[nodiscard]] bool HasImGui() const { return m_imguiLayer != nullptr; }
+    [[nodiscard]] bool ImGuiUsesTouch() const;
+
+    // Call from PrepareFrame to open the UI frame. No-op when UI is disabled.
+    [[nodiscard]] bool BeginFrame();
 
     // Call before recording backbuffer work. An upload submission failure requires frame-loop exit.
     [[nodiscard]] GeometryGpuHandle CreateGeometry(const GeometryCreateInfo& createInfo);
@@ -50,6 +74,8 @@ private:
     bool UploadGeometries(const scene::ResourceStorage& storage, std::vector<GeometryGpuHandle>& geometries);
     bool InitForwardResources();
     bool BuildMaterials(RenderScene& target, const scene::ResourceStorage& storage);
+    bool RenderSceneWork(rhi::CommandBuffer& cmd, const rhi::RenderPassInfo& pass, const RenderView& view);
+    void AbandonImGuiFrame();
     rhi::ImageHandle   UploadImage(uint32_t width, uint32_t height, std::span<const uint8_t> pixels, VkFormat format);
     rhi::ImageHandle   m_whiteTexture, m_flatNormalTexture, m_failedImage;
     rhi::BufferHandle  m_failedMaterialBuffer;
@@ -68,6 +94,14 @@ private:
     std::unique_ptr<RenderScene> m_renderScene;
     uint64_t                     m_lastFrameId = 0;
     bool                         m_hasRendered = false;
+
+    std::unique_ptr<ImGuiLayer> m_imguiLayer;
+    ImGuiPlatform*              m_imguiPlatform  = nullptr;
+    Hash                        m_imguiPassHash  = 0;
+    uint64_t                    m_imguiFrameId   = 0;
+    bool                        m_imguiFrameOpen = false;
+    bool                        m_imguiEnabled   = false;
+
     // Retain buffers referenced by queued or submitted commands until caller teardown.
     rhi::BufferHandle              m_failedStaging;
     std::vector<GeometryGpuHandle> m_failedBatch;

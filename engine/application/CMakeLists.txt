@@ -24,3 +24,21 @@ target_link_libraries(spark_application PUBLIC
         SDL3::SDL3
         Vulkan::Headers
 )
+
+# Optional UI platform bridge. Keeps the core application target free of
+# ImGui/Render while owning the SDL3 backend and native input wiring.
+add_library(spark_application_imgui STATIC
+        imgui_platform.h
+        imgui_platform.cpp
+        imgui_platform_sdl3.h
+        imgui_platform_sdl3.cpp
+        "${IMGUI_BACKENDS_DIR}/imgui_impl_sdl3.cpp"
+)
+target_include_directories(spark_application_imgui PRIVATE "${IMGUI_BACKENDS_DIR}")
+target_link_libraries(spark_application_imgui
+        PUBLIC
+        spark_application
+        spark_render
+        PRIVATE
+        SDL3::SDL3
+)

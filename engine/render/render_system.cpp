@@ -4,12 +4,17 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <limits>
 #include <utility>
 
 #include "base/log.h"
 #include "rhi/command_buffer.h"
+#include "rhi/context.h"
 #include "rhi/device.h"
 #include "rhi/graphics_pipeline.h"
+#include "rhi/render_pass.h"
+#include "render/ui/imgui_layer.h"
+#include "render/ui/imgui_platform.h"
 #include "scene/scene.h"
 #include "scene/scene_components.h"
 #include "utils/file.h"
@@ -55,21 +60,101 @@ bool ReadShader(const char* path, std::vector<uint32_t>& spirv)
 
 }  // namespace
 
-RenderSystem::RenderSystem()  = default;
-RenderSystem::~RenderSystem() = default;
+RenderSystem::RenderSystem() = default;
+RenderSystem::~RenderSystem()
+{
+    // The caller guarantees GPU work has completed before destruction.
+    if(m_imguiLayer)
+    {
+        m_imguiLayer->Shutdown();
+        m_imguiLayer.reset();
+    }
+}
 
 bool RenderSystem::Init(rhi::Device& device)
 {
-    if(m_device == &device)
-        return true;
-    if(m_device || device.GetFrameContextCount() == 0)
+    RenderSystemCreateInfo info{};
+    info.device = &device;
+    return Init(info);
+}
+
+bool RenderSystem::Init(const RenderSystemCreateInfo& info)
+{
+    if(!info.device || info.device->GetFrameContextCount() == 0)
     {
-        SPARK_LOG_ERROR("RenderSystem initialization requires a valid Device and cannot change Device.");
+        SPARK_LOG_ERROR("RenderSystem initialization requires a valid Device with frame contexts.");
         return false;
     }
+    const bool wantsImGui = info.imguiPlatform != nullptr;
+    if(wantsImGui
+       && (!info.context || !info.imguiRenderPass || info.imguiRenderPass->colorAttachmentCount == 0
+           || !info.imguiRenderPass->colorAttachments[0]))
+    {
+        SPARK_LOG_ERROR("ImGui requires a Context and an initial render pass with a color attachment.");
+        return false;
+    }
+    const Hash passHash = wantsImGui ? rhi::RenderPass::CalculateHash(*info.imguiRenderPass) : 0;
+    if(m_device)
+    {
+        if(m_device != info.device || m_imguiEnabled != wantsImGui
+           || (wantsImGui && (m_imguiPlatform != info.imguiPlatform || m_imguiPassHash != passHash)))
+        {
+            SPARK_LOG_ERROR("RenderSystem cannot change Device, ImGui platform or UI state after initialization.");
+            return false;
+        }
+        return true;
+    }
 
-    m_device = &device;
+    m_device = info.device;
+    if(!wantsImGui)
+        return true;
+
+    auto layer = std::make_unique<ImGuiLayer>();
+    if(!layer->Init(*info.context, *info.device, *info.imguiPlatform, *info.imguiRenderPass))
+        return false;
+
+    m_imguiLayer    = std::move(layer);
+    m_imguiPlatform = info.imguiPlatform;
+    m_imguiPassHash = passHash;
+    m_imguiFrameId  = std::numeric_limits<uint64_t>::max();
+    m_imguiEnabled  = true;
     return true;
+}
+
+bool RenderSystem::ImGuiUsesTouch() const
+{
+    return m_imguiLayer && m_imguiLayer->UsesTouch();
+}
+
+bool RenderSystem::BeginFrame()
+{
+    if(!m_device)
+    {
+        SPARK_LOG_ERROR("RenderSystem must be initialized before BeginFrame.");
+        return false;
+    }
+    if(!m_imguiEnabled)
+        return true;
+
+    const auto frameId = m_device->GetFrameId();
+    if(m_imguiFrameOpen || m_imguiFrameId == frameId)
+    {
+        SPARK_LOG_ERROR("RenderSystem requires exactly one completed BeginFrame per frame.");
+        return false;
+    }
+    m_imguiFrameId   = frameId;
+    m_imguiFrameOpen = true;
+    m_imguiLayer->NewFrame();
+    return true;
+}
+
+void RenderSystem::AbandonImGuiFrame()
+{
+    if(m_imguiEnabled && m_imguiFrameOpen)
+    {
+        m_imguiLayer->CancelFrame();
+        m_imguiFrameOpen = false;
+    }
 }
 
 bool RenderSystem::InitForwardResources()
@@ -111,36 +196,15 @@ bool RenderSystem::InitForwardResources()
     return true;
 }
 
-bool RenderSystem::Render(rhi::CommandBuffer& cmd, const rhi::RenderPassInfo& pass, const RenderView& view)
+bool RenderSystem::RenderSceneWork(rhi::CommandBuffer& cmd, const rhi::RenderPassInfo& pass, const RenderView& view)
 {
-    if(!m_device || cmd.GetDevice() != m_device || m_failedStaging)
-    {
-        SPARK_LOG_ERROR("RenderSystem is unavailable for the command buffer's Device.");
-        return false;
-    }
-    const auto frameId = m_device->GetFrameId();
-    if(m_hasRendered && m_lastFrameId == frameId)
-    {
-        SPARK_LOG_ERROR("RenderSystem accepts only one Render call per frame.");
-        return false;
-    }
-    m_hasRendered = true;
-    m_lastFrameId = frameId;
-
-    if(cmd.GetFrameId() != frameId || !cmd.IsRenderPassOpen() || pass.renderArea.extent.width == 0
-       || pass.renderArea.extent.height == 0)
-    {
-        SPARK_LOG_ERROR("RenderSystem requires the current frame's open pass and a valid render area and frame slot.");
-        return false;
-    }
-
     if(!m_renderScene || m_renderScene->m_meshes.empty())
         return true;
     if(!std::isfinite(view.exposure) || view.exposure < 0.F || !pass.colorAttachments[0]
        || !std::isfinite(math::dot(view.cameraPosition, view.cameraPosition)))
         return false;
 
-    const auto                                            slot  = frameId % m_frames.size();
+    const auto                                            slot  = m_device->GetFrameId() % m_frames.size();
     const auto&                                           frame = m_frames[slot];
     std::array<DirectionalLightGpu, MaxDirectionalLights> lights{};
     uint32_t                                              count   = 0;
@@ -215,5 +279,61 @@ bool RenderSystem::Render(rhi::CommandBuffer& cmd, const rhi::RenderPassInfo& pa
         return !cmd.DrawIndexed(mesh.indexCount, 1, mesh.firstIndex, mesh.vertexOffset, 0);
     });
     return !failed;
+}
+
+bool RenderSystem::Render(rhi::CommandBuffer& cmd, const rhi::RenderPassInfo& pass, const RenderView& view)
+{
+    if(!m_device || cmd.GetDevice() != m_device || m_failedStaging)
+    {
+        SPARK_LOG_ERROR("RenderSystem is unavailable for the command buffer's Device.");
+        AbandonImGuiFrame();
+        return false;
+    }
+    const auto frameId = m_device->GetFrameId();
+    if(m_hasRendered && m_lastFrameId == frameId)
+    {
+        SPARK_LOG_ERROR("RenderSystem accepts only one Render call per frame.");
+        AbandonImGuiFrame();
+        return false;
+    }
+    m_hasRendered = true;
+    m_lastFrameId = frameId;
+
+    if(cmd.GetFrameId() != frameId || !cmd.IsRenderPassOpen() || pass.renderArea.extent.width == 0
+       || pass.renderArea.extent.height == 0)
+    {
+        SPARK_LOG_ERROR("RenderSystem requires the current frame's open pass and a valid render area and frame slot.");
+        AbandonImGuiFrame();
+        return false;
+    }
+
+    if(m_imguiEnabled)
+    {
+        if(!m_imguiFrameOpen || m_imguiFrameId != frameId)
+        {
+            SPARK_LOG_ERROR("RenderSystem requires BeginFrame for the current frame before Render.");
+            return false;
+        }
+        if(pass.colorAttachmentCount == 0 || !pass.colorAttachments[0] || rhi::RenderPass::CalculateHash(pass) != m_imguiPassHash)
+        {
+            SPARK_LOG_ERROR("Render pass is incompatible with the ImGui pipeline.");
+            AbandonImGuiFrame();
+            return false;
+        }
+    }
+
+    if(!RenderSceneWork(cmd, pass, view))
+    {
+        AbandonImGuiFrame();
+        return false;
+    }
+
+    if(m_imguiEnabled)
+    {
+        m_imguiLayer->EndFrame();
+        m_imguiLayer->Execute(cmd);
+        m_imguiFrameOpen = false;
+    }
+    return true;
 }
 }  // namespace spark::render

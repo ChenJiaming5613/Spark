@@ -32,14 +32,14 @@
 | `engine/math` · `spark_math` | 基于 `third_party/glm` 的第一方数学门面，公开 `spark::math` 类型、函数与 `IsFinite` 等工具。仅提供头文件和 include 路径，不依赖上层模块。 |
 | `engine/event` · `spark_event` | 通用事件、键鼠与触摸事件、输入状态、输入过滤、InputTracker 与虚拟摇杆。具体事件为公开继承 IEvent 的 final 类型，使用 RTTI 和 std::type_index 精确分桶。公开依赖 `spark_math`，不依赖 SDL3、ImGui、Vulkan 或 Application。 |
 | `engine/rhi` · `spark_rhi` | Vulkan Context、Device、队列、命令录制、同步、资源和 WSI。不依赖上层场景、渲染策略或应用。 |
-| `engine/application` | 窗口、平台适配（`ApplicationPlatform` / SDL3 / Headless）、文件系统注册、应用生命周期和帧循环。拥有 `EventManager` 与 `InputTracker`，公开依赖 `spark_event`，不含 ImGui。 |
+| `engine/application` | 窗口、平台适配（`ApplicationPlatform` / SDL3 / Headless）、文件系统注册、应用生命周期和帧循环。拥有 `EventManager` 与 `InputTracker`，公开依赖 `spark_event`。核心 `spark_application` 不含 ImGui；可选 `spark_application_imgui` 提供 ImGui 平台工厂与 SDL3 适配。 |
 | `engine/scene` · `spark_scene` | CPU 逻辑世界、场景独立资源、Flecs 层级、变换与实体克隆。可独立于图形设备运行。 |
 | `engine/camera` · `spark_camera` | 相机位姿、投影与平台无关的输入意图和控制逻辑。仅依赖 `spark_math`，可脱离 Application 单独构建。 |
 | `engine/camera` · `spark_camera_input` | 可选输入映射，依赖 spark_camera 和 spark_event。FlyCameraInput 消费过滤后的状态，平台负责执行鼠标锁定请求。 |
 | `engine/asset` · `spark_asset` | 读取文件并转换为 Scene 定义的 CPU 数据。解析器是私有实现。通过 Scene 接口创建实体，不创建 GPU 资源。 |
-| `engine/render` · `spark_render` | 从 Scene 读取逻辑数据，通过 RHI 管理 GPU 资源、准备绘制数据并录制命令。不依赖 Asset 或具体文件格式。 |
-| `engine/ui` · `spark_ui` | ImGuiLayer 负责平台接线、输入过滤与通用控件。私有依赖 spark_application，隐藏 SDL3 和 Vulkan 后端。 |
-| `engine/ui/panels` · `spark_ui_panels` | 可选调试面板，依赖 spark_ui 和 spark_camera。 |
+| `engine/render` · `spark_render` | 从 Scene 读取逻辑数据，通过 RHI 管理 GPU 资源、准备绘制数据并录制命令。不依赖 Asset 或具体文件格式。`RenderSystem` 可选持有 `ImGuiLayer` 统一管理 UI 生存期、BeginFrame 与帧内绘制顺序；`ImGuiPass` 使用官方 Vulkan backend，不认识 Application 或 SDL3。 |
+| `engine/render/ui` · `spark_imgui` | 核心 Dear ImGui 源与公开头，无平台或 Vulkan 后端依赖。`spark_render` 公开依赖它。 |
+| `engine/render/ui/panels` · `spark_render_panels` | 可选调试面板，依赖 spark_render 和 spark_camera，保留 `spark::ui` 命名空间。widgets 编入 spark_render。 |
 | `samples` | 组合模块并显式链接所需输入和面板 target。公共能力放在对应引擎模块，不另设 common 层。 |
 
 - 事件统一通过 EventManager 在主线程分发。内部类型放在 private，非模板逻辑放在 cpp。EventSubscription 通过 RAII 解除订阅，不能比管理器长寿。借用事件必须禁用入队。新增订阅在最外层分发结束后生效，取消立即生效。

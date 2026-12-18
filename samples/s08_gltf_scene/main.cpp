@@ -1,16 +1,18 @@
 #include <algorithm>
+#include <memory>
 
 #include "math/math.h"
 
 #include "application/application.h"
+#include "application/imgui_platform.h"
 #include "asset/gltf_importer.h"
 #include "camera/fly_camera_controller.h"
 #include "camera/perspective_camera.h"
 #include "camera/fly_camera_input.h"
-#include "ui/imgui_layer.h"
-#include "ui/panels/camera_panel.h"
-#include "ui/widgets/virtual_joystick.h"
 #include "render/render_system.h"
+#include "render/ui/imgui_platform.h"
+#include "render/ui/panels/camera_panel.h"
+#include "render/ui/widgets/virtual_joystick.h"
 #include "rhi/command_buffer.h"
 #include "rhi/device.h"
 #include "scene/scene_components.h"
@@ -32,11 +34,10 @@ public:
 
     ~SceneApp() override
     {
-        // Let every submitted frame finish before the UI GPU resources it references
-        // are destroyed. Shutdown detaches the filter and native callback first.
+        // Let every submitted frame finish before RenderSystem releases the
+        // UI GPU resources and detaches its borrowed platform/filter.
         if(m_initializedDevice)
             m_initializedDevice->WaitIdle();
-        m_imguiLayer.Shutdown();
     }
 
     std::string GetName() override { return "Spark Sample: Sponza Forward PBR"; }
@@ -45,18 +46,17 @@ public:
 
 protected:
     // Runs after PollEvents/WSI BeginFrame but before this frame's input is
-    // filtered: initialize once, build the ImGui frame and register hit regions.
+    // filtered: initialize once, open the UI frame and register hit regions.
     bool PrepareFrame() override
     {
         auto& device = GetWSI().GetDevice();
         if(!m_initializedDevice && !InitResources(device))
             return false;
 
-        if(m_imguiLayer.IsInitialized())
-        {
-            m_imguiLayer.NewFrame();
+        if(!m_renderSystem.BeginFrame())
+            return false;
+        if(m_renderSystem.HasImGui())
             ui::DrawCameraPanel(m_camera, m_flyCameraController);
-        }
         return true;
     }
 
@@ -76,6 +76,11 @@ protected:
         pass.clearColorValue[0]     = VkClearColorValue{.float32 = {0.04f, 0.04f, 0.04f, 1.f}};
         pass.clearDepthStencilValue = {1.f, 0};
 
+        // The joystick is an input-state visualization, not an interactive
+        // window: draw it after dispatch but never register a hit region.
+        if(m_renderSystem.HasImGui() && m_flyCameraInput.UsesTouch())
+            ui::DrawVirtualJoystick(m_flyCameraInput.GetVirtualJoystick().GetState());
+
         const float              aspectRatio = float(extent.width) / float(extent.height);
         const render::RenderView view{
             .viewProjection = m_camera.GetProjectionMatrix(aspectRatio) * m_camera.GetViewMatrix(),
@@ -86,12 +91,6 @@ protected:
         if(!cmd || !cmd->BeginRenderPass(pass))
             return false;
         const bool recorded = m_renderSystem.Render(*cmd, pass, view);
-        if(m_imguiLayer.IsInitialized())
-        {
-            if(m_flyCameraInput.UsesTouch())
-                ui::DrawVirtualJoystick(m_flyCameraInput.GetVirtualJoystick().GetState());
-            m_imguiLayer.Render(*cmd);
-        }
         cmd->EndRenderPass();
         return recorded && device.Submit(cmd);
     }
@@ -114,24 +113,33 @@ private:
                 math::quatLookAtRH(math::normalize(direction), math::vec3(0, 1, 0));
         }
         scene->UpdateTransforms();
-        if(!m_renderSystem.Init(device) || !m_renderSystem.LoadScene(*scene))
+
+        if(!application::CreateImGuiPlatform(*this, m_imguiPlatform))
             return false;
-        scene->ReleaseCpuData();
 
         auto pass = device.GetBackbufferRenderPassInfo(rhi::BackbufferRenderPassType::ColorDepth);
-        if(!m_imguiLayer.Init(*this, pass))
+        render::RenderSystemCreateInfo info{
+            .device          = &device,
+            .context         = &GetWSI().GetContext(),
+            .imguiPlatform   = m_imguiPlatform.get(),
+            .imguiRenderPass = &pass,
+        };
+        if(!m_renderSystem.Init(info) || !m_renderSystem.LoadScene(*scene))
             return false;
-        m_flyCameraInput.SetUsesTouch(m_imguiLayer.UsesTouch());
+        scene->ReleaseCpuData();
+        m_flyCameraInput.SetUsesTouch(m_renderSystem.ImGuiUsesTouch());
         return true;
     }
 
-    rhi::Device*                m_initializedDevice = nullptr;
-    scene::SceneSystem          m_sceneSystem;
-    render::RenderSystem        m_renderSystem;
-    camera::PerspectiveCamera   m_camera;
-    camera::FlyCameraController m_flyCameraController;
-    camera::FlyCameraInput      m_flyCameraInput;
-    ui::ImGuiLayer              m_imguiLayer;
+    // Declaration order: reverse destruction releases RenderSystem (and its
+    // borrowed platform/filter) before the platform adapter is destroyed.
+    rhi::Device*                           m_initializedDevice = nullptr;
+    scene::SceneSystem                     m_sceneSystem;
+    std::unique_ptr<render::ImGuiPlatform> m_imguiPlatform;
+    render::RenderSystem                   m_renderSystem;
+    camera::PerspectiveCamera              m_camera;
+    camera::FlyCameraController            m_flyCameraController;
+    camera::FlyCameraInput                 m_flyCameraInput;
 };
 
 int SparkMain(int, char**)

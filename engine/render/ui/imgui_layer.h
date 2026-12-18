@@ -1,20 +1,23 @@
 #pragma once
 
 #include <memory>
-#include "event/input_filter.h"
 
-namespace spark::application {
-class Application;
-}
+#include "event/input_filter.h"
 
 namespace spark::rhi {
 class CommandBuffer;
+class Context;
+class Device;
 struct RenderPassInfo;
 }  // namespace spark::rhi
 
-namespace spark::ui {
+namespace spark::render {
 
-// Owns the ImGui context and reserves ImGuiIO::UserData for panel hit regions. Application and its device must outlive this layer.
+class ImGuiPlatform;
+
+// Owns exactly one ImGui context, the panel hit regions and an ImGuiPass.
+// Borrows ImGuiPlatform, which must outlive this layer. The context is owned;
+// ImGuiIO::UserData is reserved for panel registration. No copy or move.
 class ImGuiLayer final : public event::InputFilter
 {
 public:
@@ -23,12 +26,15 @@ public:
     ImGuiLayer(const ImGuiLayer&)            = delete;
     ImGuiLayer& operator=(const ImGuiLayer&) = delete;
 
-    // Headless succeeds without creating a context. Shutdown requires completed GPU work.
-    [[nodiscard]] bool Init(application::Application& application, const rhi::RenderPassInfo& renderPass);
-    void               Shutdown();
-    void               NewFrame();
-    void               Render(rhi::CommandBuffer& cmd);
-    [[nodiscard]] bool IsInitialized() const { return m_backend != nullptr; }
+    [[nodiscard]] bool Init(rhi::Context& context, rhi::Device& device, ImGuiPlatform& platform, const rhi::RenderPassInfo& pass);
+    void Shutdown();
+
+    void NewFrame();
+    void EndFrame();
+    void Execute(rhi::CommandBuffer& cmd);
+    // Abandons an open frame without generating draw data. Used on error paths.
+    void CancelFrame();
+
     [[nodiscard]] bool UsesTouch() const;
 
     // Call between Begin and End for each interactive panel, before input dispatch.
@@ -44,4 +50,4 @@ private:
     std::unique_ptr<Backend> m_backend;
 };
 
-}  // namespace spark::ui
+}  // namespace spark::render

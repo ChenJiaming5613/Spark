@@ -1,39 +1,36 @@
-#include "ui/imgui_renderer.h"
+#include "render/passes/imgui_pass.h"
 
 #include <algorithm>
-
-#include "base/log.h"
-#include "rhi/context.h"
-#include "rhi/device.h"
-#include "rhi/render_pass.h"
 
 #include <imgui.h>
 #include <imgui_impl_vulkan.h>
 
-namespace spark::ui {
+#include "base/log.h"
+#include "rhi/command_buffer.h"
+#include "rhi/context.h"
+#include "rhi/device.h"
+#include "rhi/render_pass.h"
+
+namespace spark::render {
 namespace {
 
 void CheckVkResult(VkResult result)
 {
     if(result != VK_SUCCESS)
-    {
         SPARK_LOG_ERROR("ImGui Vulkan backend reported VkResult {}.", static_cast<int>(result));
-    }
 }
 
 }  // namespace
 
-ImGuiRenderer::~ImGuiRenderer()
+ImGuiPass::~ImGuiPass()
 {
     Shutdown();
 }
 
-bool ImGuiRenderer::Init(rhi::Context& context, rhi::Device& device, const rhi::RenderPassInfo& backbufferPass)
+bool ImGuiPass::Init(rhi::Context& context, rhi::Device& device, const rhi::RenderPassInfo& pass)
 {
     if(m_initialized)
-    {
         return false;
-    }
 
     const auto& queueInfo  = context.GetQueueInfo();
     const auto  queueIndex = static_cast<size_t>(rhi::QueueType::Graphics);
@@ -48,7 +45,7 @@ bool ImGuiRenderer::Init(rhi::Context& context, rhi::Device& device, const rhi::
     initInfo.DescriptorPoolSize          = 8;  // backend-owned pool; font atlas + a few user textures
     initInfo.MinImageCount               = 2;
     initInfo.ImageCount                  = std::max(2U, device.GetFrameContextCount());
-    initInfo.PipelineInfoMain.RenderPass = device.GetRenderPass(backbufferPass);
+    initInfo.PipelineInfoMain.RenderPass = device.GetRenderPass(pass);
     initInfo.PipelineInfoMain.Subpass    = 0;
     initInfo.UseDynamicRendering         = false;
     initInfo.MinAllocationSize           = 1024U * 1024U;
@@ -63,24 +60,19 @@ bool ImGuiRenderer::Init(rhi::Context& context, rhi::Device& device, const rhi::
     return true;
 }
 
-void ImGuiRenderer::NewFrame()
+void ImGuiPass::NewFrame()
 {
     if(m_initialized)
-    {
         ImGui_ImplVulkan_NewFrame();
-    }
 }
 
-void ImGuiRenderer::Render(VkCommandBuffer cmd)
+void ImGuiPass::Execute(rhi::CommandBuffer& cmd, ImDrawData& data)
 {
-    if(!m_initialized || cmd == VK_NULL_HANDLE)
-    {
-        return;
-    }
-    ImGui_ImplVulkan_RenderDrawData(ImGui::GetDrawData(), cmd);
+    if(m_initialized)
+        ImGui_ImplVulkan_RenderDrawData(&data, cmd.GetCommandBuffer());
 }
 
-void ImGuiRenderer::Shutdown()
+void ImGuiPass::Shutdown()
 {
     if(m_initialized)
     {
@@ -89,4 +81,4 @@ void ImGuiRenderer::Shutdown()
     }
 }
 
-}  // namespace spark::ui
+}  // namespace spark::render

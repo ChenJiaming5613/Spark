@@ -13,11 +13,27 @@ add_subdirectory("${PROJECT_SOURCE_DIR}/third_party/flecs" "${PROJECT_BINARY_DIR
 add_subdirectory(scene)
 
 if (SPARK_BUILD_APPLICATION)
+    set(IMGUI_DIR "${PROJECT_SOURCE_DIR}/third_party/imgui")
+    set(IMGUI_BACKENDS_DIR "${IMGUI_DIR}/backends")
+
+    if (NOT EXISTS "${IMGUI_DIR}/imgui.cpp" OR NOT EXISTS "${IMGUI_BACKENDS_DIR}/imgui_impl_sdl3.cpp" OR NOT EXISTS "${IMGUI_BACKENDS_DIR}/imgui_impl_vulkan.cpp")
+        message(FATAL_ERROR "imgui submodule sources not found at: ${IMGUI_DIR}")
+    endif ()
+
+    # Core Dear ImGui only. The official backends are compiled once by their
+    # respective platform/render targets.
+    add_library(spark_imgui STATIC
+            "${IMGUI_DIR}/imgui.cpp"
+            "${IMGUI_DIR}/imgui_draw.cpp"
+            "${IMGUI_DIR}/imgui_widgets.cpp"
+            "${IMGUI_DIR}/imgui_tables.cpp"
+    )
+    target_include_directories(spark_imgui PUBLIC "${IMGUI_DIR}")
+
     add_subdirectory(utils)
     add_subdirectory(asset)
     add_subdirectory(application)
     add_subdirectory(render)
-    add_subdirectory(ui)
 endif ()
 
 add_library(spark_engine INTERFACE)

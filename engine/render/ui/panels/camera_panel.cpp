@@ -4,7 +4,7 @@
 #include "math/math.h"
 #include "camera/camera.h"
 #include "camera/fly_camera_controller.h"
-#include "ui/imgui_layer.h"
+#include "render/ui/imgui_layer.h"
 
 namespace spark::ui {
 constexpr const char* kFlyHelp = "RMB + WASD/QE; touch: left half joystick, right half look";
@@ -13,7 +13,7 @@ void DrawCameraPanel(camera::Camera& camera, camera::FlyCameraController& contro
 {
     ImGui::SetNextWindowPos(ImVec2(16.F, 16.F), ImGuiCond_FirstUseEver);
     const bool visible = ImGui::Begin("Spark", nullptr, ImGuiWindowFlags_AlwaysAutoResize);
-    ImGuiLayer::RegisterCurrentWindow();
+    render::ImGuiLayer::RegisterCurrentWindow();
     if(visible && ImGui::CollapsingHeader("Camera", ImGuiTreeNodeFlags_DefaultOpen))
     {
         float speed = controller.GetMoveSpeed();
