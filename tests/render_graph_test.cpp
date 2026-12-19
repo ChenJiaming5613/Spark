@@ -1,4 +1,4 @@
-#include "render/graph/render_graph.h"
+#include "render/render_graph/render_graph.h"
 #include <catch2/catch_test_macros.hpp>
 #include <limits>
 using namespace spark::render;

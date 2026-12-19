@@ -1,6 +1,8 @@
 # Spark RenderGraph v1
 
-`spark_render_graph` 只直接链接 `spark_rhi`。入口为 [render_graph.h](../engine/render/graph/render_graph.h)，使用示例见 [RenderSystem](../engine/render/render_system.cpp) 和 [离屏集成测试](../tests/render_graph_vulkan_test.cpp)。
+`spark_render_graph` 只直接链接 `spark_rhi`。入口为 [render_graph.h](../engine/render/render_graph/render_graph.h)，使用示例见 [RenderSystem](../engine/render/render_system.cpp) 和 [离屏集成测试](../tests/render_graph_vulkan_test.cpp)。
+
+声明阶段使用 `RenderGraphPass` 和 `RenderGraphTexture`。编译后，图内部用 `CompiledRenderGraphPass` 和 `CompiledRenderGraphTexture` 保存执行计划。S08 开启 UI 时，ForwardLit 与 ImGui 两个节点在同一个渲染范围内依次绘制。
 
 ## 声明与执行
 

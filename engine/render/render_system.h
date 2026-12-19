@@ -3,7 +3,7 @@
 #include <memory>
 #include <vector>
 #include "geometry_gpu.h"
-#include "graph/render_graph.h"
+#include "render_graph/render_graph.h"
 #include "passes/forward_lit_pass.h"
 #include "rhi/image.h"
 #include "rhi/sampler.h"

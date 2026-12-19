@@ -27,8 +27,8 @@ public:
 private:
     friend class RenderGraphPass;
     friend class RenderGraphContext;
-    struct CompiledPass;
-    struct CompiledTexture;
+    struct CompiledRenderGraphPass;
+    struct CompiledRenderGraphTexture;
     struct Plan;
     struct Frame;
     bool                CanDeclare();

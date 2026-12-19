@@ -1,4 +1,4 @@
-#include "render/graph/render_graph.h"
+#include "render/render_graph/render_graph.h"
 #include "rhi/device.h"
 #include "rhi/graphics_pipeline.h"
 #include <catch2/catch_test_macros.hpp>

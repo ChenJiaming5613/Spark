@@ -1,4 +1,4 @@
-add_subdirectory(graph)
+add_subdirectory(render_graph)
 
 add_library(spark_render STATIC
         geometry_gpu.cpp
