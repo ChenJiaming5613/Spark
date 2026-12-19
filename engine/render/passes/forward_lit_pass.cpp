@@ -17,7 +17,15 @@ constexpr VkVertexInputAttributeDescription kVertexAttributes[]{
 };
 
 }  // namespace
-bool ForwardLitPass::Execute(RenderGraphContext& context) const
+void ForwardLitPass::Setup(RenderGraphPass& pass)
+{
+    pass.AddColorOutput("SceneColor", {});
+    pass.SetDepthStencilOutput("SceneDepth", {.format = m_system.m_depthFormat});
+    pass.SetClearColor(0, {.float32 = {0.04f, 0.04f, 0.04f, 1.f}});
+    pass.SetClearDepthStencil({1.f, 0});
+}
+
+bool ForwardLitPass::Execute(RenderGraphContext& context)
 {
     auto&       cmd  = context.GetCommandBuffer();
     const auto& pass = context.GetRenderPassInfo();

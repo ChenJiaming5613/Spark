@@ -11,9 +11,10 @@ class RenderGraph
 public:
     RenderGraph();
     ~RenderGraph();
-    RenderGraph(const RenderGraph&)                  = delete;
-    RenderGraph&       operator=(const RenderGraph&) = delete;
-    RenderGraphPass&   AddPass(std::string_view name);
+    RenderGraph(const RenderGraph&)            = delete;
+    RenderGraph& operator=(const RenderGraph&) = delete;
+    // Borrow the implementation and immediately declare its resource dependencies.
+    RenderGraphPass&   AddPass(std::string_view name, IPass& implementation);
     void               SetBackbufferSource(std::string_view name);
     [[nodiscard]] bool Compile(const BackbufferInfo& output);
     [[nodiscard]] bool Execute(rhi::Device& device);
@@ -51,6 +52,6 @@ private:
     std::vector<Frame>                                   m_frames;
     rhi::Device*                                         m_device    = nullptr;
     uint64_t                                             m_lastFrame = UINT64_MAX;
-    bool m_frozen = false, m_invalid = false, m_executing = false, m_failed = false;
+    bool m_settingUp = false, m_frozen = false, m_invalid = false, m_executing = false, m_failed = false;
 };
 }  // namespace spark::render

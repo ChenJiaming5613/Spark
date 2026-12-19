@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 
 namespace spark {
@@ -18,9 +19,9 @@ public:
     }
 
     template <typename T>
-    void Data(const T* values, size_t count)
+    void Data(const T* values, std::size_t count)
     {
-        for(size_t i = 0; i < count; ++i)
+        for(std::size_t i = 0; i < count; ++i)
             U64(static_cast<uint64_t>(values[i]));
     }
 

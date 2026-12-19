@@ -7,7 +7,7 @@ class CommandBuffer;
 struct RenderPassInfo;
 }  // namespace spark::rhi
 namespace spark::render {
-// Borrowed for a single callback. Only sampled inputs can be resolved.
+// Borrowed for one IPass::Execute call. Only sampled inputs can be resolved.
 class RenderGraphContext
 {
 public:

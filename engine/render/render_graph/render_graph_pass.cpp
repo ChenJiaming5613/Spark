@@ -13,17 +13,30 @@ bool RenderGraph::CanDeclare()
         Error("declaration", "Reset required after compilation");
     return !m_invalid;
 }
-RenderGraphPass& RenderGraph::AddPass(std::string_view name)
+RenderGraphPass& RenderGraph::AddPass(std::string_view name, IPass& implementation)
 {
     if(!CanDeclare())
         return m_invalidPass;
+    if(m_settingUp)
+    {
+        Error(name, "Nested AddPass during Setup");
+        return m_invalidPass;
+    }
     if(name.empty() || std::any_of(m_passes.begin(), m_passes.end(), [&](auto& p) { return p->m_name == name; }))
     {
         Error(name, "Empty or duplicate pass name");
         return m_invalidPass;
     }
-    auto& pass   = *m_passes.emplace_back(new RenderGraphPass(*this, name));
-    pass.m_index = static_cast<uint32_t>(m_passes.size() - 1);
+    auto& pass            = *m_passes.emplace_back(new RenderGraphPass(*this, name));
+    pass.m_index          = static_cast<uint32_t>(m_passes.size() - 1);
+    pass.m_implementation = &implementation;
+    m_settingUp           = true;
+    struct SetupScope
+    {
+        bool& active;
+        ~SetupScope() { active = false; }
+    } scope{m_settingUp};
+    implementation.Setup(pass);
     return pass;
 }
 RenderGraphTexture& RenderGraph::Texture(std::string_view name)
@@ -114,14 +127,5 @@ void RenderGraphPass::SetClearDepthStencil(const VkClearDepthStencilValue& value
 {
     if(m_graph.CanDeclare())
         m_clearDepth = value;
-}
-void RenderGraphPass::SetExecute(ExecuteCallback callback)
-{
-    if(!m_graph.CanDeclare())
-        return;
-    if(!callback || m_execute)
-        m_graph.Error(m_name, "Empty or duplicate callback");
-    else
-        m_execute = std::move(callback);
 }
 }  // namespace spark::render

@@ -6,6 +6,7 @@
 #include <imgui_impl_vulkan.h>
 
 #include "base/log.h"
+#include "render/render_graph/render_graph_pass.h"
 #include "rhi/command_buffer.h"
 #include "rhi/context.h"
 #include "rhi/device.h"
@@ -56,7 +57,8 @@ bool ImGuiPass::Init(rhi::Context& context, rhi::Device& device, const rhi::Rend
         SPARK_LOG_ERROR("Failed to initialize ImGui Vulkan backend.");
         return false;
     }
-    m_initialized = true;
+    m_renderPassHash = rhi::RenderPass::CalculateHash(pass);
+    m_initialized    = true;
     return true;
 }
 
@@ -66,10 +68,22 @@ void ImGuiPass::NewFrame()
         ImGui_ImplVulkan_NewFrame();
 }
 
-void ImGuiPass::Execute(rhi::CommandBuffer& cmd, ImDrawData& data)
+void ImGuiPass::Setup(RenderGraphPass& pass)
 {
-    if(m_initialized)
-        ImGui_ImplVulkan_RenderDrawData(&data, cmd.GetCommandBuffer());
+    pass.AddColorOutput("FinalColor", {}, "SceneColor");
+}
+
+bool ImGuiPass::Execute(RenderGraphContext& context)
+{
+    if(!m_initialized || rhi::RenderPass::CalculateHash(context.GetRenderPassInfo()) != m_renderPassHash)
+    {
+        SPARK_LOG_ERROR("Render pass is incompatible with the ImGui pipeline.");
+        return false;
+    }
+    auto* data = ImGui::GetDrawData();
+    if(data && data->CmdListsCount > 0)
+        ImGui_ImplVulkan_RenderDrawData(data, context.GetCommandBuffer().GetCommandBuffer());
+    return true;
 }
 
 void ImGuiPass::Shutdown()

@@ -5,7 +5,6 @@
 
 #include <imgui.h>
 
-#include "rhi/command_buffer.h"
 #include "render/passes/imgui_pass.h"
 #include "render/ui/imgui_platform.h"
 
@@ -102,13 +101,9 @@ void ImGuiLayer::EndFrame()
     ImGui::Render();
 }
 
-void ImGuiLayer::Execute(rhi::CommandBuffer& cmd)
+IPass& ImGuiLayer::GetPass()
 {
-    if(!m_backend)
-        return;
-    auto* data = ImGui::GetDrawData();
-    if(data && data->CmdListsCount > 0)
-        m_backend->pass.Execute(cmd, *data);
+    return m_backend->pass;
 }
 
 void ImGuiLayer::CancelFrame()

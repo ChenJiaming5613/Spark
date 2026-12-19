@@ -54,7 +54,8 @@ bool                          ReadShader(const char* path, std::vector<uint32_t>
 RenderSystem::RenderSystem() = default;
 RenderSystem::~RenderSystem()
 {
-    // The caller guarantees GPU work has completed before destruction.
+    // Release borrowed pass references before tearing down the UI backend.
+    m_renderGraph.Reset();
     if(m_imguiLayer)
     {
         m_imguiLayer->Shutdown();
@@ -141,6 +142,8 @@ bool RenderSystem::BeginFrame()
     if(hash != m_imguiPassHash)
     {
         m_device->WaitIdle();
+        m_renderGraph.Reset();
+        m_depthFormat = VK_FORMAT_UNDEFINED;
         m_imguiLayer->Shutdown();
         if(!m_imguiLayer->Init(*m_context, *m_device, *m_imguiPlatform, info))
             return false;
@@ -216,33 +219,18 @@ bool RenderSystem::PrepareGraph(const rhi::RenderPassInfo& pass)
         m_device->WaitIdle();
         m_renderGraph.Reset();
     }
-    auto& forward = m_renderGraph.AddPass("ForwardLit");
-    forward.AddColorOutput("SceneColor", {});
-    forward.SetDepthStencilOutput("SceneDepth", {.format = depth});
-    forward.SetClearColor(0, {.float32 = {0.04f, 0.04f, 0.04f, 1.f}});
-    forward.SetClearDepthStencil({1.f, 0});
-    forward.SetExecute([this](RenderGraphContext& ctx) { return m_forwardLitPass.Execute(ctx); });
+    m_depthFormat = depth;
+    m_renderGraph.AddPass("ForwardLit", m_forwardLitPass);
     if(m_imguiEnabled)
-    {
-        auto& ui = m_renderGraph.AddPass("ImGui");
-        ui.AddColorOutput("FinalColor", {}, "SceneColor");
-        ui.SetExecute([this](RenderGraphContext& ctx) {
-            if(rhi::RenderPass::CalculateHash(ctx.GetRenderPassInfo()) != m_imguiPassHash)
-            {
-                SPARK_LOG_ERROR("Render pass is incompatible with the ImGui pipeline.");
-                return false;
-            }
-            m_imguiLayer->EndFrame();
-            m_imguiFrameOpen = false;
-            m_imguiLayer->Execute(ctx.GetCommandBuffer());
-            return true;
-        });
-    }
+        m_renderGraph.AddPass("ImGui", m_imguiLayer->GetPass());
     m_renderGraph.SetBackbufferSource(m_imguiEnabled ? "FinalColor" : "SceneColor");
     if(!m_renderGraph.Compile(output))
+    {
+        m_renderGraph.Reset();
+        m_depthFormat = VK_FORMAT_UNDEFINED;
         return false;
-    m_output      = output;
-    m_depthFormat = depth;
+    }
+    m_output = output;
     return true;
 }
 
@@ -263,12 +251,16 @@ bool RenderSystem::Render(const RenderView& view)
     m_hasRendered = true;
     m_lastFrameId = frame;
     m_view        = view;
-    if(!PrepareGraph(m_device->GetBackbufferRenderPassInfo(rhi::BackbufferRenderPassType::ColorDepth))
-       || !m_renderGraph.Execute(*m_device))
+    if(!PrepareGraph(m_device->GetBackbufferRenderPassInfo(rhi::BackbufferRenderPassType::ColorDepth)))
     {
         AbandonImGuiFrame();
         return false;
     }
-    return true;
+    if(m_imguiEnabled)
+    {
+        m_imguiLayer->EndFrame();
+        m_imguiFrameOpen = false;
+    }
+    return m_renderGraph.Execute(*m_device);
 }
 }  // namespace spark::render

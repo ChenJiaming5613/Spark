@@ -36,9 +36,9 @@ RenderGraph::~RenderGraph() = default;
 
 void RenderGraph::Reset()
 {
-    if(m_executing)
+    if(m_executing || m_settingUp)
     {
-        Error("Reset", "Cannot reset during execution");
+        Error("Reset", "Cannot reset during Setup or Execute");
         return;
     }
     m_plan.reset();
@@ -73,8 +73,6 @@ bool RenderGraph::ValidatePasses() const
             SPARK_LOG_ERROR("Pass '{}', texture '{}': {}", p->m_name, t ? t->GetName() : std::string_view{"-"}, reason);
             return false;
         };
-        if(!p->m_execute)
-            return reject("Missing execute callback");
         if(!p->m_color && !p->m_depth)
             return reject("Missing output");
         if(p->m_colorInput && p->m_colorInput->m_depth)
@@ -264,7 +262,7 @@ bool RenderGraph::CompilePasses(Plan& plan, const std::vector<RenderGraphPass*>&
 
 bool RenderGraph::Compile(const BackbufferInfo& output)
 {
-    if(m_executing || m_failed || m_invalid)
+    if(m_settingUp || m_executing || m_failed || m_invalid)
         return false;
     if(m_plan && SameExtent(output.extent, m_plan->output.extent) && output.format == m_plan->output.format)
         return true;

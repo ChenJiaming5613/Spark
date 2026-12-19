@@ -1,23 +1,28 @@
 #include "render/render_graph/render_graph.h"
 #include <catch2/catch_test_macros.hpp>
 #include <limits>
+#include <type_traits>
 using namespace spark::render;
 
 namespace {
 constexpr BackbufferInfo         output{{1280, 720}, VK_FORMAT_R8G8B8A8_UNORM};
 constexpr RenderGraphTextureDesc depth{.format = VK_FORMAT_D32_SFLOAT};
+static_assert(std::is_abstract_v<IPass> && std::has_virtual_destructor_v<IPass>);
+struct CompilePass final : IPass
+{
+    void Setup(RenderGraphPass&) override {}
+    bool Execute(RenderGraphContext&) override
+    {
+        FAIL("Compile invoked Execute");
+        return false;
+    }
+};
 struct Graph : RenderGraph
 {
+    CompilePass probe;
     Graph() { SetBackbufferSource("out"); }
-    RenderGraphPass& Node(std::string_view name)
-    {
-        auto& p = AddPass(name);
-        p.SetExecute([](RenderGraphContext&) {
-            FAIL("Compile invoked a callback");
-            return false;
-        });
-        return p;
-    }
+    ~Graph() { Reset(); }
+    RenderGraphPass& Node(std::string_view name) { return AddPass(name, probe); }
     RenderGraphPass& Color(std::string_view name, RenderGraphTextureDesc desc = {}, std::string_view input = {})
     {
         auto& p = Node(name);
@@ -173,20 +178,6 @@ TEST_CASE("Graph: malformed declarations must not publish a plan", "[graph]")
     {
         g.Color("out");
         g.Node("Empty");
-    }
-    SECTION("U09 no callback")
-    {
-        g.AddPass("p").AddColorOutput("out", {});
-    }
-    SECTION("U09 duplicate callback")
-    {
-        g.Color("out").SetExecute([](auto&) { return true; });
-    }
-    SECTION("U09 empty callback")
-    {
-        auto& p = g.AddPass("p");
-        p.AddColorOutput("out", {});
-        p.SetExecute({});
     }
     SECTION("U14 depth as color")
     {
@@ -394,4 +385,35 @@ TEST_CASE("Graph: versioning and grouping", "[graph]")
         CHECK(g.Get("d").usage == VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT);
         CHECK(g.GetPassNames(0).front() == "pre");
     }
+}
+
+TEST_CASE("U09: Setup cannot invalidate the node being registered", "[graph]")
+{
+    struct ReentrantPass final : IPass
+    {
+        RenderGraph* graph{};
+        bool         reset{};
+        void         Setup(RenderGraphPass& node) override
+        {
+            if(reset)
+                graph->Reset();
+            else
+                graph->AddPass("nested", *this);
+            node.AddColorOutput("out", {});
+        }
+        bool Execute(RenderGraphContext&) override { return true; }
+    } pass;
+    RenderGraph graph;
+    pass.graph = &graph;
+    SECTION("Reset")
+    {
+        pass.reset = true;
+    }
+    SECTION("AddPass")
+    {
+        pass.reset = false;
+    }
+    graph.SetBackbufferSource("out");
+    graph.AddPass("outer", pass);
+    CHECK_FALSE(graph.Compile(output));
 }

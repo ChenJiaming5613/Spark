@@ -1,11 +1,10 @@
 #pragma once
 #include "render_graph_context.h"
-#include <functional>
+#include "pass.h"
 #include <optional>
 #include <vector>
 
 namespace spark::render {
-using ExecuteCallback = std::function<bool(RenderGraphContext&)>;
 class RenderGraphPass
 {
 public:
@@ -17,7 +16,6 @@ public:
     RenderGraphTexture& AddTextureInput(std::string_view name);
     void                SetClearColor(uint32_t index, const VkClearColorValue& value);
     void                SetClearDepthStencil(const VkClearDepthStencilValue& value);
-    void                SetExecute(ExecuteCallback callback);
 
 private:
     friend class RenderGraph;
@@ -38,6 +36,6 @@ private:
     std::vector<RenderGraphTexture*> m_sampled;
     std::optional<VkClearColorValue> m_clearColor;
     std::optional<VkClearDepthStencilValue> m_clearDepth;
-    ExecuteCallback                         m_execute;
+    IPass*                                  m_implementation = nullptr;  // Non-owning. Null only on the invalid node.
 };
 }  // namespace spark::render

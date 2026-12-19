@@ -132,9 +132,9 @@ bool RenderGraph::Record(Frame& frame, const rhi::ImageView& output, rhi::Comman
         for(auto* node : pass.nodes)
         {
             RenderGraphContext context(*m_device, cmd, info, *node);
-            if(!node->m_execute(context) || !cmd.IsRenderPassOpen() || m_invalid)
+            if(!node->m_implementation->Execute(context) || !cmd.IsRenderPassOpen() || m_invalid)
             {
-                SPARK_LOG_ERROR("Graph callback failed in '{}'.", node->m_name);
+                SPARK_LOG_ERROR("Pass execution failed in '{}'.", node->m_name);
                 return false;
             }
         }

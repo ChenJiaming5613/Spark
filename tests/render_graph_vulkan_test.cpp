@@ -5,6 +5,8 @@
 #include <algorithm>
 #include <array>
 #include <fstream>
+#include <deque>
+#include <functional>
 #include <utility>
 
 namespace {
@@ -13,11 +15,20 @@ using namespace spark::render;
 constexpr BackbufferInfo         screen{{96, 64}, VK_FORMAT_R8G8B8A8_UNORM};
 constexpr RenderGraphTextureDesc depth{.format = VK_FORMAT_D32_SFLOAT};
 
+struct ProbePass final : IPass
+{
+    RenderGraphPass*                         node{};
+    std::function<bool(RenderGraphContext&)> draw;
+    void                                     Setup(RenderGraphPass& pass) override { node = &pass; }
+    bool                                     Execute(RenderGraphContext& context) override { return draw(context); }
+};
+
 struct Fixture
 {
-    rhi::Context context;
-    rhi::Device  device;
-    RenderGraph  graph;
+    rhi::Context          context;
+    rhi::Device           device;
+    std::deque<ProbePass> passes;
+    RenderGraph           graph;
     explicit Fixture(BackbufferInfo output = screen)
     {
         if(volkInitialize() != VK_SUCCESS)
@@ -41,10 +52,16 @@ struct Fixture
         REQUIRE(device.EndOffscreenFrame(&frame));
         return frame;
     }
-    RenderGraphPass& Color(std::string_view name, std::string_view input = {})
+    ProbePass& Add(std::string_view name)
     {
-        auto& p = graph.AddPass(name);
-        p.AddColorOutput(name, {}, input);
+        auto& pass = passes.emplace_back();
+        graph.AddPass(name, pass);
+        return pass;
+    }
+    ProbePass& Color(std::string_view name, std::string_view input = {})
+    {
+        auto& p = Add(name);
+        p.node->AddColorOutput(name, {}, input);
         return p;
     }
 };
@@ -169,12 +186,12 @@ TEST_CASE("V01 V02 V16: execute only once in a valid frame", "[graph][vulkan]")
     Fixture  f;
     unsigned calls = 0;
     auto&    p     = f.Color("out");
-    p.SetClearColor(0, {.float32 = {1, 0, 0, 1}});
-    p.SetExecute([&](auto& ctx) {
+    p.node->SetClearColor(0, {.float32 = {1, 0, 0, 1}});
+    p.draw = [&](auto& ctx) {
         ++calls;
         CHECK_FALSE(f.graph.Execute(ctx.GetDevice()));
         return true;
-    });
+    };
     CHECK_FALSE(f.graph.Execute(f.device));
     REQUIRE(f.graph.Compile({{64, 64}, screen.format}));
     CHECK_FALSE(f.graph.Execute(f.device));
@@ -196,15 +213,15 @@ TEST_CASE("V03 V04 V11 V12: S04 offscreen triangle and composite", "[graph][vulk
     constexpr BackbufferInfo back{{640, 360}, VK_FORMAT_R8G8B8A8_SRGB};
     Fixture                  f(back);
     Draws                    draw(f.device);
-    auto&                    scene = f.graph.AddPass("scene");
-    scene.AddColorOutput("image", {TextureSizeMode::Absolute, 256, 256, VK_FORMAT_R8G8B8A8_UNORM});
-    scene.SetClearColor(0, {.float32 = {0.12f, 0.18f, 0.27f, 1.f}});
-    scene.SetExecute([&](auto& ctx) { return draw.Triangle(ctx); });
+    auto&                    scene = f.Add("scene");
+    scene.node->AddColorOutput("image", {TextureSizeMode::Absolute, 256, 256, VK_FORMAT_R8G8B8A8_UNORM});
+    scene.node->SetClearColor(0, {.float32 = {0.12f, 0.18f, 0.27f, 1.f}});
+    scene.draw  = [&](auto& ctx) { return draw.Triangle(ctx); };
     auto& p     = f.Color("out");
-    auto& image = p.AddTextureInput("image");
-    p.SetClearColor(0, {.float32 = {0.025f, 0.025f, 0.035f, 1.f}});
+    auto& image = p.node->AddTextureInput("image");
+    p.node->SetClearColor(0, {.float32 = {0.025f, 0.025f, 0.035f, 1.f}});
     std::vector<uint64_t> ids(f.device.GetFrameContextCount());
-    p.SetExecute([&](auto& ctx) {
+    p.draw = [&](auto& ctx) {
         const auto id    = ctx.GetTexture(image).GetId();
         auto&      saved = ids[f.device.GetFrameContextIndex()];
         if(saved)
@@ -216,7 +233,7 @@ TEST_CASE("V03 V04 V11 V12: S04 offscreen triangle and composite", "[graph][vulk
         }
         CHECK(ctx.GetRenderPassInfo().colorAttachments[0] == &f.device.GetBackbufferImageView());
         return draw.Quad(ctx, image);
-    });
+    };
     REQUIRE(f.graph.Compile(back));
     for(unsigned i = 0; i < 2 * ids.size() + 3; i++)
     {
@@ -254,30 +271,30 @@ TEST_CASE("V05 V06: depth-only triangle followed by depth sample or test", "[gra
 {
     Fixture f;
     Draws   draw(f.device);
-    auto&   pre = f.graph.AddPass("prepass");
-    pre.SetDepthStencilOutput("depth", depth);
-    pre.SetClearDepthStencil({1, 0});
-    pre.SetExecute([&](auto& ctx) {
+    auto&   pre = f.Add("prepass");
+    pre.node->SetDepthStencilOutput("depth", depth);
+    pre.node->SetClearDepthStencil({1, 0});
+    pre.draw = [&](auto& ctx) {
         CHECK(ctx.GetRenderPassInfo().colorAttachmentCount == 0);
         CHECK(ctx.GetRenderPassInfo().depthStencilOps & static_cast<uint32_t>(rhi::RenderPassDepthStencilOps::Store));
         return draw.Triangle(ctx, true, true);
-    });
+    };
     auto& p = f.Color("out");
-    p.SetClearColor(0, {.float32 = {1, 0, 0, 1}});
+    p.node->SetClearColor(0, {.float32 = {1, 0, 0, 1}});
     bool sample = false;
     SECTION("sample")
     {
         sample  = true;
-        auto& t = p.AddTextureInput("depth");
-        p.SetExecute([&](auto& ctx) { return draw.Quad(ctx, t); });
+        auto& t = p.node->AddTextureInput("depth");
+        p.draw  = [&](auto& ctx) { return draw.Quad(ctx, t); };
     }
     SECTION("equal depth rejected by LESS")
     {
-        p.SetDepthStencilInput("depth");
-        p.SetExecute([&](auto& ctx) {
+        p.node->SetDepthStencilInput("depth");
+        p.draw = [&](auto& ctx) {
             CHECK(ctx.GetRenderPassInfo().depthStencilOps == static_cast<uint32_t>(rhi::RenderPassDepthStencilOps::Load));
             return draw.Triangle(ctx, true, false);
-        });
+        };
     }
     REQUIRE(f.graph.Compile(screen));
     f.Begin();
@@ -292,20 +309,20 @@ TEST_CASE("V07 V09: UI continuation preserves scene and depth is discarded", "[g
 {
     Fixture f;
     auto&   a = f.Color("scene");
-    a.SetClearColor(0, {.float32 = {0, 0, 1, 1}});
-    a.SetDepthStencilOutput("D", depth);
-    a.SetClearDepthStencil({1, 0});
-    a.SetExecute([](auto& ctx) {
+    a.node->SetClearColor(0, {.float32 = {0, 0, 1, 1}});
+    a.node->SetDepthStencilOutput("D", depth);
+    a.node->SetClearDepthStencil({1, 0});
+    a.draw = [](auto& ctx) {
         CHECK(ctx.GetRenderPassInfo().depthStencilOps == static_cast<uint32_t>(rhi::RenderPassDepthStencilOps::Clear));
         return true;
-    });
+    };
     auto& ui = f.Color("out", "scene");
-    ui.SetExecute([](auto& ctx) {
+    ui.draw  = [](auto& ctx) {
         const VkClearAttachment red{VK_IMAGE_ASPECT_COLOR_BIT, 0, {.color = {.float32 = {1, 0, 0, 1}}}};
         const VkClearRect       left{{{0, 0}, {48, 64}}, 0, 1};
         vkCmdClearAttachments(ctx.GetCommandBuffer().GetCommandBuffer(), 1, &red, 1, &left);
         return true;
-    });
+    };
     REQUIRE(f.graph.Compile(screen));
     f.Begin();
     Trace trace;
@@ -320,18 +337,18 @@ TEST_CASE("V08 V10: split continuation preserves LOAD and repeated reads reuse l
     Fixture f;
     Draws   draw(f.device);
     auto&   x = f.Color("x");
-    x.SetClearColor(0, {});
-    x.SetExecute([](auto&) { return true; });
+    x.node->SetClearColor(0, {});
+    x.draw  = [](auto&) { return true; };
     auto& a = f.Color("a");
-    a.SetClearColor(0, {.float32 = {1, 0, 0, 1}});
-    a.SetExecute([](auto& ctx) { return ctx.GetRenderPassInfo().colorAttachmentStoreMask == 1; });
+    a.node->SetClearColor(0, {.float32 = {1, 0, 0, 1}});
+    a.draw  = [](auto& ctx) { return ctx.GetRenderPassInfo().colorAttachmentStoreMask == 1; };
     auto& b = f.Color("b", "a");
-    b.AddTextureInput("x");
-    b.SetExecute([](auto& ctx) { return ctx.GetRenderPassInfo().colorAttachmentLoadMask == 1; });
+    b.node->AddTextureInput("x");
+    b.draw      = [](auto& ctx) { return ctx.GetRenderPassInfo().colorAttachmentLoadMask == 1; };
     auto& final = f.Color("out");
-    final.AddTextureInput("x");
-    auto& t = final.AddTextureInput("b");
-    final.SetExecute([&](auto& ctx) { return draw.Quad(ctx, t); });
+    final.node->AddTextureInput("x");
+    auto& t    = final.node->AddTextureInput("b");
+    final.draw = [&](auto& ctx) { return draw.Quad(ctx, t); };
     REQUIRE(f.graph.Compile(screen));
     f.Begin();
     Trace trace;
@@ -351,15 +368,15 @@ TEST_CASE("V13: rebuild relative attachments and rebind output after resize", "[
     Fixture  f;
     uint64_t previous = 0;
     auto&    p        = f.Color("out");
-    p.SetDepthStencilOutput("depth", depth);
-    p.SetClearColor(0, {.float32 = {0, 1, 0, 1}});
-    p.SetExecute([&](auto& ctx) {
+    p.node->SetDepthStencilOutput("depth", depth);
+    p.node->SetClearColor(0, {.float32 = {0, 1, 0, 1}});
+    p.draw = [&](auto& ctx) {
         auto& info = ctx.GetRenderPassInfo();
         CHECK(info.depthStencilAttachment->GetId() != previous);
         previous = info.depthStencilAttachment->GetId();
         CHECK(info.depthStencilAttachment->GetImage().GetExtent().width == info.renderArea.extent.width);
         return true;
-    });
+    };
     for(auto width : {640u, 1280u})
     {
         f.device.ShutdownOffscreenBackbuffer();
@@ -373,7 +390,7 @@ TEST_CASE("V13: rebuild relative attachments and rebind output after resize", "[
     }
 }
 
-TEST_CASE("V14: failed callback closes scope and stops subsequent work", "[graph][vulkan]")
+TEST_CASE("V14: failed pass closes scope and stops subsequent work", "[graph][vulkan]")
 {
     Fixture  f;
     unsigned failAt = 1;
@@ -384,13 +401,13 @@ TEST_CASE("V14: failed callback closes scope and stops subsequent work", "[graph
     }
     unsigned calls    = 0;
     auto     callback = [&](auto&) { return ++calls != failAt; };
-    f.Color("a").SetExecute(callback);
-    auto& b = f.Color("b");
-    b.AddTextureInput("a");
-    b.SetExecute(callback);
+    f.Color("a").draw = callback;
+    auto& b           = f.Color("b");
+    b.node->AddTextureInput("a");
+    b.draw     = callback;
     auto& last = f.Color("out");
-    last.AddTextureInput("b");
-    last.SetExecute(callback);
+    last.node->AddTextureInput("b");
+    last.draw = callback;
     REQUIRE(f.graph.Compile(screen));
     f.Begin();
     Trace trace;
@@ -402,7 +419,7 @@ TEST_CASE("V14: failed callback closes scope and stops subsequent work", "[graph
     REQUIRE(f.device.EndOffscreenFrame());
     f.device.WaitIdle();
     f.graph.Reset();
-    f.Color("out").SetExecute([](auto&) { return true; });
+    f.Color("out").draw = [](auto&) { return true; };
     f.graph.SetBackbufferSource("out");
     REQUIRE(f.graph.Compile(screen));
     f.Begin();
@@ -453,11 +470,11 @@ TEST_CASE("V15 V18: failure before recording, enqueue or flush", "[graph][vulkan
     Fixture  f;
     unsigned calls = 0;
     auto&    p     = f.Color("out");
-    p.SetDepthStencilOutput("D", depth);
-    p.SetExecute([&](auto&) {
+    p.node->SetDepthStencilOutput("D", depth);
+    p.draw = [&](auto&) {
         ++calls;
         return true;
-    });
+    };
     REQUIRE(f.graph.Compile(screen));
     f.Begin();
     Trace trace;
@@ -510,12 +527,18 @@ TEST_CASE("V17: reuse graph with a different device only after reset", "[graph][
     rhi::Device other;
     REQUIRE(other.SetContext(f.context));
     REQUIRE(other.InitOffscreenBackbuffer(screen.extent, screen.format, 2));
+    struct DrawPass final : IPass
+    {
+        void Setup(RenderGraphPass& node) override
+        {
+            node.AddColorOutput("out", {});
+            node.SetDepthStencilOutput("depth", depth);
+        }
+        bool Execute(RenderGraphContext&) override { return true; }
+    } draw;
     RenderGraph g;
     auto        build = [&]() {
-        auto& p = g.AddPass("draw");
-        p.AddColorOutput("out", {});
-        p.SetDepthStencilOutput("depth", depth);
-        p.SetExecute([](auto&) { return true; });
+        g.AddPass("draw", draw);
         g.SetBackbufferSource("out");
         REQUIRE(g.Compile(screen));
     };
@@ -541,15 +564,15 @@ TEST_CASE("V11: slot-local sampled views contain the current frame's color", "[g
     Draws    draw(f.device);
     unsigned frame = 0;
     auto&    scene = f.Color("scene");
-    scene.SetExecute([&](auto& ctx) {
+    scene.draw     = [&](auto& ctx) {
         const VkClearAttachment color{VK_IMAGE_ASPECT_COLOR_BIT, 0, {.color = {.float32 = {float(frame) / 255.f, 0, 0, 1}}}};
         const VkClearRect rect{ctx.GetRenderPassInfo().renderArea, 0, 1};
         vkCmdClearAttachments(ctx.GetCommandBuffer().GetCommandBuffer(), 1, &color, 1, &rect);
         return true;
-    });
+    };
     auto& final   = f.Color("out");
-    auto& texture = final.AddTextureInput("scene");
-    final.SetExecute([&](auto& ctx) { return draw.Quad(ctx, texture); });
+    auto& texture = final.node->AddTextureInput("scene");
+    final.draw    = [&](auto& ctx) { return draw.Quad(ctx, texture); };
     REQUIRE(f.graph.Compile(screen));
     for(frame = 1; frame <= 2 * f.device.GetFrameContextCount() + 3; frame++)
     {
@@ -558,3 +581,53 @@ TEST_CASE("V11: slot-local sampled views contain the current frame's color", "[g
     }
 }
 }  // namespace
+
+TEST_CASE("IPass registration, culling and merged execution across frames", "[graph][vulkan]")
+{
+    struct Step final : IPass
+    {
+        std::string& trace;
+        const char*  name;
+        const char*  input;
+        int          setups = 0;
+        Step(std::string& trace, const char* name, const char* input = "")
+            : trace(trace)
+            , name(name)
+            , input(input)
+        {
+        }
+        void Setup(RenderGraphPass& node) override
+        {
+            ++setups;
+            node.AddColorOutput(name, {}, input);
+            if(!*input)
+                node.SetClearColor(0, {});
+        }
+        bool Execute(RenderGraphContext&) override
+        {
+            trace += name;
+            return true;
+        }
+    };
+    std::string trace;
+    Step        scene(trace, "scene"), ui(trace, "out", "scene"), unused(trace, "unused");
+    Fixture     f;
+    f.graph.AddPass("ui", ui);
+    f.graph.AddPass("dead", unused);
+    f.graph.AddPass("scene", scene);
+    for(int i = 0; i < 2; ++i)
+    {
+        REQUIRE(f.graph.Compile(screen));
+        REQUIRE(f.graph.GetCompiledPassCount() == 1);
+        f.Begin();
+        f.Capture();
+    }
+    CHECK(trace == "sceneoutsceneout");
+    CHECK(scene.setups == 1);
+    CHECK(ui.setups == 1);
+    CHECK(unused.setups == 1);
+    f.device.WaitIdle();
+    f.graph.Reset();
+    f.graph.AddPass("scene", scene);
+    CHECK(scene.setups == 2);
+}

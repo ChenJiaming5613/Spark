@@ -5,7 +5,6 @@
 #include "input/input_filter.h"
 
 namespace spark::rhi {
-class CommandBuffer;
 class Context;
 class Device;
 struct RenderPassInfo;
@@ -14,6 +13,7 @@ struct RenderPassInfo;
 namespace spark::render {
 
 class ImGuiPlatform;
+class IPass;
 
 // Owns exactly one ImGui context, the panel hit regions and an ImGuiPass.
 // Borrows ImGuiPlatform, which must outlive this layer. The context is owned;
@@ -31,7 +31,8 @@ public:
 
     void NewFrame();
     void EndFrame();
-    void Execute(rhi::CommandBuffer& cmd);
+    // Valid after Init until Shutdown. Reset graphs borrowing this pass first.
+    IPass& GetPass();
     // Abandons an open frame without generating draw data. Used on error paths.
     void CancelFrame();
 
