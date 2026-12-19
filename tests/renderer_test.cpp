@@ -183,12 +183,10 @@ TEST_CASE("RenderSystem records the scene query directly with frame-local descri
     DrawTrace trace;
     fixture.BeginFrame();
 
-    auto       cmd   = fixture.BeginDraw();
-    const bool empty = fixture.renderSystem.Render(*cmd, fixture.pass, {});
-    cmd->EndRenderPass();
+    const bool empty = fixture.renderSystem.Render({});
     REQUIRE(empty);
     CHECK(trace.draws.empty());
-    fixture.Finish(cmd);
+    fixture.Finish();
 
     fixture.BeginFrame();
     const auto                        shared = fixture.AddTriangle();
@@ -212,12 +210,10 @@ TEST_CASE("RenderSystem records the scene query directly with frame-local descri
     REQUIRE(fixture.scene.CreateEntity());
 
     fixture.scene.UpdateTransforms();
-    cmd                   = fixture.BeginDraw();
-    const bool sharedDraw = fixture.renderSystem.Render(*cmd, fixture.pass, {});
-    CHECK_FALSE(fixture.renderSystem.Render(*cmd, fixture.pass, {}));
-    cmd->EndRenderPass();
+    const bool sharedDraw = fixture.renderSystem.Render({});
+    CHECK_FALSE(fixture.renderSystem.Render({}));
     REQUIRE(sharedDraw);
-    fixture.Finish(cmd);
+    fixture.Finish();
     REQUIRE(trace.draws.size() == 3);
     const auto sharedBuffer = trace.draws[0].indices;
     unsigned   atOrigin     = 0;
@@ -245,11 +241,9 @@ TEST_CASE("RenderSystem records the scene query directly with frame-local descri
         if(frame > 0)
             fixture.BeginFrame();
         trace.draws.clear();
-        cmd                 = fixture.BeginDraw();
-        const bool rendered = fixture.renderSystem.Render(*cmd, fixture.pass, {});
-        cmd->EndRenderPass();
+        const bool rendered = fixture.renderSystem.Render({});
         REQUIRE(rendered);
-        fixture.Finish(cmd);
+        fixture.Finish();
         REQUIRE(trace.draws.size() == 6);
 
         std::vector<DrawTrace::Draw> multiDraws;
@@ -305,9 +299,7 @@ TEST_CASE("RenderSystem rejects invalid matching components before frame submiss
     fixture.scene.CreateEntity().set(scene::StaticMeshComponent{mesh, material});
     fixture.scene.UpdateTransforms();
     DrawTrace  trace;
-    auto       cmd      = fixture.BeginDraw();
-    const bool rendered = fixture.renderSystem.Render(*cmd, fixture.pass, {});
-    cmd->EndRenderPass();
+    const bool rendered = fixture.renderSystem.Render({});
     CHECK_FALSE(rendered);
     CHECK(trace.draws.empty());
 }
@@ -390,12 +382,10 @@ TEST_CASE("Two imported trees share one GPU geometry across frame slots", "[rend
             REQUIRE(s->DestroyEntity(first));
         s->UpdateTransforms();
         trace.draws.clear();
-        auto               cmd = fixture.BeginDraw();
         render::RenderView view{};
-        auto               recorded = fixture.renderSystem.Render(*cmd, fixture.pass, view);
-        cmd->EndRenderPass();
+        auto               recorded = fixture.renderSystem.Render(view);
         REQUIRE(recorded);
-        fixture.Finish(cmd);
+        fixture.Finish();
         REQUIRE(trace.draws.size() == (frame == 0 ? 8 : 4));
         if(frame == 0)
         {
@@ -490,10 +480,7 @@ TEST_CASE("PBR uses transformed normals and inherited directional light orientat
         node.get_mut<scene::TransformComponent>().scale     = scale;
         pivot.get_mut<scene::TransformComponent>().rotation = rotation;
         f.scene.UpdateTransforms();
-        auto cmd = f.BeginDraw();
-        REQUIRE(f.renderSystem.Render(*cmd, f.pass, {.cameraPosition = {0, 10, 0}}));
-        cmd->EndRenderPass();
-        REQUIRE(f.device.Submit(cmd));
+        REQUIRE(f.renderSystem.Render({.cameraPosition = {0, 10, 0}}));
         rhi::CapturedFrame frame;
         REQUIRE(f.device.EndOffscreenFrame(&frame));
         return std::to_integer<int>(frame.bytes.at(frame.height / 2 * frame.rowPitch + frame.width / 2 * 4));
@@ -562,10 +549,7 @@ TEST_CASE("Dynamic material ranges select per-draw emissive factors before displ
     REQUIRE(c);
     c.get_mut<scene::TransformComponent>().translation.x = 2.F;
     f.scene.UpdateTransforms();
-    auto cmd = f.BeginDraw();
-    REQUIRE(f.renderSystem.Render(*cmd, f.pass, {}));
-    cmd->EndRenderPass();
-    REQUIRE(f.device.Submit(cmd));
+    REQUIRE(f.renderSystem.Render({}));
     rhi::CapturedFrame frame;
     REQUIRE(f.device.EndOffscreenFrame(&frame));
     auto sample = [&](size_t x, size_t c) {
@@ -688,10 +672,8 @@ TEST_CASE("Forward PBR checks directional light capacity before recording draws"
     f.BeginFrame();
     REQUIRE(f.renderSystem.LoadScene(f.scene));
     DrawTrace trace;
-    auto      cmd = f.BeginDraw();
-    CHECK(f.renderSystem.Render(*cmd, f.pass, {}) == (count <= 16));
-    cmd->EndRenderPass();
+    CHECK(f.renderSystem.Render({}) == (count <= 16));
     CHECK(trace.draws.size() == (count <= 16 ? 1 : 0));
     if(count <= 16)
-        f.Finish(cmd);
+        f.Finish();
 }

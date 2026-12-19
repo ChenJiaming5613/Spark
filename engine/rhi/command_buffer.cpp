@@ -93,7 +93,7 @@ bool CommandBuffer::BeginRenderPass(const RenderPassInfo& renderPassInfo, VkSubp
     }
 
     const uint32_t colorCount = renderPassInfo.colorAttachmentCount;
-    if(colorCount == 0 || colorCount > MaxColorAttachmentCount)
+    if((colorCount == 0 && !renderPassInfo.depthStencilAttachment) || colorCount > MaxColorAttachmentCount)
     {
         SPARK_LOG_ERROR("Invalid color attachment count.");
         return Fail();
@@ -167,7 +167,7 @@ bool CommandBuffer::BeginRenderPass(const RenderPassInfo& renderPassInfo, VkSubp
         }
     }
 
-    const auto extent = renderPassInfo.colorAttachments[0]->GetImage().GetExtent();
+    const auto extent = (colorCount ? renderPassInfo.colorAttachments[0] : depthView)->GetImage().GetExtent();
     for(uint32_t i = 0; i < colorCount; ++i)
     {
         const auto attachmentExtent = renderPassInfo.colorAttachments[i]->GetImage().GetExtent();
@@ -224,7 +224,7 @@ bool CommandBuffer::BeginRenderPass(const RenderPassInfo& renderPassInfo, VkSubp
     renderPassBeginInfo.pClearValues    = clearValueCount != 0 ? clearValues : nullptr;
     vkCmdBeginRenderPass(m_cmd, &renderPassBeginInfo, subPassContents);
     m_renderPassOpen        = true;
-    m_colorAttachmentFormat = renderPassInfo.colorAttachments[0]->GetImage().GetFormat();
+    m_colorAttachmentFormat = colorCount ? renderPassInfo.colorAttachments[0]->GetImage().GetFormat() : VK_FORMAT_UNDEFINED;
     m_depthAttachmentFormat = depthView != nullptr ? depthView->GetImage().GetFormat() : VK_FORMAT_UNDEFINED;
     m_renderArea            = renderPassInfo.renderArea;
     if(hasSwapchainAttachment)
@@ -534,6 +534,8 @@ bool CommandBuffer::ImageBarrier(const Image& image, const ImageBarrierInfo& inf
                 return (usage & VK_IMAGE_USAGE_TRANSFER_DST_BIT) != 0;
             case VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL:
                 return (usage & VK_IMAGE_USAGE_SAMPLED_BIT) != 0;
+            case VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL:
+                return (usage & VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT) != 0;
             case VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL:
                 return (usage & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) != 0;
             default:
@@ -543,7 +545,7 @@ bool CommandBuffer::ImageBarrier(const Image& image, const ImageBarrierInfo& inf
 
     if(!m_recording || m_renderPassOpen || !image.IsValid() || image.GetDevice() != m_device || info.srcStageMask == 0
        || info.dstStageMask == 0 || info.newLayout == VK_IMAGE_LAYOUT_UNDEFINED || info.newLayout == VK_IMAGE_LAYOUT_PREINITIALIZED
-       || info.subresourceRange.aspectMask != VK_IMAGE_ASPECT_COLOR_BIT || info.subresourceRange.baseMipLevel != 0
+       || info.subresourceRange.aspectMask != image.GetView().GetAspectMask() || info.subresourceRange.baseMipLevel != 0
        || info.subresourceRange.levelCount != 1 || info.subresourceRange.baseArrayLayer != 0 || info.subresourceRange.layerCount != 1
        || !usageAllowsLayout(image.GetUsage(), info.oldLayout) || !usageAllowsLayout(image.GetUsage(), info.newLayout))
     {

@@ -1,0 +1,2 @@
+add_library(spark_render_graph STATIC render_graph.cpp render_graph_pass.cpp render_graph_execute.cpp)
+target_link_libraries(spark_render_graph PUBLIC spark_rhi)

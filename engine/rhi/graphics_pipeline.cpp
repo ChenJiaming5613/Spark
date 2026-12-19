@@ -14,6 +14,11 @@ bool EqualData(const std::vector<T>& owned, std::span<const T> input)
     return owned.size() == input.size() && std::equal(owned.begin(), owned.end(), input.begin());
 }
 
+VkFormat GetPassColorFormat(const RenderPassInfo& info)
+{
+    return info.colorAttachmentCount ? info.colorAttachments[0]->GetImage().GetFormat() : VK_FORMAT_UNDEFINED;
+}
+
 VkFormat GetPassDepthFormat(const RenderPassInfo& renderPassInfo)
 {
     return renderPassInfo.depthStencilAttachment != nullptr ? renderPassInfo.depthStencilAttachment->GetImage().GetFormat() :
@@ -57,7 +62,7 @@ Hash GraphicsPipeline::CalculateGraphicsPipelineHash(const RenderPassInfo& rende
     }
     // Clear values, render area, attachment pointers and load/store masks are frame or
     // Render Pass state; they must not affect graphics pipeline reuse.
-    hasher.U32(static_cast<uint32_t>(renderPassInfo.colorAttachments[0]->GetImage().GetFormat()));
+    hasher.U32(static_cast<uint32_t>(GetPassColorFormat(renderPassInfo)));
     hasher.U32(renderPassInfo.colorAttachmentCount);
     hasher.U32(static_cast<uint32_t>(VK_SAMPLE_COUNT_1_BIT));
     hasher.U32(static_cast<uint32_t>(GetPassDepthFormat(renderPassInfo)));
@@ -85,7 +90,7 @@ GraphicsPipeline::GraphicsPipeline(Device&                     device,
     , m_frontFace(pipelineDesc.frontFace)
     , m_vertexBindings(pipelineDesc.vertexBindings.begin(), pipelineDesc.vertexBindings.end())
     , m_vertexAttributes(pipelineDesc.vertexAttributes.begin(), pipelineDesc.vertexAttributes.end())
-    , m_colorAttachmentFormat(renderPassInfo.colorAttachments[0]->GetImage().GetFormat())
+    , m_colorAttachmentFormat(GetPassColorFormat(renderPassInfo))
     , m_depthAttachmentFormat(GetPassDepthFormat(renderPassInfo))
     , m_colorAttachmentCount(renderPassInfo.colorAttachmentCount)
     , m_depthTestEnable(pipelineDesc.depthTestEnable)
@@ -99,7 +104,7 @@ bool GraphicsPipeline::Matches(const GraphicsPipelineDesc& pipelineDesc, const R
     if(m_pipelineLayoutHandle != layout || m_topology != pipelineDesc.topology || m_cullMode != pipelineDesc.cullMode
        || m_frontFace != pipelineDesc.frontFace || std::string_view(m_vertexEntry) != pipelineDesc.vertexEntry
        || std::string_view(m_fragmentEntry) != pipelineDesc.fragmentEntry
-       || m_colorAttachmentFormat != renderPassInfo.colorAttachments[0]->GetImage().GetFormat()
+       || m_colorAttachmentFormat != GetPassColorFormat(renderPassInfo)
        || m_colorAttachmentCount != renderPassInfo.colorAttachmentCount || m_sampleCount != VK_SAMPLE_COUNT_1_BIT
        || m_depthAttachmentFormat != GetPassDepthFormat(renderPassInfo) || m_depthTestEnable != pipelineDesc.depthTestEnable
        || m_depthWriteEnable != pipelineDesc.depthWriteEnable || m_depthCompareOp != NormalizeDepthCompare(pipelineDesc))

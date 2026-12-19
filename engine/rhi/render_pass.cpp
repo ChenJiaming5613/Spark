@@ -19,7 +19,7 @@ void RenderPass::DeriveAttachment(const RenderPassInfo&                         
                                   VkAttachmentDescription&                                      depthStencilAttachment)
 {
     const uint32_t colorCount = renderPassInfo.colorAttachmentCount;
-    SPARK_ASSERT(colorCount > 0 && colorCount <= MaxColorAttachmentCount);
+    SPARK_ASSERT((colorCount > 0 || renderPassInfo.depthStencilAttachment) && colorCount <= MaxColorAttachmentCount);
     SPARK_ASSERT((renderPassInfo.colorAttachmentClearMask & renderPassInfo.colorAttachmentLoadMask) == 0);
     const uint32_t validColorMask = colorCount == 32 ? UINT32_MAX : (1U << colorCount) - 1U;
     SPARK_ASSERT(((renderPassInfo.colorAttachmentClearMask | renderPassInfo.colorAttachmentLoadMask | renderPassInfo.colorAttachmentStoreMask)
@@ -172,7 +172,7 @@ RenderPass::RenderPass(Device& device, Hash hash, const RenderPassInfo& renderPa
     dependency.srcStageMask  = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
     dependency.srcAccessMask = 0;
     dependency.dstStageMask  = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
-    dependency.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+    dependency.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
     if(hasDepthStencil)
     {
         dependency.srcStageMask |= VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
@@ -253,7 +253,7 @@ const Framebuffer& FramebufferAllocator::RequestFramebuffer(const RenderPassInfo
 
     FramebufferKey key{};
     key.renderPassHash = renderPass.GetHash();
-    const auto extent  = renderPassInfo.colorAttachments[0]->GetImage().GetExtent();
+    const auto extent  = (renderPassInfo.colorAttachmentCount ? renderPassInfo.colorAttachments[0] : renderPassInfo.depthStencilAttachment)->GetImage().GetExtent();
     key.width          = extent.width;
     key.height         = extent.height;
     key.colorCount     = renderPassInfo.colorAttachmentCount;

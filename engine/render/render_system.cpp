@@ -28,17 +28,8 @@ constexpr VkDescriptorSetLayoutBinding kViewBindings[]{
     {1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
     {2, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
 };
-constexpr VkPushConstantRange               kModelRange{VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(math::mat4)};
-constexpr VkVertexInputBindingDescription   kVertexBinding{0, sizeof(Vertex), VK_VERTEX_INPUT_RATE_VERTEX};
-constexpr VkVertexInputAttributeDescription kVertexAttributes[]{
-    {0, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(Vertex, position)},
-    {1, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(Vertex, normal)},
-    {2, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(Vertex, tangent)},
-    {3, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(Vertex, texCoord)},
-    {4, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(Vertex, color)},
-};
-
-bool ReadShader(const char* path, std::vector<uint32_t>& spirv)
+constexpr VkPushConstantRange kModelRange{VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(math::mat4)};
+bool                          ReadShader(const char* path, std::vector<uint32_t>& spirv)
 {
     if(!utils::ReadFile(path, spirv) || spirv.size() <= 5 || spirv.front() != 0x07230203U)
     {
@@ -86,14 +77,16 @@ bool RenderSystem::Init(const RenderSystemCreateInfo& info)
         return false;
     }
     const bool wantsImGui = info.imguiPlatform != nullptr;
+    const auto initialPass = wantsImGui ? info.device->GetBackbufferRenderPassInfo(rhi::BackbufferRenderPassType::ColorDepth) :
+                                          rhi::RenderPassInfo{};
     if(wantsImGui
-       && (!info.context || !info.imguiRenderPass || info.imguiRenderPass->colorAttachmentCount == 0
-           || !info.imguiRenderPass->colorAttachments[0]))
+       && (!info.context || !initialPass.depthStencilAttachment || initialPass.colorAttachmentCount == 0
+           || !initialPass.colorAttachments[0]))
     {
         SPARK_LOG_ERROR("ImGui requires a Context and an initial render pass with a color attachment.");
         return false;
     }
-    const Hash passHash = wantsImGui ? rhi::RenderPass::CalculateHash(*info.imguiRenderPass) : 0;
+    const Hash passHash = wantsImGui ? rhi::RenderPass::CalculateHash(initialPass) : 0;
     if(m_device)
     {
         if(m_device != info.device || m_imguiEnabled != wantsImGui
@@ -105,14 +98,18 @@ bool RenderSystem::Init(const RenderSystemCreateInfo& info)
         return true;
     }
 
-    m_device = info.device;
     if(!wantsImGui)
+    {
+        m_device = info.device;
         return true;
+    }
 
     auto layer = std::make_unique<ImGuiLayer>();
-    if(!layer->Init(*info.context, *info.device, *info.imguiPlatform, *info.imguiRenderPass))
+    if(!layer->Init(*info.context, *info.device, *info.imguiPlatform, initialPass))
         return false;
 
+    m_device        = info.device;
+    m_context       = info.context;
     m_imguiLayer    = std::move(layer);
     m_imguiPlatform = info.imguiPlatform;
     m_imguiPassHash = passHash;
@@ -136,6 +133,18 @@ bool RenderSystem::BeginFrame()
     {
         SPARK_LOG_ERROR("RenderSystem requires exactly one completed BeginFrame per frame.");
         return false;
+    }
+    const auto info = m_device->GetBackbufferRenderPassInfo(rhi::BackbufferRenderPassType::ColorDepth);
+    if(!info.depthStencilAttachment)
+        return false;
+    const auto hash = rhi::RenderPass::CalculateHash(info);
+    if(hash != m_imguiPassHash)
+    {
+        m_device->WaitIdle();
+        m_imguiLayer->Shutdown();
+        if(!m_imguiLayer->Init(*m_context, *m_device, *m_imguiPlatform, info))
+            return false;
+        m_imguiPassHash = hash;
     }
     m_imguiFrameId   = frameId;
     m_imguiFrameOpen = true;
@@ -191,143 +200,74 @@ bool RenderSystem::InitForwardResources()
     return true;
 }
 
-bool RenderSystem::RenderSceneWork(rhi::CommandBuffer& cmd, const rhi::RenderPassInfo& pass, const RenderView& view)
+
+bool RenderSystem::PrepareGraph(const rhi::RenderPassInfo& pass)
 {
-    if(!m_renderScene || m_renderScene->m_meshes.empty())
+    if(!pass.colorAttachments[0] || !pass.depthStencilAttachment)
+        return false;
+    const auto           depth = pass.depthStencilAttachment->GetImage().GetFormat();
+    const BackbufferInfo output{pass.renderArea.extent, pass.colorAttachments[0]->GetImage().GetFormat()};
+    if(m_depthFormat == depth && m_output.format == output.format && m_output.extent.width == output.extent.width
+       && m_output.extent.height == output.extent.height)
         return true;
-    if(!std::isfinite(view.exposure) || view.exposure < 0.F || !pass.colorAttachments[0]
-       || !std::isfinite(math::dot(view.cameraPosition, view.cameraPosition)))
-        return false;
 
-    const auto                                            slot  = m_device->GetFrameId() % m_frames.size();
-    const auto&                                           frame = m_frames[slot];
-    std::array<DirectionalLightGpu, MaxDirectionalLights> lights{};
-    uint32_t                                              count   = 0;
-    const auto                                            invalid = m_renderScene->m_lightQuery.find(
-        [&](const scene::WorldTransformComponent& world, const scene::DirectionalLightComponent& light) {
-            const auto  direction = -math::vec3(world.matrix[2]);
-            const float length    = math::length(direction);
-            const auto  radiance  = light.color * light.intensity;
-            if(count == lights.size() || !(length > 0.F) || !std::isfinite(length) || !std::isfinite(light.intensity)
-               || light.intensity < 0.F || math::any(math::lessThan(light.color, math::vec3(0.F)))
-               || !std::isfinite(radiance.x) || !std::isfinite(radiance.y) || !std::isfinite(radiance.z))
-                return true;
-            lights[count++] = {math::vec4(direction / length, 0.F), math::vec4(radiance, 0.F)};
-            return false;
-        });
-    if(invalid)
+    if(m_depthFormat != VK_FORMAT_UNDEFINED)
     {
-        SPARK_LOG_ERROR("Invalid directional light or light count exceeds {}.", MaxDirectionalLights);
-        return false;
+        m_device->WaitIdle();
+        m_renderGraph.Reset();
     }
-    const ViewUniform uniform{view.viewProjection, math::vec4(view.cameraPosition, 0.F), count, view.exposure};
-    if(!frame.view->WriteHostData(0, std::as_bytes(std::span{&uniform, 1}))
-       || (count && !frame.lights->WriteHostData(0, std::as_bytes(std::span{lights.data(), count}))))
+    auto& forward = m_renderGraph.AddPass("ForwardLit");
+    forward.AddColorOutput("SceneColor", {});
+    forward.SetDepthStencilOutput("SceneDepth", {.format = depth});
+    forward.SetClearColor(0, {.float32 = {0.04f, 0.04f, 0.04f, 1.f}});
+    forward.SetClearDepthStencil({1.f, 0});
+    forward.SetExecute([this](RenderGraphContext& ctx) { return m_forwardLitPass.Execute(ctx); });
+    if(m_imguiEnabled)
+    {
+        auto& ui = m_renderGraph.AddPass("ImGui");
+        ui.AddColorOutput("FinalColor", {}, "SceneColor");
+        ui.SetExecute([this](RenderGraphContext& ctx) {
+            if(rhi::RenderPass::CalculateHash(ctx.GetRenderPassInfo()) != m_imguiPassHash)
+            {
+                SPARK_LOG_ERROR("Render pass is incompatible with the ImGui pipeline.");
+                return false;
+            }
+            m_imguiLayer->EndFrame();
+            m_imguiFrameOpen = false;
+            m_imguiLayer->Execute(ctx.GetCommandBuffer());
+            return true;
+        });
+    }
+    m_renderGraph.SetBackbufferSource(m_imguiEnabled ? "FinalColor" : "SceneColor");
+    if(!m_renderGraph.Compile(output))
         return false;
-
-    const auto                      format = pass.colorAttachments[0]->GetImage().GetFormat();
-    const bool                      encode = (format == VK_FORMAT_R8G8B8A8_UNORM || format == VK_FORMAT_B8G8R8A8_UNORM)
-                                             && pass.colorAttachments[0] == &m_device->GetBackbufferImageView();
-    const rhi::GraphicsPipelineDesc pipelineDesc{
-        .vertexSpirv      = m_vertexSpirv,
-        .fragmentSpirv    = encode ? m_encodePS : m_fragmentSpirv,
-        .vertexEntry      = "VSMain",
-        .fragmentEntry    = "PSMain",
-        .topology         = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,
-        .cullMode         = VK_CULL_MODE_NONE,
-        .depthTestEnable  = true,
-        .depthWriteEnable = true,
-        .vertexBindings   = std::span{&kVertexBinding, 1},
-        .vertexAttributes = kVertexAttributes,
-        .pipelineLayout   = m_pipelineLayout,
-    };
-    auto pipeline = m_device->RequestGraphicsPipeline(pass, pipelineDesc);
-    if(!pipeline || !cmd.BindGraphicsPipeline(*pipeline) || !cmd.SetViewportAndScissor(pass.renderArea))
-        return false;
-
-    const auto failed = m_renderScene->m_meshQuery.find([&](flecs::entity entity, const scene::WorldTransformComponent& world,
-                                                            const scene::StaticMeshComponent& component) {
-        auto id = component.mesh;
-        if(id.index >= m_renderScene->m_meshes.size())
-        {
-            SPARK_LOG_ERROR("Entity {} references an unloaded mesh {}", entity.id(), id.index);
-            return true;
-        }
-        const auto& mesh     = m_renderScene->m_meshes[id.index];
-        const auto  material = component.material;
-        if(mesh.geometryIndex >= m_renderScene->m_geometries.size() || !m_renderScene->m_geometries[mesh.geometryIndex]
-           || (material.IsValid() && material.index >= m_renderScene->m_materials.size() - 1))
-        {
-            SPARK_LOG_ERROR("Entity {} references invalid geometry or material", entity.id());
-            return true;
-        }
-        const auto& geometry = *m_renderScene->m_geometries[mesh.geometryIndex];
-        if(!cmd.BindVertexBuffer(0, geometry.GetVertexBuffer(), 0)
-           || !cmd.BindIndexBuffer(geometry.GetIndexBuffer(), 0, geometry.GetIndexType())
-           || !cmd.PushConstants(VK_SHADER_STAGE_VERTEX_BIT, 0, std::as_bytes(std::span{&world.matrix, 1})))
-            return true;
-        const auto& binding =
-            material.IsValid() ? m_renderScene->m_materials[material.index] : m_renderScene->m_materials.back();
-        if(!cmd.BindDescriptorSet(0, *m_renderScene->m_viewSets[slot], std::span{&binding.dynamicOffset, 1})
-           || !cmd.BindDescriptorSet(1, *binding.textureSet))
-            return true;
-        return !cmd.DrawIndexed(mesh.indexCount, 1, mesh.firstIndex, mesh.vertexOffset, 0);
-    });
-    return !failed;
+    m_output      = output;
+    m_depthFormat = depth;
+    return true;
 }
 
-bool RenderSystem::Render(rhi::CommandBuffer& cmd, const rhi::RenderPassInfo& pass, const RenderView& view)
+bool RenderSystem::Render(const RenderView& view)
 {
-    if(!m_device || cmd.GetDevice() != m_device || m_failedStaging)
+    if(!m_device || m_failedStaging)
     {
-        SPARK_LOG_ERROR("RenderSystem is unavailable for the command buffer's Device.");
         AbandonImGuiFrame();
         return false;
     }
-    const auto frameId = m_device->GetFrameId();
-    if(m_hasRendered && m_lastFrameId == frameId)
+    const auto frame = m_device->GetFrameId();
+    if((m_hasRendered && m_lastFrameId == frame) || (m_imguiEnabled && (!m_imguiFrameOpen || m_imguiFrameId != frame)))
     {
-        SPARK_LOG_ERROR("RenderSystem accepts only one Render call per frame.");
+        SPARK_LOG_ERROR("Render requires a fresh frame and an open UI frame when enabled.");
         AbandonImGuiFrame();
         return false;
     }
     m_hasRendered = true;
-    m_lastFrameId = frameId;
-
-    if(cmd.GetFrameId() != frameId || !cmd.IsRenderPassOpen() || pass.renderArea.extent.width == 0
-       || pass.renderArea.extent.height == 0)
-    {
-        SPARK_LOG_ERROR("RenderSystem requires the current frame's open pass and a valid render area and frame slot.");
-        AbandonImGuiFrame();
-        return false;
-    }
-
-    if(m_imguiEnabled)
-    {
-        if(!m_imguiFrameOpen || m_imguiFrameId != frameId)
-        {
-            SPARK_LOG_ERROR("RenderSystem requires BeginFrame for the current frame before Render.");
-            return false;
-        }
-        if(pass.colorAttachmentCount == 0 || !pass.colorAttachments[0] || rhi::RenderPass::CalculateHash(pass) != m_imguiPassHash)
-        {
-            SPARK_LOG_ERROR("Render pass is incompatible with the ImGui pipeline.");
-            AbandonImGuiFrame();
-            return false;
-        }
-    }
-
-    if(!RenderSceneWork(cmd, pass, view))
+    m_lastFrameId = frame;
+    m_view        = view;
+    if(!PrepareGraph(m_device->GetBackbufferRenderPassInfo(rhi::BackbufferRenderPassType::ColorDepth))
+       || !m_renderGraph.Execute(*m_device))
     {
         AbandonImGuiFrame();
         return false;
-    }
-
-    if(m_imguiEnabled)
-    {
-        m_imguiLayer->EndFrame();
-        m_imguiLayer->Execute(cmd);
-        m_imguiFrameOpen = false;
     }
     return true;
 }

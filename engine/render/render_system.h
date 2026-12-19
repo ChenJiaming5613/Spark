@@ -3,6 +3,8 @@
 #include <memory>
 #include <vector>
 #include "geometry_gpu.h"
+#include "graph/render_graph.h"
+#include "passes/forward_lit_pass.h"
 #include "rhi/image.h"
 #include "rhi/sampler.h"
 #include "render_view.h"
@@ -30,13 +32,12 @@ class RenderScene;
 
 struct RenderSystemCreateInfo
 {
-    rhi::Device*               device          = nullptr;
-    rhi::Context*              context         = nullptr;
-    ImGuiPlatform*             imguiPlatform   = nullptr;
-    const rhi::RenderPassInfo* imguiRenderPass = nullptr;
+    rhi::Device*   device        = nullptr;
+    rhi::Context*  context       = nullptr;
+    ImGuiPlatform* imguiPlatform = nullptr;
 };
 
-// Single-threaded and single-view. The caller owns the frame, render pass and submission.
+// Single-threaded and single-view. The caller owns the frame. The graph records and enqueues rendering.
 class RenderSystem
 {
 public:
@@ -62,7 +63,7 @@ public:
     [[nodiscard]] const scene::Scene* GetLoadedScene() const;
 
     // Update the scene first. Keep the renderer and drawn meshes alive until GPU work completes.
-    [[nodiscard]] bool Render(rhi::CommandBuffer& cmd, const rhi::RenderPassInfo& renderPassInfo, const RenderView& view);
+    [[nodiscard]] bool Render(const RenderView& view);
 
 private:
     bool UploadBatch(std::span<const GeometryCreateInfo> infos, std::vector<GeometryGpuHandle>& batch);
@@ -70,8 +71,15 @@ private:
     bool UploadGeometries(const scene::ResourceStorage& storage, std::vector<GeometryGpuHandle>& geometries);
     bool InitForwardResources();
     bool BuildMaterials(RenderScene& target, const scene::ResourceStorage& storage);
-    bool RenderSceneWork(rhi::CommandBuffer& cmd, const rhi::RenderPassInfo& pass, const RenderView& view);
-    void AbandonImGuiFrame();
+    friend class ForwardLitPass;
+    bool               PrepareGraph(const rhi::RenderPassInfo& pass);
+    ForwardLitPass     m_forwardLitPass{*this};
+    RenderGraph        m_renderGraph;
+    BackbufferInfo     m_output{};
+    VkFormat           m_depthFormat = VK_FORMAT_UNDEFINED;
+    RenderView         m_view{};
+    rhi::Context*      m_context = nullptr;
+    void               AbandonImGuiFrame();
     rhi::ImageHandle   UploadImage(uint32_t width, uint32_t height, std::span<const uint8_t> pixels, VkFormat format);
     rhi::ImageHandle   m_whiteTexture, m_flatNormalTexture, m_failedImage;
     rhi::BufferHandle  m_failedMaterialBuffer;

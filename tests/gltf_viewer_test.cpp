@@ -1,6 +1,5 @@
 #include "application/gltf_viewer_application.h"
 #include "render/ui/imgui_layer.h"
-#include "rhi/command_buffer.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <filesystem>
@@ -58,13 +57,12 @@ struct Viewer final : application::GltfViewerApplication
         CHECK_FALSE(LoadGltf("models/inline.gltf"));
     }
 
-    bool OnRender(rhi::CommandBuffer& cmd, const render::RenderView& view) override
+    bool OnRender(const render::RenderView& view) override
     {
         calls += 'R';
-        CHECK_FALSE(cmd.IsRenderPassOpen());
         CHECK(first.get<scene::WorldTransformComponent>().matrix[3].x
               == first.get<scene::TransformComponent>().translation.x);
-        return !failRender && RenderScene(cmd, view);
+        return !failRender && RenderScene(view);
     }
 
     void OnShutdown() override { calls += 'S'; }

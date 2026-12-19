@@ -52,6 +52,7 @@ public:
 
     VkDevice GetDevice() const { return m_device; }
 
+    uint32_t GetFrameContextIndex() const { return m_frameContextIndex; }
     uint64_t GetFrameId() const { return m_frameId; }
 
     [[nodiscard]] VkDeviceSize GetMinStorageBufferOffsetAlignment() const;

@@ -64,9 +64,8 @@ struct RenderFixture
         return cmd;
     }
 
-    void Finish(rhi::CommandBufferHandle& cmd)
+    void Finish()
     {
-        REQUIRE(device.Submit(cmd));
         REQUIRE(device.EndOffscreenFrame());
     }
 

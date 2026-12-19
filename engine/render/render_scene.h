@@ -57,6 +57,7 @@ struct MaterialBinding
 class RenderScene
 {
     friend class RenderSystem;
+    friend class ForwardLitPass;
 
 public:
     explicit RenderScene(scene::Scene& source);

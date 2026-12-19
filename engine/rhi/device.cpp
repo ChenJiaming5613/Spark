@@ -1089,8 +1089,9 @@ GraphicsPipelineHandle Device::RequestGraphicsPipeline(const RenderPassInfo& ren
 {
     const auto validSpirv = [](std::span<const uint32_t> spirv) { return spirv.size() >= 5 && spirv[0] == 0x07230203U; };
     if(m_device == VK_NULL_HANDLE || !validSpirv(pipelineDesc.vertexSpirv) || !validSpirv(pipelineDesc.fragmentSpirv)
-       || pipelineDesc.vertexEntry.empty() || pipelineDesc.fragmentEntry.empty() || renderPassInfo.colorAttachmentCount != 1
-       || renderPassInfo.colorAttachments[0] == nullptr || pipelineDesc.topology != VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST
+       || pipelineDesc.vertexEntry.empty() || pipelineDesc.fragmentEntry.empty() || renderPassInfo.colorAttachmentCount > 1
+       || !(renderPassInfo.colorAttachmentCount ? renderPassInfo.colorAttachments[0] : renderPassInfo.depthStencilAttachment)
+       || pipelineDesc.topology != VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST
        || (pipelineDesc.depthWriteEnable && !pipelineDesc.depthTestEnable))
     {
         SPARK_LOG_ERROR("Invalid graphics pipeline request.");
@@ -1116,18 +1117,12 @@ GraphicsPipelineHandle Device::RequestGraphicsPipeline(const RenderPassInfo& ren
         }
     }
 
-    const ImageView& attachmentView = *renderPassInfo.colorAttachments[0];
-    if(!attachmentView.IsValid() || attachmentView.GetDevice() != this
-       || (attachmentView.GetImage().GetUsage() & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) == 0)
+    const auto* color = renderPassInfo.colorAttachmentCount ? renderPassInfo.colorAttachments[0] : nullptr;
+    if(color && (!color->IsValid() || color->GetDevice() != this
+                 || !(color->GetImage().GetUsage() & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT)
+                 || color->GetImage().GetFormat() == VK_FORMAT_UNDEFINED))
     {
-        SPARK_LOG_ERROR("Color attachment is invalid or unusable for graphics pipeline rendering.");
-        return nullptr;
-    }
-
-    const VkFormat colorAttachmentFormat = attachmentView.GetImage().GetFormat();
-    if(colorAttachmentFormat == VK_FORMAT_UNDEFINED)
-    {
-        SPARK_LOG_ERROR("Invalid color attachment format for graphics pipeline.");
+        SPARK_LOG_ERROR("Invalid pipeline color attachment.");
         return nullptr;
     }
 
@@ -1140,7 +1135,7 @@ GraphicsPipelineHandle Device::RequestGraphicsPipeline(const RenderPassInfo& ren
             SPARK_LOG_ERROR("Depth/stencil attachment is invalid or unusable for graphics pipeline rendering.");
             return nullptr;
         }
-        const VkExtent2D colorExtent = attachmentView.GetImage().GetExtent();
+        const VkExtent2D colorExtent = (color ? color : depthView)->GetImage().GetExtent();
         const VkExtent2D depthExtent = depthView->GetImage().GetExtent();
         if(depthExtent.width != colorExtent.width || depthExtent.height != colorExtent.height)
         {
@@ -1268,7 +1263,7 @@ GraphicsPipelineHandle Device::RequestGraphicsPipeline(const RenderPassInfo& ren
     };
     const VkPipelineColorBlendStateCreateInfo colorBlendInfo{
         .sType           = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,
-        .attachmentCount = 1,
+        .attachmentCount = renderPassInfo.colorAttachmentCount,
         .pAttachments    = &blendAttachment,
     };
     const VkDynamicState                   dynamicStates[] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};

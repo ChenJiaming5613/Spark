@@ -21,14 +21,14 @@ protected:
     virtual bool OnInit() { return true; }
     virtual void OnUI() {}
     virtual void OnUpdate(float /*deltaTime*/, double /*elapsedTime*/) {}
-    // The viewer submits the command buffer. Begin with no open pass.
-    virtual bool OnRender(rhi::CommandBuffer& cmd, const render::RenderView& view);
+    // The default hook delegates recording and submission to RenderSystem.
+    virtual bool OnRender(const render::RenderView& view);
     // Called once if OnInit was entered, even on partial initialization.
     virtual void OnShutdown() {}
 
     // Only in OnInit. Each successful import returns its own root in GetScene().
     [[nodiscard]] flecs::entity LoadGltf(const std::string& path, uint32_t sceneIndex = scene::InvalidIndex);
-    [[nodiscard]] bool          RenderScene(rhi::CommandBuffer& cmd, const render::RenderView& view);
+    [[nodiscard]] bool          RenderScene(const render::RenderView& view);
 
     // Available from OnInit through OnShutdown.
     scene::Scene&                GetScene() { return *m_sceneSystem.GetActiveScene(); }

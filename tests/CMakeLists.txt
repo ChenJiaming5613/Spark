@@ -95,3 +95,19 @@ endif ()
 spark_deploy_application_runtime(spark_application_tests)
 add_test(NAME spark_application_tests COMMAND spark_application_tests
     WORKING_DIRECTORY "$<TARGET_FILE_DIR:spark_application_tests>")
+
+add_executable(spark_render_graph_tests render_graph_test.cpp)
+target_link_libraries(spark_render_graph_tests PRIVATE spark_render_graph Catch2::Catch2WithMain)
+add_test(NAME spark_render_graph_tests COMMAND spark_render_graph_tests)
+
+add_executable(spark_render_graph_vulkan_tests render_graph_vulkan_test.cpp)
+target_link_libraries(spark_render_graph_vulkan_tests PRIVATE spark_render_graph Catch2::Catch2WithMain)
+target_compile_definitions(spark_render_graph_vulkan_tests PRIVATE
+    SPARK_GRAPH_SHADER_DIR="${CMAKE_BINARY_DIR}/samples/s04_render_to_texture/compiled/shaders/"
+    SPARK_GRAPH_DEPTH_PS="${CMAKE_CURRENT_BINARY_DIR}/compiled/shaders/graph_depth_PSMain.frag.spv")
+add_dependencies(spark_render_graph_vulkan_tests spark_s04_render_to_texture_shaders)
+add_test(NAME spark_render_graph_vulkan_tests COMMAND spark_render_graph_vulkan_tests)
+add_spark_shaders(spark_render_graph_vulkan_tests
+    CONFIG shaders/graph_depth.cfg
+    SOURCES shaders/graph_depth.slang
+    OUTPUTS graph_depth_PSMain.frag.spv)

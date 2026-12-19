@@ -6,7 +6,6 @@
 #include "asset/gltf_importer.h"
 #include "render/ui/panels/camera_panel.h"
 #include "render/ui/widgets/virtual_joystick.h"
-#include "rhi/command_buffer.h"
 #include "rhi/device.h"
 
 namespace spark::application {
@@ -33,9 +32,8 @@ bool GltfViewerApplication::InitViewer()
     auto& device = GetWSI().GetDevice();
     if(!CreateImGuiPlatform(*this, m_imguiPlatform))
         return false;
-    auto pass = device.GetBackbufferRenderPassInfo(rhi::BackbufferRenderPassType::ColorDepth);
     if(!m_renderSystem.Init(
-           {.device = &device, .context = &GetWSI().GetContext(), .imguiPlatform = m_imguiPlatform.get(), .imguiRenderPass = &pass}))
+           {.device = &device, .context = &GetWSI().GetContext(), .imguiPlatform = m_imguiPlatform.get()}))
         return false;
 
     auto* scene = m_sceneSystem.CreateScene();
@@ -107,25 +105,17 @@ bool GltfViewerApplication::RenderFrame(double deltaTime, double elapsedTime)
         .viewProjection = m_camera.GetProjectionMatrix(aspect) * m_camera.GetViewMatrix(),
         .cameraPosition = m_camera.GetPosition(),
     };
-    auto cmd = device.AllocateCommandBuffer();
-    return cmd && OnRender(*cmd, view) && !cmd->IsRenderPassOpen() && device.Submit(cmd);
+    return OnRender(view);
 }
 
-bool GltfViewerApplication::OnRender(rhi::CommandBuffer& cmd, const render::RenderView& view)
+bool GltfViewerApplication::OnRender(const render::RenderView& view)
 {
-    return RenderScene(cmd, view);
+    return RenderScene(view);
 }
 
-bool GltfViewerApplication::RenderScene(rhi::CommandBuffer& cmd, const render::RenderView& view)
+bool GltfViewerApplication::RenderScene(const render::RenderView& view)
 {
-    auto pass = GetWSI().GetDevice().GetBackbufferRenderPassInfo(rhi::BackbufferRenderPassType::ColorDepth);
-    pass.clearColorValue[0]     = VkClearColorValue{.float32 = {0.04F, 0.04F, 0.04F, 1.F}};
-    pass.clearDepthStencilValue = {.depth = 1.F, .stencil = 0};
-    if(!cmd.BeginRenderPass(pass))
-        return false;
-    const bool recorded = m_renderSystem.Render(cmd, pass, view);
-    cmd.EndRenderPass();
-    return recorded;
+    return m_renderSystem.Render(view);
 }
 
 void GltfViewerApplication::FinishRun()
