@@ -23,7 +23,6 @@ struct Viewer final : application::GltfViewerApplication
     {
         calls += 'A';
         SetCameraControllerEnabled(false);
-        SetCameraPanelEnabled(false);
         first = LoadGltf("models/pair.gltf", 0);
         if(!first)
             return false;

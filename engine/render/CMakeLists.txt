@@ -27,6 +27,3 @@ target_link_libraries(spark_render
 # The Vulkan backend header and Volk stay private to spark_render.
 target_include_directories(spark_render PRIVATE "${IMGUI_BACKENDS_DIR}")
 target_compile_definitions(spark_render PRIVATE IMGUI_IMPL_VULKAN_USE_VOLK)
-
-add_library(spark_render_panels STATIC ui/panels/camera_panel.cpp ui/panels/camera_panel.h)
-target_link_libraries(spark_render_panels PUBLIC spark_render spark_camera)

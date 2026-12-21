@@ -41,8 +41,7 @@
 | `engine/render/render_graph` · `spark_render_graph` | 依赖 spark_rhi。Compile 仅用输出描述编译资源和执行顺序，Execute 按帧槽绑定资源、处理同步和渲染范围、向 Device 提交一次主渲染命令。Pass 借用上下文，不能自行提交。 |
 | `engine/render` · `spark_render` | 从 Scene 读取逻辑数据，通过 RHI 管理 GPU 资源、准备绘制数据并由 RenderGraph 组织录制。不依赖 Asset 或具体文件格式。`RenderSystem` 可选持有 `ImGuiLayer` 统一管理 UI 生存期、BeginFrame 与帧内绘制顺序；`ImGuiPass` 使用官方 Vulkan backend，不认识 Application 或 SDL3。 |
 | `engine/render/ui` · `spark_imgui` | 核心 Dear ImGui 源与公开头，无平台或 Vulkan 后端依赖。`spark_render` 公开依赖它。 |
-| `engine/render/ui/panels` · `spark_render_panels` | 可选调试面板，依赖 spark_render 和 spark_camera，保留 `spark::ui` 命名空间。widgets 编入 spark_render。 |
-| `samples` | 组合模块并显式链接所需输入和面板 target。公共能力放在对应引擎模块，不另设 common 层。 |
+| `samples` | 组合模块并显式链接所需输入 target。公共能力放在对应引擎模块，不另设 common 层。 |
 
 - 引擎的 SDL3 直接依赖限于 engine/application，窗口入口统一由 SDL_main.h 适配。测试集中在根目录 tests/，通过公开接口验证行为，不直接依赖 SDL3。普通 Sample 使用 add_spark_application，Viewer 使用其封装 add_spark_gltf_viewer。render/ui/imgui_platform.h 定义唯一平台契约，application/imgui.h 公开工厂，具体类留在 cpp。spark_application_imgui 私有链接 spark_imgui，仅 Window 链接 SDL3，不链接 spark_render。初始触摸偏好通过 Application::PrefersTouchInput 获取。
 - s00–s08 在 Windows、Linux、Android 两种模式下使用同一份 Sample C++ 和 CMake 源列表。禁止在 Sample 判断操作系统、SPARK_HEADLESS、Surface、窗口类型或 CLI 参数。透传 argc/argv 到 Application::Run，按 HasImGui()、输入状态及设备能力使用功能。资源部署由引擎 CMake 函数处理。

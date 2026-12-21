@@ -4,7 +4,6 @@
 
 #include "application/imgui.h"
 #include "asset/gltf_importer.h"
-#include "render/ui/panels/camera_panel.h"
 #include "render/ui/widgets/virtual_joystick.h"
 #include "rhi/device.h"
 
@@ -32,8 +31,7 @@ bool GltfViewerApplication::InitViewer()
     auto& device = GetWSI().GetDevice();
     if(!CreateImGuiPlatform(*this, m_imguiPlatform))
         return false;
-    if(!m_renderSystem.Init(
-           {.device = &device, .context = &GetWSI().GetContext(), .imguiPlatform = m_imguiPlatform.get()}))
+    if(!m_renderSystem.Init({.device = &device, .context = &GetWSI().GetContext(), .imguiPlatform = m_imguiPlatform.get()}))
         return false;
 
     auto* scene = m_sceneSystem.CreateScene();
@@ -75,11 +73,7 @@ bool GltfViewerApplication::PrepareFrame()
     if(!m_renderSystem.BeginFrame())
         return false;
     if(m_renderSystem.HasImGui())
-    {
-        if(m_showCameraPanel)
-            ui::DrawCameraPanel(m_camera, m_controller);
         OnUI();
-    }
     return true;
 }
 

@@ -36,7 +36,6 @@ protected:
     camera::PerspectiveCamera&   GetCamera() { return m_camera; }
     camera::FlyCameraController& GetCameraController() { return m_controller; }
 
-    void SetCameraPanelEnabled(bool enabled) { m_showCameraPanel = enabled; }
     void SetCameraControllerEnabled(bool enabled) { m_enableController = enabled; }
 
     bool PrepareFrame() final;
@@ -54,7 +53,6 @@ private:
     camera::FlyCameraController            m_controller;
     camera::FlyCameraControllerInput       m_cameraInput{GetEventManager()};
     bool                                   m_initializing     = false;
-    bool                                   m_showCameraPanel  = true;
     bool                                   m_enableController = true;
 };
 

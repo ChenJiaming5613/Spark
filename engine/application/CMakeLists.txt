@@ -41,7 +41,7 @@ endfunction()
 add_library(spark_application_gltf_viewer STATIC gltf_viewer_application.cpp)
 target_link_libraries(spark_application_gltf_viewer
     PUBLIC spark_application spark_scene spark_camera_input spark_render
-    PRIVATE spark_asset spark_application_imgui spark_render_panels)
+    PRIVATE spark_asset spark_application_imgui)
 
 function(add_spark_gltf_viewer target)
     add_spark_application(${target} ${ARGN})
