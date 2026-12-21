@@ -208,10 +208,11 @@ bool RenderSystem::BuildMaterials(RenderScene& target, const scene::ResourceStor
     if(!staging || !target.m_materialBuffer || !staging->WriteHostData(0, bytes))
         return false;
     auto cmd = m_device->AllocateCommandBuffer();
-    if(!cmd || !cmd->CopyBuffer(*staging, *target.m_materialBuffer, 0, 0, bytes.size())
-       || !cmd->BufferBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
-                              VK_ACCESS_SHADER_READ_BIT, *target.m_materialBuffer, 0, bytes.size()))
+    if(!cmd)
         return false;
+    cmd->CopyBuffer(*staging, *target.m_materialBuffer, 0, 0, bytes.size());
+    cmd->BufferBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                       VK_ACCESS_SHADER_READ_BIT, *target.m_materialBuffer, 0, bytes.size());
 
     rhi::FenceHandle done;
     if(!m_device->Submit(cmd, &done) || !done || !done->WaitFence())
@@ -259,42 +260,40 @@ rhi::ImageHandle RenderSystem::UploadImage(uint32_t width, uint32_t height, std:
     if(!image)
         return {};
 
-    auto                              cmd = m_device->AllocateCommandBuffer();
+    auto cmd = m_device->AllocateCommandBuffer();
+    if(!cmd)
+        return {};
     constexpr VkImageSubresourceRange mip0Range{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
     const VkImageSubresourceRange     allMipsRange{VK_IMAGE_ASPECT_COLOR_BIT, 0, image->GetMipLevels(), 0, 1};
     const VkBufferImageCopy copy{.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, .imageExtent = {width, height, 1}};
-    if(!cmd
-       || !cmd->ImageBarrier(*image, {.srcStageMask     = VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
-                                      .dstStageMask     = VK_PIPELINE_STAGE_TRANSFER_BIT,
-                                      .dstAccessMask    = VK_ACCESS_TRANSFER_WRITE_BIT,
-                                      .oldLayout        = VK_IMAGE_LAYOUT_UNDEFINED,
-                                      .newLayout        = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                                      .subresourceRange = mip0Range})
-       || !cmd->CopyBufferToImage(*staging, *image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, copy))
-        return {};
+    cmd->ImageBarrier(*image, {.srcStageMask     = VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+                               .dstStageMask     = VK_PIPELINE_STAGE_TRANSFER_BIT,
+                               .dstAccessMask    = VK_ACCESS_TRANSFER_WRITE_BIT,
+                               .oldLayout        = VK_IMAGE_LAYOUT_UNDEFINED,
+                               .newLayout        = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                               .subresourceRange = mip0Range});
+    cmd->CopyBufferToImage(*staging, *image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, copy);
 
     if(useMipmaps)
     {
-        if(!cmd->GenerateMipmaps(*image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT)
-           || !cmd->ImageBarrier(*image, {.srcStageMask     = VK_PIPELINE_STAGE_TRANSFER_BIT,
-                                          .srcAccessMask    = VK_ACCESS_TRANSFER_READ_BIT,
-                                          .dstStageMask     = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
-                                          .dstAccessMask    = VK_ACCESS_SHADER_READ_BIT,
-                                          .oldLayout        = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-                                          .newLayout        = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                                          .subresourceRange = allMipsRange}))
-            return {};
+        cmd->GenerateMipmaps(*image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
+        cmd->ImageBarrier(*image, {.srcStageMask     = VK_PIPELINE_STAGE_TRANSFER_BIT,
+                                   .srcAccessMask    = VK_ACCESS_TRANSFER_READ_BIT,
+                                   .dstStageMask     = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                                   .dstAccessMask    = VK_ACCESS_SHADER_READ_BIT,
+                                   .oldLayout        = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                                   .newLayout        = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                                   .subresourceRange = allMipsRange});
     }
     else
     {
-        if(!cmd->ImageBarrier(*image, {.srcStageMask     = VK_PIPELINE_STAGE_TRANSFER_BIT,
-                                       .srcAccessMask    = VK_ACCESS_TRANSFER_WRITE_BIT,
-                                       .dstStageMask     = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
-                                       .dstAccessMask    = VK_ACCESS_SHADER_READ_BIT,
-                                       .oldLayout        = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                                       .newLayout        = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                                       .subresourceRange = mip0Range}))
-            return {};
+        cmd->ImageBarrier(*image, {.srcStageMask     = VK_PIPELINE_STAGE_TRANSFER_BIT,
+                                   .srcAccessMask    = VK_ACCESS_TRANSFER_WRITE_BIT,
+                                   .dstStageMask     = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                                   .dstAccessMask    = VK_ACCESS_SHADER_READ_BIT,
+                                   .oldLayout        = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                                   .newLayout        = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                                   .subresourceRange = mip0Range});
     }
 
     rhi::FenceHandle done;

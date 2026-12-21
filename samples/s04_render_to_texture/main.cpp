@@ -96,42 +96,43 @@ private:
         // The offscreen pass starts and ends in COLOR_ATTACHMENT_OPTIMAL.
         // On reuse, wait for the preceding frame's fragment sampling before overwriting.
         const VkAccessFlags previousAccess = m_sampled ? VK_ACCESS_SHADER_READ_BIT : 0;
-        if(!a->ImageBarrier(*m_image,
-                            {
-                                .srcStageMask = static_cast<VkPipelineStageFlags>(
-                                    m_sampled ? VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT : VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT),
-                                .srcAccessMask = previousAccess,
-                                .dstStageMask  = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
-                                .dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
-                                .oldLayout = m_sampled ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_UNDEFINED,
-                                .newLayout        = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-                                .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1},
-                            })
-           || !a->BeginRenderPass(scene))
+        a->ImageBarrier(*m_image, {
+                                      .srcStageMask = static_cast<VkPipelineStageFlags>(
+                                          m_sampled ? VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT : VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT),
+                                      .srcAccessMask = previousAccess,
+                                      .dstStageMask  = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                                      .dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+                                      .oldLayout = m_sampled ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_UNDEFINED,
+                                      .newLayout        = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                                      .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1},
+                                  });
+        if(!a->BeginRenderPass(scene))
             return false;
-        const bool drewScene = a->BindGraphicsPipeline(*scenePSO) && a->SetViewportAndScissor(scene.renderArea) && a->Draw(3);
+        a->BindGraphicsPipeline(*scenePSO);
+        a->SetViewportAndScissor(scene.renderArea);
+        a->Draw(3);
         a->EndRenderPass();
-        if(!drewScene
-           || !a->ImageBarrier(*m_image,
-                               {
-                                   .srcStageMask     = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
-                                   .srcAccessMask    = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
-                                   .dstStageMask     = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
-                                   .dstAccessMask    = VK_ACCESS_SHADER_READ_BIT,
-                                   .oldLayout        = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-                                   .newLayout        = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                                   .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1},
-                               })
-           || !device.Submit(a))
+        a->ImageBarrier(*m_image, {
+                                      .srcStageMask     = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                                      .srcAccessMask    = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+                                      .dstStageMask     = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                                      .dstAccessMask    = VK_ACCESS_SHADER_READ_BIT,
+                                      .oldLayout        = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                                      .newLayout        = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                                      .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1},
+                                  });
+        if(!device.Submit(a))
             return false;
 
         auto b = device.AllocateCommandBuffer();
         if(!b || !b->BeginRenderPass(screen))
             return false;
-        const bool drewQuad = b->BindGraphicsPipeline(*quadPSO) && b->SetViewportAndScissor(screen.renderArea)
-                              && b->BindDescriptorSet(0, *m_set) && b->Draw(6);
+        b->BindGraphicsPipeline(*quadPSO);
+        b->SetViewportAndScissor(screen.renderArea);
+        b->BindDescriptorSet(0, *m_set);
+        b->Draw(6);
         b->EndRenderPass();
-        if(!drewQuad || !device.Submit(b))
+        if(!device.Submit(b))
             return false;
         m_sampled = true;
         return true;

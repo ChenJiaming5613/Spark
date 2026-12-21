@@ -148,14 +148,15 @@ protected:
         if(!cmd || !cmd->BeginRenderPass(renderPassInfo))
             return false;
 
-        const bool recorded = cmd->BindGraphicsPipeline(*pipeline) && cmd->SetViewportAndScissor(renderPassInfo.renderArea)
-                              && cmd->BindDescriptorSet(kTextureSet, *m_textureSet)
-                              && cmd->BindVertexBuffer(0, *m_geometryBuffer, kVertexOffset)
-                              && cmd->BindIndexBuffer(*m_geometryBuffer, kIndexOffset, VK_INDEX_TYPE_UINT16)
-                              && cmd->DrawIndexed(kIndexCount);
+        cmd->BindGraphicsPipeline(*pipeline);
+        cmd->SetViewportAndScissor(renderPassInfo.renderArea);
+        cmd->BindDescriptorSet(kTextureSet, *m_textureSet);
+        cmd->BindVertexBuffer(0, *m_geometryBuffer, kVertexOffset);
+        cmd->BindIndexBuffer(*m_geometryBuffer, kIndexOffset, VK_INDEX_TYPE_UINT16);
+        cmd->DrawIndexed(kIndexCount);
 
         cmd->EndRenderPass();
-        return recorded && device.Submit(cmd);
+        return device.Submit(cmd);
     }
 
 private:
@@ -190,17 +191,19 @@ private:
         if(!m_geometryBuffer || !m_texture)
             return false;
 
-        auto             uploadCmd = device.AllocateCommandBuffer();
+        auto uploadCmd = device.AllocateCommandBuffer();
+        if(!uploadCmd)
+            return false;
+        RecordUpload(*uploadCmd);
         rhi::FenceHandle uploadDone;
-        if(!uploadCmd || !RecordUpload(*uploadCmd) || !device.Submit(uploadCmd, &uploadDone) || !uploadDone
-           || !uploadDone->WaitFence())
+        if(!device.Submit(uploadCmd, &uploadDone) || !uploadDone || !uploadDone->WaitFence())
             return false;
 
         m_stagingBuffer.Reset();
         return InitTextureSet(device);
     }
 
-    bool RecordUpload(rhi::CommandBuffer& cmd) const
+    void RecordUpload(rhi::CommandBuffer& cmd) const
     {
         const VkBufferImageCopy copy{
             .bufferOffset = kTextureOffset,
@@ -214,29 +217,28 @@ private:
             .imageExtent = {kTextureWidth, kTextureHeight, 1},
         };
 
-        return cmd.CopyBuffer(*m_stagingBuffer, *m_geometryBuffer, 0, 0, kTextureOffset)
-               && cmd.BufferBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_VERTEX_INPUT_BIT,
-                                    VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT | VK_ACCESS_INDEX_READ_BIT, *m_geometryBuffer, 0, VK_WHOLE_SIZE)
-               && cmd.ImageBarrier(*m_texture,
-                                   {
-                                       .srcStageMask     = VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
-                                       .srcAccessMask    = 0,
-                                       .dstStageMask     = VK_PIPELINE_STAGE_TRANSFER_BIT,
-                                       .dstAccessMask    = VK_ACCESS_TRANSFER_WRITE_BIT,
-                                       .oldLayout        = VK_IMAGE_LAYOUT_UNDEFINED,
-                                       .newLayout        = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                                       .subresourceRange = kColorRange,
-                                   })
-               && cmd.CopyBufferToImage(*m_stagingBuffer, *m_texture, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, copy)
-               && cmd.ImageBarrier(*m_texture, {
-                                                   .srcStageMask     = VK_PIPELINE_STAGE_TRANSFER_BIT,
-                                                   .srcAccessMask    = VK_ACCESS_TRANSFER_WRITE_BIT,
-                                                   .dstStageMask     = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
-                                                   .dstAccessMask    = VK_ACCESS_SHADER_READ_BIT,
-                                                   .oldLayout        = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                                                   .newLayout        = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                                                   .subresourceRange = kColorRange,
-                                               });
+        cmd.CopyBuffer(*m_stagingBuffer, *m_geometryBuffer, 0, 0, kTextureOffset);
+        cmd.BufferBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_VERTEX_INPUT_BIT,
+                          VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT | VK_ACCESS_INDEX_READ_BIT, *m_geometryBuffer, 0, VK_WHOLE_SIZE);
+        cmd.ImageBarrier(*m_texture, {
+                                         .srcStageMask     = VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+                                         .srcAccessMask    = 0,
+                                         .dstStageMask     = VK_PIPELINE_STAGE_TRANSFER_BIT,
+                                         .dstAccessMask    = VK_ACCESS_TRANSFER_WRITE_BIT,
+                                         .oldLayout        = VK_IMAGE_LAYOUT_UNDEFINED,
+                                         .newLayout        = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                                         .subresourceRange = kColorRange,
+                                     });
+        cmd.CopyBufferToImage(*m_stagingBuffer, *m_texture, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, copy);
+        cmd.ImageBarrier(*m_texture, {
+                                         .srcStageMask     = VK_PIPELINE_STAGE_TRANSFER_BIT,
+                                         .srcAccessMask    = VK_ACCESS_TRANSFER_WRITE_BIT,
+                                         .dstStageMask     = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                                         .dstAccessMask    = VK_ACCESS_SHADER_READ_BIT,
+                                         .oldLayout        = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                                         .newLayout        = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                                         .subresourceRange = kColorRange,
+                                     });
     }
 
     bool InitTextureSet(rhi::Device& device)

@@ -135,10 +135,12 @@ private:
         if(!m_vertexBuffer || !m_indexBuffer)
             return false;
 
-        auto        uploadCmd = device.AllocateCommandBuffer();
+        auto uploadCmd = device.AllocateCommandBuffer();
+        if(!uploadCmd)
+            return false;
+        RecordGeometryUpload(*uploadCmd);
         FenceHandle uploadDoneFence;
-        if(!uploadCmd || !RecordGeometryUpload(*uploadCmd) || !device.Submit(uploadCmd, &uploadDoneFence)
-           || !uploadDoneFence || !uploadDoneFence->WaitFence())
+        if(!device.Submit(uploadCmd, &uploadDoneFence) || !uploadDoneFence || !uploadDoneFence->WaitFence())
             return false;
 
         m_vertexStaging.Reset();
@@ -146,14 +148,14 @@ private:
         return true;
     }
 
-    bool RecordGeometryUpload(CommandBuffer& cmd) const
+    void RecordGeometryUpload(CommandBuffer& cmd) const
     {
-        return cmd.CopyBuffer(*m_vertexStaging, *m_vertexBuffer, 0, 0, sizeof(kVertices))
-               && cmd.CopyBuffer(*m_indexStaging, *m_indexBuffer, 0, 0, sizeof(kIndices))
-               && cmd.BufferBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_VERTEX_INPUT_BIT,
-                                    VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT, *m_vertexBuffer, 0, VK_WHOLE_SIZE)
-               && cmd.BufferBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_VERTEX_INPUT_BIT,
-                                    VK_ACCESS_INDEX_READ_BIT, *m_indexBuffer, 0, VK_WHOLE_SIZE);
+        cmd.CopyBuffer(*m_vertexStaging, *m_vertexBuffer, 0, 0, sizeof(kVertices));
+        cmd.CopyBuffer(*m_indexStaging, *m_indexBuffer, 0, 0, sizeof(kIndices));
+        cmd.BufferBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_VERTEX_INPUT_BIT,
+                          VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT, *m_vertexBuffer, 0, VK_WHOLE_SIZE);
+        cmd.BufferBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
+                          VK_PIPELINE_STAGE_VERTEX_INPUT_BIT, VK_ACCESS_INDEX_READ_BIT, *m_indexBuffer, 0, VK_WHOLE_SIZE);
     }
 
     BufferHandle          m_vertexStaging;

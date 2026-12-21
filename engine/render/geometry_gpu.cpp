@@ -184,16 +184,16 @@ bool RenderSystem::UploadBatch(std::span<const GeometryCreateInfo> infos, std::v
         return false;
     offset    = 0;
     auto copy = [&](const rhi::Buffer& buffer, VkAccessFlags access) {
-        if(!cmd->CopyBuffer(*staging, buffer, offset, 0, buffer.GetSize()))
-            return false;
+        cmd->CopyBuffer(*staging, buffer, offset, 0, buffer.GetSize());
         offset += buffer.GetSize();
-        return cmd->BufferBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
-                                  VK_PIPELINE_STAGE_VERTEX_INPUT_BIT, access, buffer, 0, VK_WHOLE_SIZE);
+        cmd->BufferBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
+                           VK_PIPELINE_STAGE_VERTEX_INPUT_BIT, access, buffer, 0, VK_WHOLE_SIZE);
     };
     for(const auto& geometry : batch)
-        if(!copy(geometry->GetVertexBuffer(), VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT)
-           || !copy(geometry->GetIndexBuffer(), VK_ACCESS_INDEX_READ_BIT))
-            return false;
+    {
+        copy(geometry->GetVertexBuffer(), VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT);
+        copy(geometry->GetIndexBuffer(), VK_ACCESS_INDEX_READ_BIT);
+    }
 
     rhi::FenceHandle done;
     if(!m_device->Submit(cmd, &done) || !done || !done->WaitFence())

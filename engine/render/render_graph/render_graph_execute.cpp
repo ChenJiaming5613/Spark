@@ -54,13 +54,14 @@ bool RenderGraph::Record(Frame& frame, const rhi::ImageView& output, rhi::Comman
         if(prev.layout == sampled.layout && next.layout == sampled.layout)
             return true;
         const auto& image = *frame.images[index];
-        if(!cmd.ImageBarrier(image, {.srcStageMask     = prev.stages,
-                                     .srcAccessMask    = prev.access,
-                                     .dstStageMask     = next.stages,
-                                     .dstAccessMask    = next.access,
-                                     .oldLayout        = prev.layout,
-                                     .newLayout        = next.layout,
-                                     .subresourceRange = {image.GetView().GetAspectMask(), 0, 1, 0, 1}}))
+        cmd.ImageBarrier(image, {.srcStageMask     = prev.stages,
+                                 .srcAccessMask    = prev.access,
+                                 .dstStageMask     = next.stages,
+                                 .dstAccessMask    = next.access,
+                                 .oldLayout        = prev.layout,
+                                 .newLayout        = next.layout,
+                                 .subresourceRange = {image.GetView().GetAspectMask(), 0, 1, 0, 1}});
+        if(cmd.HasError())
         {
             SPARK_LOG_ERROR("Barrier failed for graph texture {}.", index);
             return false;
@@ -132,7 +133,7 @@ bool RenderGraph::Record(Frame& frame, const rhi::ImageView& output, rhi::Comman
         for(auto* node : pass.nodes)
         {
             RenderGraphContext context(*m_device, cmd, info, *node);
-            if(!node->m_implementation->Execute(context) || !cmd.IsRenderPassOpen() || m_invalid)
+            if(!node->m_implementation->Execute(context) || cmd.HasError() || !cmd.IsRenderPassOpen() || m_invalid)
             {
                 SPARK_LOG_ERROR("Pass execution failed in '{}'.", node->m_name);
                 return false;

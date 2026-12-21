@@ -96,12 +96,14 @@ private:
         if(!m_geometry || !m_staging || !m_staging->WriteHostData(0, std::as_bytes(std::span{&kCube, 1})))
             return false;
 
-        auto             cmd = device.AllocateCommandBuffer();
+        auto cmd = device.AllocateCommandBuffer();
+        if(!cmd)
+            return false;
+        cmd->CopyBuffer(*m_staging, *m_geometry, 0, 0, sizeof(Mesh));
+        cmd->BufferBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_VERTEX_INPUT_BIT,
+                           VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT | VK_ACCESS_INDEX_READ_BIT, *m_geometry, 0, sizeof(Mesh));
         rhi::FenceHandle done;
-        if(!cmd || !cmd->CopyBuffer(*m_staging, *m_geometry, 0, 0, sizeof(Mesh))
-           || !cmd->BufferBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_VERTEX_INPUT_BIT,
-                                  VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT | VK_ACCESS_INDEX_READ_BIT, *m_geometry, 0, sizeof(Mesh))
-           || !device.Submit(cmd, &done) || !done || !done->WaitFence())
+        if(!device.Submit(cmd, &done) || !done || !done->WaitFence())
             return false;
         m_staging.Reset();
         return true;
@@ -147,13 +149,14 @@ private:
         auto cmd = device.AllocateCommandBuffer();
         if(!cmd || !cmd->BeginRenderPass(pass))
             return false;
-        const bool recorded = cmd->BindGraphicsPipeline(*pipeline) && cmd->SetViewportAndScissor(pass.renderArea)
-                              && cmd->BindVertexBuffer(0, *m_geometry, offsetof(Mesh, vertices))
-                              && cmd->BindIndexBuffer(*m_geometry, offsetof(Mesh, indices), VK_INDEX_TYPE_UINT16)
-                              && cmd->PushConstants(VK_SHADER_STAGE_VERTEX_BIT, 0, std::as_bytes(std::span{&mvp, 1}))
-                              && cmd->DrawIndexed(static_cast<uint32_t>(kCube.indices.size()));
+        cmd->BindGraphicsPipeline(*pipeline);
+        cmd->SetViewportAndScissor(pass.renderArea);
+        cmd->BindVertexBuffer(0, *m_geometry, offsetof(Mesh, vertices));
+        cmd->BindIndexBuffer(*m_geometry, offsetof(Mesh, indices), VK_INDEX_TYPE_UINT16);
+        cmd->PushConstants(VK_SHADER_STAGE_VERTEX_BIT, 0, std::as_bytes(std::span{&mvp, 1}));
+        cmd->DrawIndexed(static_cast<uint32_t>(kCube.indices.size()));
         cmd->EndRenderPass();
-        return recorded && device.Submit(cmd);
+        return device.Submit(cmd);
     }
 
     rhi::BufferHandle          m_geometry, m_staging;

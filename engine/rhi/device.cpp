@@ -893,7 +893,8 @@ bool Device::BeginOffscreenFrame()
             .newLayout        = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
             .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1},
         };
-        if(!cmd->ImageBarrier(*image, barrier) || !Submit(cmd))
+        cmd->ImageBarrier(*image, barrier);
+        if(!Submit(cmd))
             return false;
 
         m_offscreenBackbufferInitialized[index] = true;
@@ -946,8 +947,7 @@ bool Device::EndOffscreenFrame(CapturedFrame* capture)
         .newLayout        = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
         .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1},
     };
-    if(!cmd->ImageBarrier(image, toTransfer))
-        return false;
+    cmd->ImageBarrier(image, toTransfer);
 
     const VkBufferImageCopy region{
         .bufferOffset      = 0,
@@ -957,8 +957,7 @@ bool Device::EndOffscreenFrame(CapturedFrame* capture)
         .imageOffset       = {0, 0, 0},
         .imageExtent       = {extent.width, extent.height, 1},
     };
-    if(!cmd->CopyImageToBuffer(image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, *readback, region))
-        return false;
+    cmd->CopyImageToBuffer(image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, *readback, region);
 
     // BeginOffscreenFrame reuses initialized slots in color attachment layout.
     const ImageBarrierInfo toColor{
@@ -970,8 +969,7 @@ bool Device::EndOffscreenFrame(CapturedFrame* capture)
         .newLayout        = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
         .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1},
     };
-    if(!cmd->ImageBarrier(image, toColor))
-        return false;
+    cmd->ImageBarrier(image, toColor);
 
     FenceHandle done;
     if(!Submit(cmd, &done) || !done || !done->WaitFence())

@@ -47,22 +47,22 @@ public:
     bool BeginRenderPass(const RenderPassInfo& renderPassInfo, VkSubpassContents subPassContents = VK_SUBPASS_CONTENTS_INLINE);
     void EndRenderPass();
 
-    bool BindGraphicsPipeline(const GraphicsPipeline& pipeline);
-    bool BindDescriptorSet(uint32_t set, const DescriptorSet& descriptorSet);
-    bool BindDescriptorSet(uint32_t set, const DescriptorSet& descriptorSet, std::span<const uint32_t> dynamicOffsets);
-    bool BindVertexBuffer(uint32_t binding, const Buffer& buffer, VkDeviceSize offset);
-    bool BindVertexBuffers(uint32_t firstBinding, std::span<const Buffer* const> buffers, std::span<const VkDeviceSize> offsets);
-    bool BindIndexBuffer(const Buffer& buffer, VkDeviceSize offset, VkIndexType indexType);
+    void BindGraphicsPipeline(const GraphicsPipeline& pipeline);
+    void BindDescriptorSet(uint32_t set, const DescriptorSet& descriptorSet);
+    void BindDescriptorSet(uint32_t set, const DescriptorSet& descriptorSet, std::span<const uint32_t> dynamicOffsets);
+    void BindVertexBuffer(uint32_t binding, const Buffer& buffer, VkDeviceSize offset);
+    void BindVertexBuffers(uint32_t firstBinding, std::span<const Buffer* const> buffers, std::span<const VkDeviceSize> offsets);
+    void BindIndexBuffer(const Buffer& buffer, VkDeviceSize offset, VkIndexType indexType);
 
-    bool SetViewportAndScissor(VkRect2D area);
+    void SetViewportAndScissor(VkRect2D area);
 
-    [[nodiscard]] bool PushConstants(VkShaderStageFlags stages, uint32_t offset, std::span<const std::byte> data);
+    void PushConstants(VkShaderStageFlags stages, uint32_t offset, std::span<const std::byte> data);
 
-    bool Draw(uint32_t vertexCount, uint32_t instanceCount = 1, uint32_t firstVertex = 0, uint32_t firstInstance = 0);
-    bool DrawIndexed(uint32_t indexCount, uint32_t instanceCount = 1, uint32_t firstIndex = 0, int32_t vertexOffset = 0, uint32_t firstInstance = 0);
+    void Draw(uint32_t vertexCount, uint32_t instanceCount = 1, uint32_t firstVertex = 0, uint32_t firstInstance = 0);
+    void DrawIndexed(uint32_t indexCount, uint32_t instanceCount = 1, uint32_t firstIndex = 0, int32_t vertexOffset = 0, uint32_t firstInstance = 0);
 
-    bool CopyBuffer(const Buffer& src, const Buffer& dst, VkDeviceSize srcOffset, VkDeviceSize dstOffset, VkDeviceSize size);
-    bool BufferBarrier(VkPipelineStageFlags srcStageMask,
+    void CopyBuffer(const Buffer& src, const Buffer& dst, VkDeviceSize srcOffset, VkDeviceSize dstOffset, VkDeviceSize size);
+    void BufferBarrier(VkPipelineStageFlags srcStageMask,
                        VkAccessFlags        srcAccessMask,
                        VkPipelineStageFlags dstStageMask,
                        VkAccessFlags        dstAccessMask,
@@ -70,21 +70,17 @@ public:
                        VkDeviceSize         offset,
                        VkDeviceSize         size);
 
-    [[nodiscard]] bool ImageBarrier(const Image& image, const ImageBarrierInfo& info);
-    [[nodiscard]] bool CopyBufferToImage(const Buffer& src, const Image& dst, VkImageLayout dstLayout, const VkBufferImageCopy& region);
-    [[nodiscard]] bool CopyImageToBuffer(const Image& src, VkImageLayout srcLayout, const Buffer& dst, const VkBufferImageCopy& region);
-    [[nodiscard]] bool BlitImage(const Image&       src,
-                                 VkImageLayout      srcLayout,
-                                 const Image&       dst,
-                                 VkImageLayout      dstLayout,
-                                 const VkImageBlit& region,
-                                 VkFilter           filter);
+    void ImageBarrier(const Image& image, const ImageBarrierInfo& info);
+    void CopyBufferToImage(const Buffer& src, const Image& dst, VkImageLayout dstLayout, const VkBufferImageCopy& region);
+    void CopyImageToBuffer(const Image& src, VkImageLayout srcLayout, const Buffer& dst, const VkBufferImageCopy& region);
+    void BlitImage(const Image& src, VkImageLayout srcLayout, const Image& dst, VkImageLayout dstLayout, const VkImageBlit& region, VkFilter filter);
     // Precondition: outside a render pass; mip 0 is in baseLevelLayout, mips 1..N-1 are UNDEFINED.
     // Postcondition: all mip levels (0..N-1) are in VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL.
-    [[nodiscard]] bool GenerateMipmaps(const Image& image, VkImageLayout baseLevelLayout, VkPipelineStageFlags srcStageMask, VkAccessFlags srcAccessMask);
+    void GenerateMipmaps(const Image& image, VkImageLayout baseLevelLayout, VkPipelineStageFlags srcStageMask, VkAccessFlags srcAccessMask);
 
     Device*                GetDevice() const { return m_device; }
     uint64_t               GetFrameId() const { return m_frameId; }
+    bool                   HasError() const { return m_hasError; }
     bool                   IsRenderPassOpen() const { return m_renderPassOpen; }
     VkPipelineStageFlags   GetSwapchainStageFlags() const { return m_swapchainStageFlags; }
     const VkCommandBuffer& GetCommandBuffer() const { return m_cmd; }

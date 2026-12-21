@@ -119,19 +119,25 @@ protected:
             m_geometry->GetAttributeOffset(render::VertexAttribute::Position),
             m_geometry->GetAttributeOffset(render::VertexAttribute::Color),
         };
-        bool recorded = cmd->BindGraphicsPipeline(*pipeline) && cmd->SetViewportAndScissor(pass.renderArea)
-                        && cmd->BindDescriptorSet(0, *frame.set) && cmd->BindVertexBuffers(0, vertexBuffers, vertexOffsets)
-                        && cmd->BindIndexBuffer(m_geometry->GetIndexBuffer(), 0, m_geometry->GetIndexType());
+        cmd->BindGraphicsPipeline(*pipeline);
+        cmd->SetViewportAndScissor(pass.renderArea);
+        cmd->BindDescriptorSet(0, *frame.set);
+        cmd->BindVertexBuffers(0, vertexBuffers, vertexOffsets);
+        cmd->BindIndexBuffer(m_geometry->GetIndexBuffer(), 0, m_geometry->GetIndexType());
         for(auto entity : m_cubes)
         {
             const auto& matrix = entity.get<scene::WorldTransformComponent>().matrix;
             const auto* mesh   = m_scene.GetResourceStorage().GetMesh(entity.get<scene::StaticMeshComponent>().mesh);
-            recorded = recorded && mesh
-                       && cmd->PushConstants(VK_SHADER_STAGE_VERTEX_BIT, 0, std::as_bytes(std::span{&matrix, 1}))
-                       && cmd->DrawIndexed(mesh->indexCount, 1, mesh->firstIndex, mesh->vertexOffset, 0);
+            if(!mesh)
+            {
+                cmd->EndRenderPass();
+                return false;
+            }
+            cmd->PushConstants(VK_SHADER_STAGE_VERTEX_BIT, 0, std::as_bytes(std::span{&matrix, 1}));
+            cmd->DrawIndexed(mesh->indexCount, 1, mesh->firstIndex, mesh->vertexOffset, 0);
         }
         cmd->EndRenderPass();
-        return recorded && device.Submit(cmd);
+        return device.Submit(cmd);
     }
 
 private:

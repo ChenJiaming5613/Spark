@@ -122,12 +122,12 @@ bool ForwardLitPass::Execute(RenderGraphContext& context)
                 .pipelineLayout   = m_system.m_pipelineLayout,
             };
             auto pipeline = m_system.m_device->RequestGraphicsPipeline(pass, pipelineDesc);
-            if(!pipeline || !cmd.BindGraphicsPipeline(*pipeline))
+            if(!pipeline)
                 return true;
+            cmd.BindGraphicsPipeline(*pipeline);
             if(!viewportConfigured)
             {
-                if(!cmd.SetViewportAndScissor(pass.renderArea))
-                    return true;
+                cmd.SetViewportAndScissor(pass.renderArea);
                 viewportConfigured = true;
             }
             boundAttributeMask = attributeMask;
@@ -149,15 +149,14 @@ bool ForwardLitPass::Execute(RenderGraphContext& context)
                 vertexOffsets[i] = kDummyOffsets[i];
             }
         }
-        if(!cmd.BindVertexBuffers(0, vertexBuffers, vertexOffsets)
-           || !cmd.BindIndexBuffer(geometry.GetIndexBuffer(), 0, geometry.GetIndexType())
-           || !cmd.PushConstants(VK_SHADER_STAGE_VERTEX_BIT, 0, std::as_bytes(std::span{&world.matrix, 1})))
-            return true;
+        cmd.BindVertexBuffers(0, vertexBuffers, vertexOffsets);
+        cmd.BindIndexBuffer(geometry.GetIndexBuffer(), 0, geometry.GetIndexType());
+        cmd.PushConstants(VK_SHADER_STAGE_VERTEX_BIT, 0, std::as_bytes(std::span{&world.matrix, 1}));
         const auto& binding = material.IsValid() ? sceneData->m_materials[material.index] : sceneData->m_materials.back();
-        if(!cmd.BindDescriptorSet(0, *sceneData->m_viewSets[slot], std::span{&binding.dynamicOffset, 1})
-           || !cmd.BindDescriptorSet(1, *binding.textureSet))
-            return true;
-        return !cmd.DrawIndexed(mesh.indexCount, 1, mesh.firstIndex, mesh.vertexOffset, 0);
+        cmd.BindDescriptorSet(0, *sceneData->m_viewSets[slot], std::span{&binding.dynamicOffset, 1});
+        cmd.BindDescriptorSet(1, *binding.textureSet);
+        cmd.DrawIndexed(mesh.indexCount, 1, mesh.firstIndex, mesh.vertexOffset, 0);
+        return cmd.HasError();
     });
     return !failed;
 }

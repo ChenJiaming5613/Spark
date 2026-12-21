@@ -85,6 +85,8 @@ bool CommandBuffer::End()
 
 bool CommandBuffer::BeginRenderPass(const RenderPassInfo& renderPassInfo, VkSubpassContents subPassContents)
 {
+    if(m_hasError)
+        return false;
     ResetPassState();
     if(m_device == nullptr || !m_recording || m_renderPassOpen || m_frameId != m_device->GetFrameId())
     {
@@ -242,13 +244,16 @@ void CommandBuffer::EndRenderPass()
     ResetPassState();
 }
 
-bool CommandBuffer::BindGraphicsPipeline(const GraphicsPipeline& pipeline)
+void CommandBuffer::BindGraphicsPipeline(const GraphicsPipeline& pipeline)
 {
+    if(m_hasError)
+        return;
     if(!m_recording || !m_renderPassOpen || pipeline.GetDevice() != m_device || pipeline.GetPipeline() == VK_NULL_HANDLE
        || pipeline.GetColorAttachmentFormat() != m_colorAttachmentFormat || pipeline.GetDepthAttachmentFormat() != m_depthAttachmentFormat)
     {
         SPARK_LOG_ERROR("Cannot bind graphics pipeline in the current render pass state.");
-        return Fail();
+        Fail();
+        return;
     }
 
     const auto* oldLayout = m_boundGraphicsPipeline != nullptr ? m_boundGraphicsPipeline->GetPipelineLayout() : nullptr;
@@ -258,20 +263,22 @@ bool CommandBuffer::BindGraphicsPipeline(const GraphicsPipeline& pipeline)
 
     vkCmdBindPipeline(m_cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline.GetPipeline());
     m_boundGraphicsPipeline = &pipeline;
-    return true;
 }
 
-bool CommandBuffer::BindDescriptorSet(uint32_t set, const DescriptorSet& descriptorSet)
+void CommandBuffer::BindDescriptorSet(uint32_t set, const DescriptorSet& descriptorSet)
 {
-    return BindDescriptorSet(set, descriptorSet, {});
+    BindDescriptorSet(set, descriptorSet, {});
 }
 
-bool CommandBuffer::BindDescriptorSet(uint32_t set, const DescriptorSet& descriptorSet, std::span<const uint32_t> dynamicOffsets)
+void CommandBuffer::BindDescriptorSet(uint32_t set, const DescriptorSet& descriptorSet, std::span<const uint32_t> dynamicOffsets)
 {
+    if(m_hasError)
+        return;
     if(!m_recording || !m_renderPassOpen || m_boundGraphicsPipeline == nullptr || set >= m_boundSets.size())
     {
         SPARK_LOG_ERROR("Cannot bind descriptor set {} in the current command buffer state.", set);
-        return Fail();
+        Fail();
+        return;
     }
 
     const PipelineLayout*      layout         = m_boundGraphicsPipeline->GetPipelineLayout();
@@ -280,7 +287,8 @@ bool CommandBuffer::BindDescriptorSet(uint32_t set, const DescriptorSet& descrip
        || descriptorSet.GetLayout() != requiredLayout)
     {
         SPARK_LOG_ERROR("Descriptor set {} is absent or incompatible with the bound pipeline.", set);
-        return Fail();
+        Fail();
+        return;
     }
 
     for(const VkDescriptorSetLayoutBinding& binding : requiredLayout->GetBindings())
@@ -288,14 +296,16 @@ bool CommandBuffer::BindDescriptorSet(uint32_t set, const DescriptorSet& descrip
         if(!descriptorSet.HasWrittenBinding(binding.binding))
         {
             SPARK_LOG_ERROR("Descriptor set {}, binding {} has unwritten elements.", set, binding.binding);
-            return Fail();
+            Fail();
+            return;
         }
     }
 
     if(!descriptorSet.ValidateDynamicOffsets(dynamicOffsets))
     {
         SPARK_LOG_ERROR("Invalid dynamic buffer offsets for descriptor set {}.", set);
-        return Fail();
+        Fail();
+        return;
     }
 
     const VkDescriptorSet nativeSet = descriptorSet.GetSet();
@@ -303,21 +313,23 @@ bool CommandBuffer::BindDescriptorSet(uint32_t set, const DescriptorSet& descrip
                             static_cast<uint32_t>(dynamicOffsets.size()), dynamicOffsets.data());
     descriptorSet.MarkFrozen();
     m_boundSets[set] = &descriptorSet;
-    return true;
 }
 
-bool CommandBuffer::BindVertexBuffer(uint32_t binding, const Buffer& buffer, VkDeviceSize offset)
+void CommandBuffer::BindVertexBuffer(uint32_t binding, const Buffer& buffer, VkDeviceSize offset)
 {
     const Buffer* ptr = &buffer;
-    return BindVertexBuffers(binding, std::span{&ptr, 1}, std::span{&offset, 1});
+    BindVertexBuffers(binding, std::span{&ptr, 1}, std::span{&offset, 1});
 }
 
-bool CommandBuffer::BindVertexBuffers(uint32_t firstBinding, std::span<const Buffer* const> buffers, std::span<const VkDeviceSize> offsets)
+void CommandBuffer::BindVertexBuffers(uint32_t firstBinding, std::span<const Buffer* const> buffers, std::span<const VkDeviceSize> offsets)
 {
+    if(m_hasError)
+        return;
     if(!m_recording || !m_renderPassOpen || buffers.empty() || buffers.size() != offsets.size())
     {
         SPARK_LOG_ERROR("Cannot bind vertex buffers in the current command buffer state.");
-        return Fail();
+        Fail();
+        return;
     }
 
     std::vector<VkBuffer> vkBuffers;
@@ -329,35 +341,40 @@ bool CommandBuffer::BindVertexBuffers(uint32_t firstBinding, std::span<const Buf
            || (buffer->GetUsage() & VK_BUFFER_USAGE_VERTEX_BUFFER_BIT) == 0 || offsets[i] > buffer->GetSize())
         {
             SPARK_LOG_ERROR("Cannot bind vertex buffer {} in the current command buffer state.", firstBinding + i);
-            return Fail();
+            Fail();
+            return;
         }
         vkBuffers.push_back(buffer->GetBuffer());
     }
 
     vkCmdBindVertexBuffers(m_cmd, firstBinding, static_cast<uint32_t>(vkBuffers.size()), vkBuffers.data(), offsets.data());
-    return true;
 }
 
-bool CommandBuffer::BindIndexBuffer(const Buffer& buffer, VkDeviceSize offset, VkIndexType indexType)
+void CommandBuffer::BindIndexBuffer(const Buffer& buffer, VkDeviceSize offset, VkIndexType indexType)
 {
+    if(m_hasError)
+        return;
     if(!m_recording || !m_renderPassOpen || !buffer.IsValid() || buffer.GetDevice() != m_device
        || (buffer.GetUsage() & VK_BUFFER_USAGE_INDEX_BUFFER_BIT) == 0 || offset > buffer.GetSize()
        || (indexType != VK_INDEX_TYPE_UINT16 && indexType != VK_INDEX_TYPE_UINT32))
     {
         SPARK_LOG_ERROR("Cannot bind index buffer in the current command buffer state.");
-        return Fail();
+        Fail();
+        return;
     }
 
     vkCmdBindIndexBuffer(m_cmd, buffer.GetBuffer(), offset, indexType);
-    return true;
 }
 
-bool CommandBuffer::SetViewportAndScissor(VkRect2D area)
+void CommandBuffer::SetViewportAndScissor(VkRect2D area)
 {
+    if(m_hasError)
+        return;
     if(!m_recording || !m_renderPassOpen || m_boundGraphicsPipeline == nullptr)
     {
         SPARK_LOG_ERROR("Cannot set viewport and scissor without a bound graphics pipeline.");
-        return Fail();
+        Fail();
+        return;
     }
     if(area.extent.width == 0 || area.extent.height == 0 || area.offset.x < 0 || area.offset.y < 0
        || area.offset.x < m_renderArea.offset.x || area.offset.y < m_renderArea.offset.y
@@ -367,7 +384,8 @@ bool CommandBuffer::SetViewportAndScissor(VkRect2D area)
               > static_cast<uint64_t>(m_renderArea.offset.y) + m_renderArea.extent.height)
     {
         SPARK_LOG_ERROR("Viewport/scissor rectangle is outside the current render area.");
-        return Fail();
+        Fail();
+        return;
     }
 
     const VkViewport viewport{
@@ -381,18 +399,20 @@ bool CommandBuffer::SetViewportAndScissor(VkRect2D area)
     vkCmdSetViewport(m_cmd, 0, 1, &viewport);
     vkCmdSetScissor(m_cmd, 0, 1, &area);
     m_viewportScissorConfigured = true;
-    return true;
 }
 
-bool CommandBuffer::PushConstants(VkShaderStageFlags stages, uint32_t offset, std::span<const std::byte> data)
+void CommandBuffer::PushConstants(VkShaderStageFlags stages, uint32_t offset, std::span<const std::byte> data)
 {
+    if(m_hasError)
+        return;
     const PipelineLayout* layout = m_boundGraphicsPipeline != nullptr ? m_boundGraphicsPipeline->GetPipelineLayout() : nullptr;
     if(!m_recording || !m_renderPassOpen || layout == nullptr || !layout->IsValid() || layout->GetDevice() != m_device
        || stages == 0 || data.empty() || data.size() > std::numeric_limits<uint32_t>::max() || (offset % 4U) != 0
        || (data.size() % 4U) != 0)
     {
         SPARK_LOG_ERROR("Invalid push constants command state or data.");
-        return Fail();
+        Fail();
+        return;
     }
 
     const uint32_t     size      = static_cast<uint32_t>(data.size());
@@ -418,7 +438,8 @@ bool CommandBuffer::PushConstants(VkShaderStageFlags stages, uint32_t offset, st
         if(!covered)
         {
             SPARK_LOG_ERROR("Push constant update is not authorized for one of the requested stages.");
-            return Fail();
+            Fail();
+            return;
         }
     }
 
@@ -429,57 +450,78 @@ bool CommandBuffer::PushConstants(VkShaderStageFlags stages, uint32_t offset, st
         if(intersects && (range.stageFlags & ~stages) != 0)
         {
             SPARK_LOG_ERROR("Push constant update covers only part of a layout range's stages.");
-            return Fail();
+            Fail();
+            return;
         }
     }
 
     vkCmdPushConstants(m_cmd, layout->GetLayout(), stages, offset, size, data.data());
-    return true;
 }
 
-bool CommandBuffer::Draw(uint32_t vertexCount, uint32_t instanceCount, uint32_t firstVertex, uint32_t firstInstance)
+void CommandBuffer::Draw(uint32_t vertexCount, uint32_t instanceCount, uint32_t firstVertex, uint32_t firstInstance)
 {
+    if(m_hasError)
+        return;
     if(!m_recording || !m_renderPassOpen || m_boundGraphicsPipeline == nullptr)
     {
         SPARK_LOG_ERROR("Cannot draw without a bound pipeline.");
-        return Fail();
+        Fail();
+        return;
     }
     if(!ValidateResourceBindings())
-        return Fail();
+    {
+        Fail();
+        return;
+    }
 
-    if(!m_viewportScissorConfigured && !SetViewportAndScissor(m_renderArea))
-        return Fail();
+    if(!m_viewportScissorConfigured)
+    {
+        SetViewportAndScissor(m_renderArea);
+        if(m_hasError)
+            return;
+    }
 
     vkCmdDraw(m_cmd, vertexCount, instanceCount, firstVertex, firstInstance);
-    return true;
 }
 
-bool CommandBuffer::DrawIndexed(uint32_t indexCount, uint32_t instanceCount, uint32_t firstIndex, int32_t vertexOffset, uint32_t firstInstance)
+void CommandBuffer::DrawIndexed(uint32_t indexCount, uint32_t instanceCount, uint32_t firstIndex, int32_t vertexOffset, uint32_t firstInstance)
 {
+    if(m_hasError)
+        return;
     if(!m_recording || !m_renderPassOpen || m_boundGraphicsPipeline == nullptr)
     {
         SPARK_LOG_ERROR("Cannot draw indexed without a bound pipeline.");
-        return Fail();
+        Fail();
+        return;
     }
     if(!ValidateResourceBindings())
-        return Fail();
+    {
+        Fail();
+        return;
+    }
 
-    if(!m_viewportScissorConfigured && !SetViewportAndScissor(m_renderArea))
-        return Fail();
+    if(!m_viewportScissorConfigured)
+    {
+        SetViewportAndScissor(m_renderArea);
+        if(m_hasError)
+            return;
+    }
 
     vkCmdDrawIndexed(m_cmd, indexCount, instanceCount, firstIndex, vertexOffset, firstInstance);
-    return true;
 }
 
-bool CommandBuffer::CopyBuffer(const Buffer& src, const Buffer& dst, VkDeviceSize srcOffset, VkDeviceSize dstOffset, VkDeviceSize size)
+void CommandBuffer::CopyBuffer(const Buffer& src, const Buffer& dst, VkDeviceSize srcOffset, VkDeviceSize dstOffset, VkDeviceSize size)
 {
+    if(m_hasError)
+        return;
     if(!m_recording || m_renderPassOpen || !src.IsValid() || !dst.IsValid() || src.GetDevice() != m_device
        || dst.GetDevice() != m_device || (src.GetUsage() & VK_BUFFER_USAGE_TRANSFER_SRC_BIT) == 0
        || (dst.GetUsage() & VK_BUFFER_USAGE_TRANSFER_DST_BIT) == 0 || size == 0 || srcOffset > src.GetSize()
        || size > src.GetSize() - srcOffset || dstOffset > dst.GetSize() || size > dst.GetSize() - dstOffset)
     {
         SPARK_LOG_ERROR("Invalid buffer copy request.");
-        return Fail();
+        Fail();
+        return;
     }
 
     const VkBufferCopy copy{
@@ -488,10 +530,9 @@ bool CommandBuffer::CopyBuffer(const Buffer& src, const Buffer& dst, VkDeviceSiz
         .size      = size,
     };
     vkCmdCopyBuffer(m_cmd, src.GetBuffer(), dst.GetBuffer(), 1, &copy);
-    return true;
 }
 
-bool CommandBuffer::BufferBarrier(VkPipelineStageFlags srcStageMask,
+void CommandBuffer::BufferBarrier(VkPipelineStageFlags srcStageMask,
                                   VkAccessFlags        srcAccessMask,
                                   VkPipelineStageFlags dstStageMask,
                                   VkAccessFlags        dstAccessMask,
@@ -499,12 +540,15 @@ bool CommandBuffer::BufferBarrier(VkPipelineStageFlags srcStageMask,
                                   VkDeviceSize         offset,
                                   VkDeviceSize         size)
 {
+    if(m_hasError)
+        return;
     const VkDeviceSize rangeSize = size == VK_WHOLE_SIZE ? buffer.GetSize() - offset : size;
     if(!m_recording || !buffer.IsValid() || buffer.GetDevice() != m_device || rangeSize == 0
        || offset > buffer.GetSize() || rangeSize > buffer.GetSize() - offset)
     {
         SPARK_LOG_ERROR("Invalid buffer barrier request.");
-        return Fail();
+        Fail();
+        return;
     }
 
     const VkBufferMemoryBarrier barrier{
@@ -518,7 +562,6 @@ bool CommandBuffer::BufferBarrier(VkPipelineStageFlags srcStageMask,
         .size                = size,
     };
     vkCmdPipelineBarrier(m_cmd, srcStageMask, dstStageMask, 0, 0, nullptr, 1, &barrier, 0, nullptr);
-    return true;
 }
 
 bool CommandBuffer::ValidateResourceBindings()
@@ -538,8 +581,10 @@ bool CommandBuffer::ValidateResourceBindings()
     return true;
 }
 
-bool CommandBuffer::ImageBarrier(const Image& image, const ImageBarrierInfo& info)
+void CommandBuffer::ImageBarrier(const Image& image, const ImageBarrierInfo& info)
 {
+    if(m_hasError)
+        return;
     const auto usageAllowsLayout = [](VkImageUsageFlags usage, VkImageLayout layout) {
         switch(layout)
         {
@@ -574,7 +619,8 @@ bool CommandBuffer::ImageBarrier(const Image& image, const ImageBarrierInfo& inf
        || !usageAllowsLayout(image.GetUsage(), info.oldLayout) || !usageAllowsLayout(image.GetUsage(), info.newLayout))
     {
         SPARK_LOG_ERROR("Invalid image barrier request.");
-        return Fail();
+        Fail();
+        return;
     }
 
     const VkImageMemoryBarrier barrier{
@@ -589,11 +635,12 @@ bool CommandBuffer::ImageBarrier(const Image& image, const ImageBarrierInfo& inf
         .subresourceRange    = info.subresourceRange,
     };
     vkCmdPipelineBarrier(m_cmd, info.srcStageMask, info.dstStageMask, 0, 0, nullptr, 0, nullptr, 1, &barrier);
-    return true;
 }
 
-bool CommandBuffer::CopyBufferToImage(const Buffer& src, const Image& dst, VkImageLayout dstLayout, const VkBufferImageCopy& region)
+void CommandBuffer::CopyBufferToImage(const Buffer& src, const Image& dst, VkImageLayout dstLayout, const VkBufferImageCopy& region)
 {
+    if(m_hasError)
+        return;
     const VkFormat format = dst.GetFormat();
     if(!m_recording || m_renderPassOpen || !src.IsValid() || !dst.IsValid() || src.GetDevice() != m_device
        || dst.GetDevice() != m_device || (src.GetUsage() & VK_BUFFER_USAGE_TRANSFER_SRC_BIT) == 0
@@ -607,7 +654,8 @@ bool CommandBuffer::CopyBufferToImage(const Buffer& src, const Image& dst, VkIma
        || region.imageExtent.depth != 1)
     {
         SPARK_LOG_ERROR("Invalid buffer to image copy request.");
-        return Fail();
+        Fail();
+        return;
     }
 
     const VkExtent2D extent = dst.GetMipExtent(region.imageSubresource.mipLevel);
@@ -615,7 +663,8 @@ bool CommandBuffer::CopyBufferToImage(const Buffer& src, const Image& dst, VkIma
        || static_cast<uint64_t>(region.imageOffset.y) + region.imageExtent.height > extent.height)
     {
         SPARK_LOG_ERROR("Image copy region exceeds the image extent.");
-        return Fail();
+        Fail();
+        return;
     }
 
     const uint64_t rowBytes  = static_cast<uint64_t>(region.imageExtent.width) * 4U;
@@ -624,15 +673,17 @@ bool CommandBuffer::CopyBufferToImage(const Buffer& src, const Image& dst, VkIma
     if(copyBytes > available)
     {
         SPARK_LOG_ERROR("Image copy region exceeds the staging buffer range.");
-        return Fail();
+        Fail();
+        return;
     }
 
     vkCmdCopyBufferToImage(m_cmd, src.GetBuffer(), dst.GetImage(), dstLayout, 1, &region);
-    return true;
 }
 
-bool CommandBuffer::CopyImageToBuffer(const Image& src, VkImageLayout srcLayout, const Buffer& dst, const VkBufferImageCopy& region)
+void CommandBuffer::CopyImageToBuffer(const Image& src, VkImageLayout srcLayout, const Buffer& dst, const VkBufferImageCopy& region)
 {
+    if(m_hasError)
+        return;
     const VkFormat format          = src.GetFormat();
     const bool     supportedFormat = format == VK_FORMAT_R8G8B8A8_UNORM || format == VK_FORMAT_B8G8R8A8_UNORM
                                      || format == VK_FORMAT_R8G8B8A8_SRGB || format == VK_FORMAT_B8G8R8A8_SRGB;
@@ -647,7 +698,8 @@ bool CommandBuffer::CopyImageToBuffer(const Image& src, VkImageLayout srcLayout,
        || region.imageExtent.depth != 1)
     {
         SPARK_LOG_ERROR("Invalid image to buffer copy request.");
-        return Fail();
+        Fail();
+        return;
     }
 
     const VkExtent2D extent = src.GetMipExtent(region.imageSubresource.mipLevel);
@@ -655,7 +707,8 @@ bool CommandBuffer::CopyImageToBuffer(const Image& src, VkImageLayout srcLayout,
        || static_cast<uint64_t>(region.imageOffset.y) + region.imageExtent.height > extent.height)
     {
         SPARK_LOG_ERROR("Image copy region exceeds the source image extent.");
-        return Fail();
+        Fail();
+        return;
     }
 
     const uint64_t rowBytes  = static_cast<uint64_t>(region.imageExtent.width) * 4U;
@@ -664,15 +717,17 @@ bool CommandBuffer::CopyImageToBuffer(const Image& src, VkImageLayout srcLayout,
     if(copyBytes > available)
     {
         SPARK_LOG_ERROR("Image copy region exceeds the readback buffer range.");
-        return Fail();
+        Fail();
+        return;
     }
 
     vkCmdCopyImageToBuffer(m_cmd, src.GetImage(), srcLayout, dst.GetBuffer(), 1, &region);
-    return true;
 }
 
-bool CommandBuffer::BlitImage(const Image& src, VkImageLayout srcLayout, const Image& dst, VkImageLayout dstLayout, const VkImageBlit& region, VkFilter filter)
+void CommandBuffer::BlitImage(const Image& src, VkImageLayout srcLayout, const Image& dst, VkImageLayout dstLayout, const VkImageBlit& region, VkFilter filter)
 {
+    if(m_hasError)
+        return;
     const auto validBlitOffsets = [](const VkOffset3D(&offsets)[2], VkExtent2D extent) {
         const auto inRange = [](int32_t value, uint32_t limit) {
             return value >= 0 && static_cast<uint32_t>(value) <= limit;
@@ -696,22 +751,25 @@ bool CommandBuffer::BlitImage(const Image& src, VkImageLayout srcLayout, const I
        || !validBlitOffsets(region.dstOffsets, dst.GetMipExtent(region.dstSubresource.mipLevel)))
     {
         SPARK_LOG_ERROR("Invalid image blit request.");
-        return Fail();
+        Fail();
+        return;
     }
 
     if(filter == VK_FILTER_LINEAR
        && (!m_device->SupportsLinearBlit(src.GetFormat()) || !m_device->SupportsLinearBlit(dst.GetFormat())))
     {
         SPARK_LOG_ERROR("Linear blit is not supported for the requested image format.");
-        return Fail();
+        Fail();
+        return;
     }
 
     vkCmdBlitImage(m_cmd, src.GetImage(), srcLayout, dst.GetImage(), dstLayout, 1, &region, filter);
-    return true;
 }
 
-bool CommandBuffer::GenerateMipmaps(const Image& image, VkImageLayout baseLevelLayout, VkPipelineStageFlags srcStageMask, VkAccessFlags srcAccessMask)
+void CommandBuffer::GenerateMipmaps(const Image& image, VkImageLayout baseLevelLayout, VkPipelineStageFlags srcStageMask, VkAccessFlags srcAccessMask)
 {
+    if(m_hasError)
+        return;
     if(!m_recording || m_renderPassOpen || !image.IsValid() || image.GetDevice() != m_device || image.GetMipLevels() <= 1
        || (image.GetUsage() & (VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT))
               != (VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT)
@@ -719,27 +777,29 @@ bool CommandBuffer::GenerateMipmaps(const Image& image, VkImageLayout baseLevelL
        || baseLevelLayout == VK_IMAGE_LAYOUT_PREINITIALIZED || !m_device->SupportsLinearBlit(image.GetFormat()))
     {
         SPARK_LOG_ERROR("Invalid mipmap generation request.");
-        return Fail();
+        Fail();
+        return;
     }
 
     const VkImageAspectFlags aspect    = image.GetView().GetAspectMask();
     const uint32_t           mipLevels = image.GetMipLevels();
 
-    if(!ImageBarrier(image, {.srcStageMask     = srcStageMask,
-                             .srcAccessMask    = srcAccessMask,
-                             .dstStageMask     = VK_PIPELINE_STAGE_TRANSFER_BIT,
-                             .dstAccessMask    = VK_ACCESS_TRANSFER_READ_BIT,
-                             .oldLayout        = baseLevelLayout,
-                             .newLayout        = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-                             .subresourceRange = {aspect, 0, 1, 0, 1}})
-       || !ImageBarrier(image, {.srcStageMask     = VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
-                                .srcAccessMask    = 0,
-                                .dstStageMask     = VK_PIPELINE_STAGE_TRANSFER_BIT,
-                                .dstAccessMask    = VK_ACCESS_TRANSFER_WRITE_BIT,
-                                .oldLayout        = VK_IMAGE_LAYOUT_UNDEFINED,
-                                .newLayout        = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                                .subresourceRange = {aspect, 1, mipLevels - 1, 0, 1}}))
-        return false;
+    ImageBarrier(image, {.srcStageMask     = srcStageMask,
+                         .srcAccessMask    = srcAccessMask,
+                         .dstStageMask     = VK_PIPELINE_STAGE_TRANSFER_BIT,
+                         .dstAccessMask    = VK_ACCESS_TRANSFER_READ_BIT,
+                         .oldLayout        = baseLevelLayout,
+                         .newLayout        = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                         .subresourceRange = {aspect, 0, 1, 0, 1}});
+    ImageBarrier(image, {.srcStageMask     = VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+                         .srcAccessMask    = 0,
+                         .dstStageMask     = VK_PIPELINE_STAGE_TRANSFER_BIT,
+                         .dstAccessMask    = VK_ACCESS_TRANSFER_WRITE_BIT,
+                         .oldLayout        = VK_IMAGE_LAYOUT_UNDEFINED,
+                         .newLayout        = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                         .subresourceRange = {aspect, 1, mipLevels - 1, 0, 1}});
+    if(m_hasError)
+        return;
 
     for(uint32_t level = 1; level < mipLevels; ++level)
     {
@@ -752,20 +812,17 @@ bool CommandBuffer::GenerateMipmaps(const Image& image, VkImageLayout baseLevelL
             .dstOffsets = {{0, 0, 0}, {static_cast<int32_t>(dstExtent.width), static_cast<int32_t>(dstExtent.height), 1}},
         };
 
-        if(!BlitImage(image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, blit, VK_FILTER_LINEAR))
-            return false;
-
-        if(!ImageBarrier(image, {.srcStageMask     = VK_PIPELINE_STAGE_TRANSFER_BIT,
-                                 .srcAccessMask    = VK_ACCESS_TRANSFER_WRITE_BIT,
-                                 .dstStageMask     = VK_PIPELINE_STAGE_TRANSFER_BIT,
-                                 .dstAccessMask    = VK_ACCESS_TRANSFER_READ_BIT,
-                                 .oldLayout        = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                                 .newLayout        = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-                                 .subresourceRange = {aspect, level, 1, 0, 1}}))
-            return false;
+        BlitImage(image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, blit, VK_FILTER_LINEAR);
+        ImageBarrier(image, {.srcStageMask     = VK_PIPELINE_STAGE_TRANSFER_BIT,
+                             .srcAccessMask    = VK_ACCESS_TRANSFER_WRITE_BIT,
+                             .dstStageMask     = VK_PIPELINE_STAGE_TRANSFER_BIT,
+                             .dstAccessMask    = VK_ACCESS_TRANSFER_READ_BIT,
+                             .oldLayout        = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                             .newLayout        = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                             .subresourceRange = {aspect, level, 1, 0, 1}});
+        if(m_hasError)
+            return;
     }
-
-    return true;
 }
 
 }  // namespace spark::rhi

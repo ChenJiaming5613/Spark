@@ -414,13 +414,14 @@ TEST_CASE("RHI render pass accepts a normal color attachment", "[rhi][resource]"
 
     auto cmd = device.AllocateCommandBuffer();
     REQUIRE(cmd);
-    REQUIRE(cmd->ImageBarrier(*image, {
-                                          .srcStageMask     = VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
-                                          .dstStageMask     = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
-                                          .dstAccessMask    = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
-                                          .newLayout        = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-                                          .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1},
-                                      }));
+    cmd->ImageBarrier(*image, {
+                                  .srcStageMask     = VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+                                  .dstStageMask     = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                                  .dstAccessMask    = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+                                  .newLayout        = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                                  .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1},
+                              });
+    REQUIRE_FALSE(cmd->HasError());
 
     RenderPassInfo pass{};
     pass.colorAttachmentCount     = 1;
@@ -687,9 +688,6 @@ TEST_CASE("RHI buffer to image copy validates regions", "[rhi][resource]")
     Device&       device = fixture.device;
     REQUIRE(device.NextFrameContext());
 
-    auto command = device.AllocateCommandBuffer();
-    REQUIRE(command);
-
     auto staging = device.CreateBuffer({
         .size       = 64 * 64 * 4,
         .usage      = VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
@@ -717,20 +715,27 @@ TEST_CASE("RHI buffer to image copy validates regions", "[rhi][resource]")
         .imageExtent = {64, 64, 1},
     };
 
-    CHECK_FALSE(command->CopyBufferToImage(*staging, *image, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, region));
+    const auto checkCopy = [&](const Image& target, VkImageLayout layout, const VkBufferImageCopy& copyRegion, bool expectedValid) {
+        auto command = device.AllocateCommandBuffer();
+        REQUIRE(command);
+        command->CopyBufferToImage(*staging, target, layout, copyRegion);
+        CHECK(command->HasError() == !expectedValid);
+        CHECK(command->End() == expectedValid);
+    };
+
+    checkCopy(*image, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, region, false);
     region.bufferOffset = 2;
-    CHECK_FALSE(command->CopyBufferToImage(*staging, *image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, region));
+    checkCopy(*image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, region, false);
     region.bufferOffset      = 0;
     region.imageExtent.width = 65;
-    CHECK_FALSE(command->CopyBufferToImage(*staging, *image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, region));
+    checkCopy(*image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, region, false);
 
     ImageCreateInfo srgbCreateInfo = imageCreateInfo;
     srgbCreateInfo.format          = VK_FORMAT_R8G8B8A8_SRGB;
     auto srgbImage                 = device.CreateImage(srgbCreateInfo);
     REQUIRE(srgbImage);
     region.imageExtent.width = 64;
-    CHECK(command->CopyBufferToImage(*staging, *srgbImage, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, region));
-    command->End();
+    checkCopy(*srgbImage, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, region, true);
 }
 
 TEST_CASE("RHI identical buffer descriptions create independent resources", "[rhi][resource]")
@@ -809,29 +814,29 @@ void UploadDescriptorTextures(Device& device, const Buffer& staging, std::span<c
     constexpr VkImageLayout           sampledLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
     for(size_t i = 0; i < textures.size(); ++i)
     {
-        REQUIRE(upload->ImageBarrier(*textures[i], {
-                                                       .srcStageMask     = VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
-                                                       .dstStageMask     = VK_PIPELINE_STAGE_TRANSFER_BIT,
-                                                       .dstAccessMask    = VK_ACCESS_TRANSFER_WRITE_BIT,
-                                                       .oldLayout        = VK_IMAGE_LAYOUT_UNDEFINED,
-                                                       .newLayout        = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                                                       .subresourceRange = colorRange,
-                                                   }));
+        upload->ImageBarrier(*textures[i], {
+                                               .srcStageMask     = VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+                                               .dstStageMask     = VK_PIPELINE_STAGE_TRANSFER_BIT,
+                                               .dstAccessMask    = VK_ACCESS_TRANSFER_WRITE_BIT,
+                                               .oldLayout        = VK_IMAGE_LAYOUT_UNDEFINED,
+                                               .newLayout        = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                                               .subresourceRange = colorRange,
+                                           });
         const VkBufferImageCopy copy{
             .bufferOffset     = i * sizeof(std::array<uint8_t, 4>),
             .imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
             .imageExtent      = {1, 1, 1},
         };
-        REQUIRE(upload->CopyBufferToImage(staging, *textures[i], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, copy));
-        REQUIRE(upload->ImageBarrier(*textures[i], {
-                                                       .srcStageMask     = VK_PIPELINE_STAGE_TRANSFER_BIT,
-                                                       .srcAccessMask    = VK_ACCESS_TRANSFER_WRITE_BIT,
-                                                       .dstStageMask     = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
-                                                       .dstAccessMask    = VK_ACCESS_SHADER_READ_BIT,
-                                                       .oldLayout        = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                                                       .newLayout        = sampledLayout,
-                                                       .subresourceRange = colorRange,
-                                                   }));
+        upload->CopyBufferToImage(staging, *textures[i], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, copy);
+        upload->ImageBarrier(*textures[i], {
+                                               .srcStageMask     = VK_PIPELINE_STAGE_TRANSFER_BIT,
+                                               .srcAccessMask    = VK_ACCESS_TRANSFER_WRITE_BIT,
+                                               .dstStageMask     = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                                               .dstAccessMask    = VK_ACCESS_SHADER_READ_BIT,
+                                               .oldLayout        = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                                               .newLayout        = sampledLayout,
+                                               .subresourceRange = colorRange,
+                                           });
     }
     FenceHandle uploadDone;
     if(!device.Submit(upload, &uploadDone) || !uploadDone || !uploadDone->WaitFence())
@@ -1064,8 +1069,10 @@ TEST_CASE("RHI descriptor array writes select the correct shader elements", "[rh
     auto incomplete = device.AllocateCommandBuffer();
     REQUIRE(incomplete);
     REQUIRE(incomplete->BeginRenderPass(pass));
-    REQUIRE(incomplete->BindGraphicsPipeline(*pipeline));
-    CHECK_FALSE(incomplete->BindDescriptorSet(0, *set));
+    incomplete->BindGraphicsPipeline(*pipeline);
+    REQUIRE_FALSE(incomplete->HasError());
+    incomplete->BindDescriptorSet(0, *set);
+    CHECK(incomplete->HasError());
     CHECK(trace.bindCalls == 0);
     CHECK_FALSE(set->IsFrozen());
     incomplete->EndRenderPass();
@@ -1079,14 +1086,16 @@ TEST_CASE("RHI descriptor array writes select the correct shader elements", "[rh
     auto cmd = device.AllocateCommandBuffer();
     REQUIRE(cmd);
     REQUIRE(cmd->BeginRenderPass(pass));
-    REQUIRE(cmd->BindGraphicsPipeline(*pipeline));
-    REQUIRE(cmd->BindDescriptorSet(0, *set));
+    cmd->BindGraphicsPipeline(*pipeline);
+    cmd->BindDescriptorSet(0, *set);
+    REQUIRE_FALSE(cmd->HasError());
     CHECK(trace.bindCalls == 1);
     CHECK(set->IsFrozen());
     CHECK_FALSE(set->WriteUniformBuffer(2, *buffers[0], 0, 16, 1));
     CHECK_FALSE(set->WriteCombinedImageSampler(3, textures[0]->GetView(), *sampler, sampledLayout, 1));
     CHECK(trace.updateCalls == completedWrites);
-    REQUIRE(cmd->Draw(3));
+    cmd->Draw(3);
+    REQUIRE_FALSE(cmd->HasError());
     cmd->EndRenderPass();
     REQUIRE(device.Submit(cmd));
     CapturedFrame capture;
@@ -1395,8 +1404,10 @@ TEST_CASE("RHI draws with arrays of all five descriptor types", "[rhi][resource]
     auto partial = device.AllocateCommandBuffer();
     REQUIRE(partial);
     REQUIRE(partial->BeginRenderPass(pass));
-    REQUIRE(partial->BindGraphicsPipeline(*pipeline));
-    CHECK_FALSE(partial->BindDescriptorSet(0, *set));
+    partial->BindGraphicsPipeline(*pipeline);
+    REQUIRE_FALSE(partial->HasError());
+    partial->BindDescriptorSet(0, *set);
+    CHECK(partial->HasError());
     CHECK(trace.bindCalls == 0);
     CHECK_FALSE(set->IsFrozen());
     partial->EndRenderPass();
@@ -1409,14 +1420,16 @@ TEST_CASE("RHI draws with arrays of all five descriptor types", "[rhi][resource]
     auto draw = device.AllocateCommandBuffer();
     REQUIRE(draw);
     REQUIRE(draw->BeginRenderPass(pass));
-    REQUIRE(draw->BindGraphicsPipeline(*pipeline));
-    REQUIRE(draw->BindDescriptorSet(0, *set));
+    draw->BindGraphicsPipeline(*pipeline);
+    draw->BindDescriptorSet(0, *set);
+    REQUIRE_FALSE(draw->HasError());
     CHECK(set->IsFrozen());
     const auto completedWrites = trace.updateCalls;
     for(uint32_t binding = 0; binding < kFiveBindings.size(); ++binding)
         CHECK_FALSE(write(binding, 0));
     CHECK(trace.updateCalls == completedWrites);
-    REQUIRE(draw->Draw(3));
+    draw->Draw(3);
+    REQUIRE_FALSE(draw->HasError());
     draw->EndRenderPass();
     REQUIRE(device.Submit(draw));
     CapturedFrame capture;
@@ -1518,7 +1531,8 @@ struct MultipleSetFrame : DeviceFixture
         auto cmd = device.AllocateCommandBuffer();
         REQUIRE(cmd);
         REQUIRE(cmd->BeginRenderPass(pass));
-        REQUIRE(cmd->BindGraphicsPipeline(pipeline));
+        cmd->BindGraphicsPipeline(pipeline);
+        REQUIRE_FALSE(cmd->HasError());
         return cmd;
     }
 
@@ -1668,22 +1682,25 @@ TEST_CASE("RHI draws with three sets and replaces only the material", "[rhi][res
     }
 
     auto cmd = frame.BeginDraw(*pipeline);
-    REQUIRE(cmd->BindDescriptorSet(0, *sets[0]));
-    REQUIRE(cmd->BindDescriptorSet(2, *sets[3]));
-    REQUIRE(cmd->BindDescriptorSet(1, *sets[1]));
+    cmd->BindDescriptorSet(0, *sets[0]);
+    cmd->BindDescriptorSet(2, *sets[3]);
+    cmd->BindDescriptorSet(1, *sets[1]);
+    REQUIRE_FALSE(cmd->HasError());
     CHECK(sets[1]->IsFrozen());
     CHECK_FALSE(sets[2]->IsFrozen());
-    REQUIRE(cmd->SetViewportAndScissor({{0, 0}, {48, 24}}));
-    REQUIRE(cmd->Draw(3));
-    REQUIRE(cmd->BindDescriptorSet(1, *sets[2]));
+    cmd->SetViewportAndScissor({{0, 0}, {48, 24}});
+    cmd->Draw(3);
+    cmd->BindDescriptorSet(1, *sets[2]);
+    REQUIRE_FALSE(cmd->HasError());
     CHECK(sets[1]->IsFrozen());
     CHECK(sets[2]->IsFrozen());
     const auto writes = trace.updateCalls;
     CHECK_FALSE(sets[1]->WriteUniformBuffer(0, *frame.buffers[1], 0, sizeof(values[1])));
     CHECK_FALSE(sets[2]->WriteUniformBuffer(0, *frame.buffers[2], 0, sizeof(values[2])));
     CHECK(trace.updateCalls == writes);
-    REQUIRE(cmd->SetViewportAndScissor({{48, 0}, {48, 24}}));
-    REQUIRE(cmd->Draw(3));
+    cmd->SetViewportAndScissor({{48, 0}, {48, 24}});
+    cmd->Draw(3);
+    REQUIRE_FALSE(cmd->HasError());
     cmd->EndRenderPass();
     REQUIRE(device.Submit(cmd));
     CapturedFrame capture;
@@ -1753,7 +1770,8 @@ TEST_CASE("RHI rejects invalid multi-set bindings and incomplete draws", "[rhi][
     const auto rejectBind = [&](CommandBufferHandle cmd, uint32_t slot, const DescriptorSet& set) {
         const auto calls  = trace.bindCalls;
         const bool frozen = set.IsFrozen();
-        CHECK_FALSE(cmd->BindDescriptorSet(slot, set));
+        cmd->BindDescriptorSet(slot, set);
+        CHECK(cmd->HasError());
         CHECK(trace.bindCalls == calls);
         CHECK(set.IsFrozen() == frozen);
         if(cmd->IsRenderPassOpen())
@@ -1774,8 +1792,9 @@ TEST_CASE("RHI rejects invalid multi-set bindings and incomplete draws", "[rhi][
     rejectBind(frame.BeginDraw(*pipeline), 2, storageSet);
     REQUIRE(storageSet.WriteStorageBuffer(0, data, 0, sizeof(value)));
     auto complete = frame.BeginDraw(*pipeline);
-    REQUIRE(complete->BindDescriptorSet(2, storageSet));
-    REQUIRE(complete->BindDescriptorSet(2, storageSet));
+    complete->BindDescriptorSet(2, storageSet);
+    complete->BindDescriptorSet(2, storageSet);
+    REQUIRE_FALSE(complete->HasError());
     CHECK(storageSet.IsFrozen());
     CHECK_FALSE(storageSet.WriteStorageBuffer(0, data, 0, sizeof(value)));
     complete->EndRenderPass();
@@ -1795,15 +1814,20 @@ TEST_CASE("RHI rejects invalid multi-set bindings and incomplete draws", "[rhi][
             auto cmd = frame.BeginDraw(*three);
             for(uint32_t slot = 0; slot < slotSets.size(); ++slot)
                 if(slot != missing)
-                    REQUIRE(cmd->BindDescriptorSet(slot, *slotSets[slot]));
+                    cmd->BindDescriptorSet(slot, *slotSets[slot]);
+            REQUIRE_FALSE(cmd->HasError());
             if(indexed)
             {
-                REQUIRE(cmd->BindIndexBuffer(indexBuffer, 0, VK_INDEX_TYPE_UINT16));
-                CHECK_FALSE(cmd->DrawIndexed(3));
+                cmd->BindIndexBuffer(indexBuffer, 0, VK_INDEX_TYPE_UINT16);
+                REQUIRE_FALSE(cmd->HasError());
+                cmd->DrawIndexed(3);
             }
             else
-                CHECK_FALSE(cmd->Draw(3));
-            REQUIRE(cmd->BindDescriptorSet(missing, *slotSets[missing]));
+                cmd->Draw(3);
+            CHECK(cmd->HasError());
+            const auto bindsAfterError = trace.bindCalls;
+            cmd->BindDescriptorSet(missing, *slotSets[missing]);
+            CHECK(trace.bindCalls == bindsAfterError);
             cmd->EndRenderPass();
             CHECK_FALSE(device.Submit(cmd));
         }
@@ -1811,11 +1835,14 @@ TEST_CASE("RHI rejects invalid multi-set bindings and incomplete draws", "[rhi][
 
     auto reopened = frame.BeginDraw(*three);
     for(uint32_t slot = 0; slot < slotSets.size(); ++slot)
-        REQUIRE(reopened->BindDescriptorSet(slot, *slotSets[slot]));
+        reopened->BindDescriptorSet(slot, *slotSets[slot]);
+    REQUIRE_FALSE(reopened->HasError());
     reopened->EndRenderPass();
     REQUIRE(reopened->BeginRenderPass(frame.pass));
-    REQUIRE(reopened->BindGraphicsPipeline(*three));
-    CHECK_FALSE(reopened->Draw(3));
+    reopened->BindGraphicsPipeline(*three);
+    REQUIRE_FALSE(reopened->HasError());
+    reopened->Draw(3);
+    CHECK(reopened->HasError());
     reopened->EndRenderPass();
     CHECK_FALSE(device.Submit(reopened));
     CHECK(trace.drawCalls == 0);
@@ -1831,7 +1858,8 @@ TEST_CASE("RHI rejects invalid multi-set bindings and incomplete draws", "[rhi][
     const auto empty = frame.RequestPipeline(nullptr);
     REQUIRE(empty);
     auto noSets = frame.BeginDraw(*empty);
-    REQUIRE(noSets->Draw(3));
+    noSets->Draw(3);
+    REQUIRE_FALSE(noSets->HasError());
     noSets->EndRenderPass();
     REQUIRE(device.Submit(noSets));
     frame.Finish();
@@ -1888,13 +1916,15 @@ TEST_CASE("RHI preserves only compatible descriptor slots when switching pipelin
     REQUIRE(object.WriteStorageBuffer(0, buffer, 0, sizeof(value)));
 
     const auto bindThree = [&](CommandBuffer& cmd) {
-        REQUIRE(cmd.BindDescriptorSet(0, frameSet));
-        REQUIRE(cmd.BindDescriptorSet(1, material));
-        REQUIRE(cmd.BindDescriptorSet(2, object));
+        cmd.BindDescriptorSet(0, frameSet);
+        cmd.BindDescriptorSet(1, material);
+        cmd.BindDescriptorSet(2, object);
+        REQUIRE_FALSE(cmd.HasError());
     };
     const auto rejectDraw = [&](CommandBufferHandle& cmd) {
         const auto calls = trace.drawCalls;
-        CHECK_FALSE(cmd->Draw(3));
+        cmd->Draw(3);
+        CHECK(cmd->HasError());
         CHECK(trace.drawCalls == calls);
         cmd->EndRenderPass();
         CHECK_FALSE(device.Submit(cmd));
@@ -1904,24 +1934,26 @@ TEST_CASE("RHI preserves only compatible descriptor slots when switching pipelin
     {
         auto cmd = frame.BeginDraw(*base);
         bindThree(*cmd);
-        REQUIRE(cmd->Draw(3));
-        REQUIRE(cmd->BindGraphicsPipeline(*changed));
-        REQUIRE(cmd->BindDescriptorSet(1, alternate));
+        cmd->Draw(3);
+        cmd->BindGraphicsPipeline(*changed);
+        cmd->BindDescriptorSet(1, alternate);
+        REQUIRE_FALSE(cmd->HasError());
         rejectDraw(cmd);
     }
     SECTION("The compatible prefix survives while either suffix binding order works")
     {
         auto cmd = frame.BeginDraw(*base);
         bindThree(*cmd);
-        REQUIRE(cmd->Draw(3));
-        REQUIRE(cmd->BindGraphicsPipeline(*changed));
-        REQUIRE(cmd->BindDescriptorSet(1, alternate));
-        REQUIRE(cmd->BindDescriptorSet(2, object));
-        REQUIRE(cmd->Draw(3));
-        REQUIRE(cmd->BindGraphicsPipeline(*base));
-        REQUIRE(cmd->BindDescriptorSet(2, object));
-        REQUIRE(cmd->BindDescriptorSet(1, material));
-        REQUIRE(cmd->Draw(3));
+        cmd->Draw(3);
+        cmd->BindGraphicsPipeline(*changed);
+        cmd->BindDescriptorSet(1, alternate);
+        cmd->BindDescriptorSet(2, object);
+        cmd->Draw(3);
+        cmd->BindGraphicsPipeline(*base);
+        cmd->BindDescriptorSet(2, object);
+        cmd->BindDescriptorSet(1, material);
+        cmd->Draw(3);
+        REQUIRE_FALSE(cmd->HasError());
         REQUIRE(trace.binds.size() == 7);
         CHECK(trace.binds[3].firstSet == 1);
         CHECK(trace.binds[4].firstSet == 2);
@@ -1933,16 +1965,18 @@ TEST_CASE("RHI preserves only compatible descriptor slots when switching pipelin
     SECTION("Matching pipeline layouts retain exactly the slots already bound")
     {
         auto partial = frame.BeginDraw(*base);
-        REQUIRE(partial->BindDescriptorSet(2, object));
-        REQUIRE(partial->BindGraphicsPipeline(*sameLayout));
-        REQUIRE(partial->BindDescriptorSet(0, frameSet));
+        partial->BindDescriptorSet(2, object);
+        partial->BindGraphicsPipeline(*sameLayout);
+        partial->BindDescriptorSet(0, frameSet);
+        REQUIRE_FALSE(partial->HasError());
         rejectDraw(partial);
 
         auto complete = frame.BeginDraw(*base);
         bindThree(*complete);
         const auto calls = trace.bindCalls;
-        REQUIRE(complete->BindGraphicsPipeline(*sameLayout));
-        REQUIRE(complete->Draw(3));
+        complete->BindGraphicsPipeline(*sameLayout);
+        complete->Draw(3);
+        REQUIRE_FALSE(complete->HasError());
         CHECK(trace.bindCalls == calls);
         complete->EndRenderPass();
         REQUIRE(device.Submit(complete));
@@ -1951,15 +1985,17 @@ TEST_CASE("RHI preserves only compatible descriptor slots when switching pipelin
     {
         auto partial = frame.BeginDraw(*base);
         bindThree(*partial);
-        REQUIRE(partial->BindGraphicsPipeline(*push));
+        partial->BindGraphicsPipeline(*push);
+        REQUIRE_FALSE(partial->HasError());
         rejectDraw(partial);
 
         auto complete = frame.BeginDraw(*base);
         bindThree(*complete);
-        REQUIRE(complete->Draw(3));
-        REQUIRE(complete->BindGraphicsPipeline(*push));
+        complete->Draw(3);
+        complete->BindGraphicsPipeline(*push);
         bindThree(*complete);
-        REQUIRE(complete->Draw(3));
+        complete->Draw(3);
+        REQUIRE_FALSE(complete->HasError());
         complete->EndRenderPass();
         REQUIRE(device.Submit(complete));
     }
@@ -1967,13 +2003,15 @@ TEST_CASE("RHI preserves only compatible descriptor slots when switching pipelin
     {
         const auto shortenAndRestore = [&](CommandBuffer& cmd) {
             bindThree(cmd);
-            REQUIRE(cmd.BindDescriptorSet(3, aux));
+            cmd.BindDescriptorSet(3, aux);
+            REQUIRE_FALSE(cmd.HasError());
             REQUIRE(trace.binds.back().firstSet == 3);
             REQUIRE(trace.binds.back().firstDescriptorSet == aux.GetSet());
-            REQUIRE(cmd.Draw(3));
-            REQUIRE(cmd.BindGraphicsPipeline(*base));
-            REQUIRE(cmd.Draw(3));
-            REQUIRE(cmd.BindGraphicsPipeline(*extended));
+            cmd.Draw(3);
+            cmd.BindGraphicsPipeline(*base);
+            cmd.Draw(3);
+            cmd.BindGraphicsPipeline(*extended);
+            REQUIRE_FALSE(cmd.HasError());
         };
         auto partial = frame.BeginDraw(*extended);
         shortenAndRestore(*partial);
@@ -1981,8 +2019,9 @@ TEST_CASE("RHI preserves only compatible descriptor slots when switching pipelin
 
         auto complete = frame.BeginDraw(*extended);
         shortenAndRestore(*complete);
-        REQUIRE(complete->BindDescriptorSet(3, aux));
-        REQUIRE(complete->Draw(3));
+        complete->BindDescriptorSet(3, aux);
+        complete->Draw(3);
+        REQUIRE_FALSE(complete->HasError());
         complete->EndRenderPass();
         REQUIRE(device.Submit(complete));
     }
@@ -2073,13 +2112,14 @@ TEST_CASE("RHI descriptor pools grow per layout and reuse the first free pool", 
         auto cmd = device.AllocateCommandBuffer();
         REQUIRE(cmd);
         REQUIRE(cmd->BeginRenderPass(pass));
-        REQUIRE(cmd->BindGraphicsPipeline(*pipeline));
+        cmd->BindGraphicsPipeline(*pipeline);
         REQUIRE(sets.front()->WriteUniformBuffer(0, *ubo, 0, 64));
         REQUIRE(sets.back()->WriteUniformBuffer(0, *ubo, 0, 64));
-        REQUIRE(cmd->BindDescriptorSet(0, *sets.front()));
-        REQUIRE(cmd->Draw(3));
-        REQUIRE(cmd->BindDescriptorSet(0, *sets.back()));
-        REQUIRE(cmd->Draw(3));
+        cmd->BindDescriptorSet(0, *sets.front());
+        cmd->Draw(3);
+        cmd->BindDescriptorSet(0, *sets.back());
+        cmd->Draw(3);
+        REQUIRE_FALSE(cmd->HasError());
         cmd->EndRenderPass();
         FenceHandle fence;
         if(!device.Submit(cmd, &fence) || !fence || !fence->WaitFence())
@@ -2374,25 +2414,30 @@ TEST_CASE("Dynamic storage descriptor bindings validate aligned windows and arra
     SECTION("unwritten element")
     {
         auto cmd = f.BeginDraw(*pipeline);
-        CHECK_FALSE(cmd->BindDescriptorSet(0, set, valid));
+        cmd->BindDescriptorSet(0, set, valid);
+        CHECK(cmd->HasError());
     }
     SECTION("count and range")
     {
         REQUIRE(set.WriteDynamicStorageBuffer(3, buffer, 0, 48));
         auto missing = f.BeginDraw(*pipeline);
-        CHECK_FALSE(missing->BindDescriptorSet(0, set));
+        missing->BindDescriptorSet(0, set);
+        CHECK(missing->HasError());
         auto             overflow = f.BeginDraw(*pipeline);
         const std::array wrongOrder{valid[1], valid[0]};
-        CHECK_FALSE(overflow->BindDescriptorSet(0, set, wrongOrder));
+        overflow->BindDescriptorSet(0, set, wrongOrder);
+        CHECK(overflow->HasError());
         if(alignment > 1)
         {
             auto             misaligned = f.BeginDraw(*pipeline);
             const std::array offsets{1u, 0u};
-            CHECK_FALSE(misaligned->BindDescriptorSet(0, set, offsets));
+            misaligned->BindDescriptorSet(0, set, offsets);
+            CHECK(misaligned->HasError());
         }
         auto cmd = f.BeginDraw(*pipeline);
-        REQUIRE(cmd->BindDescriptorSet(0, set, valid));
-        REQUIRE(cmd->BindDescriptorSet(0, set, std::array{0u, 0u}));
+        cmd->BindDescriptorSet(0, set, valid);
+        cmd->BindDescriptorSet(0, set, std::array{0u, 0u});
+        REQUIRE_FALSE(cmd->HasError());
         CHECK_FALSE(set.WriteDynamicStorageBuffer(3, buffer, 0, 48));
         cmd->EndRenderPass();
     }
@@ -2467,23 +2512,23 @@ TEST_CASE("RHI mipmap image creation, generation and readback", "[rhi][resource]
     REQUIRE(device.NextFrameContext());
     auto cmd = device.AllocateCommandBuffer();
     REQUIRE(cmd);
-    REQUIRE(cmd->ImageBarrier(*image, {.srcStageMask     = VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
-                                       .dstStageMask     = VK_PIPELINE_STAGE_TRANSFER_BIT,
-                                       .dstAccessMask    = VK_ACCESS_TRANSFER_WRITE_BIT,
-                                       .oldLayout        = VK_IMAGE_LAYOUT_UNDEFINED,
-                                       .newLayout        = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                                       .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}}));
+    cmd->ImageBarrier(*image, {.srcStageMask     = VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+                               .dstStageMask     = VK_PIPELINE_STAGE_TRANSFER_BIT,
+                               .dstAccessMask    = VK_ACCESS_TRANSFER_WRITE_BIT,
+                               .oldLayout        = VK_IMAGE_LAYOUT_UNDEFINED,
+                               .newLayout        = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                               .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}});
     const VkBufferImageCopy uploadRegion{.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, .imageExtent = {4, 4, 1}};
-    REQUIRE(cmd->CopyBufferToImage(*staging, *image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, uploadRegion));
-    REQUIRE(cmd->GenerateMipmaps(*image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_TRANSFER_BIT,
-                                 VK_ACCESS_TRANSFER_WRITE_BIT));
+    cmd->CopyBufferToImage(*staging, *image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, uploadRegion);
+    cmd->GenerateMipmaps(*image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
 
     const VkBufferImageCopy readMip1{
         .bufferOffset = 0, .imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 1, 0, 1}, .imageExtent = {2, 2, 1}};
     const VkBufferImageCopy readMip2{
         .bufferOffset = 16, .imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 2, 0, 1}, .imageExtent = {1, 1, 1}};
-    REQUIRE(cmd->CopyImageToBuffer(*image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, *readback, readMip1));
-    REQUIRE(cmd->CopyImageToBuffer(*image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, *readback, readMip2));
+    cmd->CopyImageToBuffer(*image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, *readback, readMip1);
+    cmd->CopyImageToBuffer(*image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, *readback, readMip2);
+    REQUIRE_FALSE(cmd->HasError());
 
     FenceHandle done;
     REQUIRE(device.Submit(cmd, &done));

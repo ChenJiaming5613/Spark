@@ -672,10 +672,10 @@ TEST_CASE("Production PBR shader matches glTF BRDF and neutral tone mapping refe
     REQUIRE(vertexBuffer);
     REQUIRE(vertexBuffer->WriteHostData(0, std::as_bytes(std::span{vertices})));
     auto cmd = f.BeginDraw();
-    REQUIRE(cmd->BindGraphicsPipeline(*pipeline));
-    REQUIRE(cmd->SetViewportAndScissor(f.pass.renderArea));
-    REQUIRE(cmd->BindVertexBuffer(0, *vertexBuffer, 0));
-    REQUIRE(cmd->Draw(3));
+    cmd->BindGraphicsPipeline(*pipeline);
+    cmd->SetViewportAndScissor(f.pass.renderArea);
+    cmd->BindVertexBuffer(0, *vertexBuffer, 0);
+    cmd->Draw(3);
     cmd->EndRenderPass();
     REQUIRE(f.device.Submit(cmd));
     rhi::CapturedFrame frame;

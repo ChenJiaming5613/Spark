@@ -165,8 +165,13 @@ struct Draws
                                                               .fragmentEntry    = "PSMain",
                                                               .depthTestEnable  = test,
                                                               .depthWriteEnable = write});
+        if(!pipeline)
+            return false;
         auto& cmd = ctx.GetCommandBuffer();
-        return pipeline && cmd.BindGraphicsPipeline(*pipeline) && cmd.SetViewportAndScissor(info.renderArea) && cmd.Draw(3);
+        cmd.BindGraphicsPipeline(*pipeline);
+        cmd.SetViewportAndScissor(info.renderArea);
+        cmd.Draw(3);
+        return !cmd.HasError();
     }
     bool Quad(RenderGraphContext& ctx, const RenderGraphTexture& texture)
     {
@@ -175,10 +180,13 @@ struct Draws
         auto& set      = sets[device.GetFrameContextIndex()];
         auto  pipeline = device.RequestGraphicsPipeline(
             info, {.vertexSpirv = quadVS, .fragmentSpirv = quadPS, .vertexEntry = "VSMain", .fragmentEntry = "PSMain", .pipelineLayout = layout});
-        return pipeline
-               && (set->IsFrozen() || set->WriteCombinedImageSampler(0, ctx.GetTexture(texture), *sampler, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL))
-               && cmd.BindGraphicsPipeline(*pipeline) && cmd.SetViewportAndScissor(info.renderArea)
-               && cmd.BindDescriptorSet(0, *set) && cmd.Draw(6);
+        if(!pipeline || !(set->IsFrozen() || set->WriteCombinedImageSampler(0, ctx.GetTexture(texture), *sampler, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL)))
+            return false;
+        cmd.BindGraphicsPipeline(*pipeline);
+        cmd.SetViewportAndScissor(info.renderArea);
+        cmd.BindDescriptorSet(0, *set);
+        cmd.Draw(6);
+        return !cmd.HasError();
     }
 };
 TEST_CASE("V01 V02 V16: execute only once in a valid frame", "[graph][vulkan]")
