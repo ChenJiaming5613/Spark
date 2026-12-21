@@ -46,15 +46,6 @@ struct MaterialID
     bool               operator==(const MaterialID&) const = default;
 };
 
-struct Vertex
-{
-    math::vec3 position{0.F};
-    math::vec3 normal{0.F, 1.F, 0.F};
-    math::vec4 tangent{1.F, 0.F, 0.F, 1.F};
-    math::vec2 texCoord{0.F};
-    math::vec4 color{1.F};
-};
-
 struct AABB
 {
     math::vec3 min{0.F};
@@ -63,11 +54,15 @@ struct AABB
 
 struct GeometryData
 {
-    std::string           name;
-    std::vector<Vertex>   vertices;
-    std::vector<uint32_t> indices;
-    uint32_t              vertexCount = 0;
-    uint32_t              indexCount  = 0;
+    std::string             name;
+    std::vector<math::vec3> positions;
+    std::vector<math::vec3> normals;
+    std::vector<math::vec4> tangents;
+    std::vector<math::vec2> texCoords;
+    std::vector<math::vec4> colors;
+    std::vector<uint32_t>   indices;
+    uint32_t                vertexCount = 0;
+    uint32_t                indexCount  = 0;
 
     [[nodiscard]] bool IsValid() const;
 };

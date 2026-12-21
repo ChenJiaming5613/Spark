@@ -65,7 +65,7 @@ bool CanLoad(const scene::ResourceStorage& storage)
     for(uint32_t i = 0; i < storage.GetGeometryCount(); ++i)
     {
         const auto* geometry = storage.GetGeometry({i});
-        if(geometry->vertices.empty() || geometry->indices.empty())
+        if(geometry->positions.empty() || geometry->indices.empty())
             return false;
     }
     return true;

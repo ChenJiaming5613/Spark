@@ -10,7 +10,7 @@ using namespace spark::scene;
 namespace {
 GeometryData Triangle()
 {
-    return {"tri", std::vector<Vertex>(3), {0, 1, 2}};
+    return {.name = "tri", .positions = std::vector<math::vec3>(3), .indices = {0, 1, 2}};
 }
 
 MeshID AddTriangle(ResourceStorage& storage)
@@ -97,7 +97,11 @@ TEST_CASE("CPU data release preserves geometry ranges and metadata", "[scene]")
     REQUIRE(geometry);
     CHECK(geometry->vertexCount == 3);
     CHECK(geometry->indexCount == 3);
-    CHECK(geometry->vertices.capacity() == 0);
+    CHECK(geometry->positions.capacity() == 0);
+    CHECK(geometry->normals.capacity() == 0);
+    CHECK(geometry->tangents.capacity() == 0);
+    CHECK(geometry->texCoords.capacity() == 0);
+    CHECK(geometry->colors.capacity() == 0);
     CHECK(geometry->indices.capacity() == 0);
     CHECK_FALSE(storage.AddMesh({"released", mesh->geometry, 0, 3}).IsValid());
     CHECK(storage.GetMaterial(mat)->baseColorTexture == tex);
@@ -110,9 +114,14 @@ TEST_CASE("Storage insertion uses the CPU payload validation rules", "[scene]")
     Scene scene;
     auto  mesh = Triangle();
     REQUIRE(mesh.IsValid());
-    mesh.vertices.front().position.x = std::numeric_limits<float>::infinity();
+    mesh.positions.front().x = std::numeric_limits<float>::infinity();
     CHECK_FALSE(mesh.IsValid());
     CHECK_FALSE(scene.GetResourceStorage().AddGeometry(std::move(mesh)).IsValid());
+
+    auto mismatched = Triangle();
+    mismatched.colors.resize(2);
+    CHECK_FALSE(mismatched.IsValid());
+    CHECK_FALSE(scene.GetResourceStorage().AddGeometry(std::move(mismatched)).IsValid());
 
     MaterialData material;
     REQUIRE(material.IsValid());
@@ -167,9 +176,9 @@ TEST_CASE("Mesh ranges use signed base vertices and bound only referenced positi
 {
     ResourceStorage storage;
     auto            data = Triangle();
-    data.vertices.resize(7);
-    for(size_t i = 0; i < data.vertices.size(); ++i)
-        data.vertices[i].position = math::vec3(float(i + 1), -float(i + 1), 2.f);
+    data.positions.resize(7);
+    for(size_t i = 0; i < data.positions.size(); ++i)
+        data.positions[i] = math::vec3(float(i + 1), -float(i + 1), 2.f);
     data.indices = {0, 1, 2, 1, 2, 3, UINT32_MAX};
     auto g       = storage.AddGeometry(std::move(data));
     REQUIRE(g.IsValid());

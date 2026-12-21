@@ -235,10 +235,13 @@ TEST_CASE("RenderSystem records the scene query directly with frame-local descri
     fixture.BeginFrame();
     const auto                        shared = fixture.AddTriangle();
     constexpr std::array<uint32_t, 6> indices{0, 1, 2, 1, 2, 3};
-    const auto                        geometry = fixture.resourceStorage.AddGeometry(
-        {"multi", {fixture.vertices.begin(), fixture.vertices.end()}, {indices.begin(), indices.end()}});
-    const auto multi = fixture.resourceStorage.AddMesh({"a", geometry, 0, 3});
-    const auto other = fixture.resourceStorage.AddMesh({"b", geometry, 3, 3, -1});
+    const auto                        geometry = fixture.resourceStorage.AddGeometry({
+        .name      = "multi",
+        .positions = {fixture.positions.begin(), fixture.positions.end()},
+        .indices   = {indices.begin(), indices.end()},
+    });
+    const auto                        multi    = fixture.resourceStorage.AddMesh({"a", geometry, 0, 3});
+    const auto                        other    = fixture.resourceStorage.AddMesh({"b", geometry, 3, 3, -1});
     REQUIRE(other.IsValid());
     REQUIRE(multi.IsValid());
     REQUIRE(fixture.renderSystem.LoadScene(fixture.scene));
@@ -375,7 +378,7 @@ TEST_CASE("RenderSystem initialization and upload failures leave teardown safe",
             fixture.AddTriangle();
             CHECK_FALSE(fixture.renderSystem.LoadScene(fixture.scene));
         }
-        CHECK_FALSE(fixture.renderSystem.CreateGeometry({fixture.vertices, fixture.triangle}));
+        CHECK_FALSE(fixture.renderSystem.CreateGeometry({.positions = fixture.positions, .indices = fixture.triangle}));
     }
     SECTION("failed wait defers cleanup of submitted geometry")
     {
@@ -387,7 +390,7 @@ TEST_CASE("RenderSystem initialization and upload failures leave teardown safe",
             fixture.AddTriangle();
             CHECK_FALSE(fixture.renderSystem.LoadScene(fixture.scene));
         }
-        CHECK_FALSE(fixture.renderSystem.CreateGeometry({fixture.vertices, fixture.triangle}));
+        CHECK_FALSE(fixture.renderSystem.CreateGeometry({.positions = fixture.positions, .indices = fixture.triangle}));
     }
 }
 
@@ -572,9 +575,8 @@ TEST_CASE("Dynamic material ranges select per-draw emissive factors before displ
     auto                left  = f.resourceStorage.AddMaterial({.name = "red", .emissiveFactor = {.25F, 0.F, 0.F}});
     auto                right = f.resourceStorage.AddMaterial({.name = "green", .emissiveFactor = {0.F, .25F, 0.F}});
     scene::GeometryData data;
-    data.vertices.assign(f.vertices.begin(), f.vertices.end());
-    for(auto& v : data.vertices)
-        v.color = math::vec4(.5f);
+    data.positions.assign(f.positions.begin(), f.positions.end());
+    data.colors.assign(f.positions.size(), math::vec4(.5f));
     data.indices = {0, 1, 2};
     auto id      = f.resourceStorage.AddMesh({"triangle", f.resourceStorage.AddGeometry(std::move(data)), 0, 3});
     REQUIRE(id.IsValid());
@@ -797,5 +799,38 @@ TEST_CASE("RenderSystem generates mipmaps across shared textures and caches samp
     // Created samplers: 1 default sampler + 1 trilinear clamp/mirrored + 1 nearest repeat (cached across slots).
     CHECK(trace.createdSamplers.size() == 3);
     REQUIRE(f.renderSystem.Render({}));
+    f.Finish();
+}
+
+TEST_CASE("ForwardLitPass draws mixed SoA geometries with dummy vertex streams", "[renderer][vulkan]")
+{
+    test::RenderFixture f;
+    REQUIRE(f.renderSystem.Init(f.device));
+    f.BeginFrame();
+
+    // Position-only mesh (uses dummy normal, tangent, texCoord, color with stride = 0).
+    const auto posOnlyMesh = f.AddTriangle();
+
+    // Full-attribute mesh (all 5 SoA streams present).
+    scene::GeometryData fullData;
+    fullData.name       = "full";
+    fullData.positions  = {f.positions.begin(), f.positions.end()};
+    fullData.normals    = {{0, 0, 1}, {0, 0, 1}, {0, 0, 1}};
+    fullData.tangents   = {{1, 0, 0, 1}, {1, 0, 0, 1}, {1, 0, 0, 1}};
+    fullData.texCoords  = {{0, 0}, {1, 0}, {0.5f, 1}};
+    fullData.colors     = {{1, 0, 0, 1}, {0, 1, 0, 1}, {0, 0, 1, 1}};
+    fullData.indices    = {0, 1, 2};
+    const auto fullGeo  = f.resourceStorage.AddGeometry(std::move(fullData));
+    const auto fullMesh = f.resourceStorage.AddMesh({"full", fullGeo, 0, 3});
+    REQUIRE(fullMesh.IsValid());
+
+    f.scene.CreateEntity().set(scene::StaticMeshComponent{posOnlyMesh});
+    f.scene.CreateEntity().set(scene::StaticMeshComponent{fullMesh});
+    f.scene.UpdateTransforms();
+
+    REQUIRE(f.renderSystem.LoadScene(f.scene));
+    DrawTrace trace;
+    REQUIRE(f.renderSystem.Render({}));
+    CHECK(trace.draws.size() == 2);
     f.Finish();
 }

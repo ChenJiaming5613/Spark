@@ -36,19 +36,27 @@ scene::GeometryData MakeCube()
         Face{{7, 6, 2, 3}, {0, 1, 0}, {0.87f, 0.72f, 0.25f, 1}},
         Face{{0, 1, 5, 4}, {0, -1, 0}, {0.26f, 0.64f, 0.40f, 1}},
     };
-    std::array<render::Vertex, faces.size() * 4> vertices;
-    std::array<uint32_t, faces.size() * 6>       indices;
+    scene::GeometryData data;
+    data.name = "Cube";
+    data.positions.reserve(faces.size() * 4);
+    data.normals.reserve(faces.size() * 4);
+    data.colors.reserve(faces.size() * 4);
+    data.indices.reserve(faces.size() * 6);
     for(uint32_t i = 0; i < faces.size(); ++i)
     {
         const auto&    face = faces[i];
         const uint32_t base = i * 4;
         for(uint32_t corner = 0; corner < face.corners.size(); ++corner)
-            vertices[base + corner] = {.position = positions[face.corners[corner]], .normal = face.normal, .color = face.color};
+        {
+            data.positions.push_back(positions[face.corners[corner]]);
+            data.normals.push_back(face.normal);
+            data.colors.push_back(face.color);
+        }
         constexpr uint32_t quad[] = {0, 1, 2, 0, 2, 3};
         for(uint32_t index = 0; index < std::size(quad); ++index)
-            indices[i * std::size(quad) + index] = base + quad[index];
+            data.indices.push_back(base + quad[index]);
     }
-    return {"Cube", {vertices.begin(), vertices.end()}, {indices.begin(), indices.end()}};
+    return data;
 }
 
 class SceneApp final : public application::Application
@@ -97,7 +105,7 @@ protected:
             .cullMode         = VK_CULL_MODE_NONE,
             .depthTestEnable  = true,
             .depthWriteEnable = true,
-            .vertexBindings   = std::span{&kBinding, 1},
+            .vertexBindings   = kBindings,
             .vertexAttributes = kAttributes,
             .pipelineLayout   = m_layout,
         };
@@ -106,8 +114,13 @@ protected:
         if(!pipeline || !frame.camera->WriteHostData(0, std::as_bytes(std::span{&viewProjection, 1})) || !cmd
            || !cmd->BeginRenderPass(pass))
             return false;
+        const std::array<const rhi::Buffer*, 2> vertexBuffers{&m_geometry->GetVertexBuffer(), &m_geometry->GetVertexBuffer()};
+        const std::array<VkDeviceSize, 2> vertexOffsets{
+            m_geometry->GetAttributeOffset(render::VertexAttribute::Position),
+            m_geometry->GetAttributeOffset(render::VertexAttribute::Color),
+        };
         bool recorded = cmd->BindGraphicsPipeline(*pipeline) && cmd->SetViewportAndScissor(pass.renderArea)
-                        && cmd->BindDescriptorSet(0, *frame.set) && cmd->BindVertexBuffer(0, m_geometry->GetVertexBuffer(), 0)
+                        && cmd->BindDescriptorSet(0, *frame.set) && cmd->BindVertexBuffers(0, vertexBuffers, vertexOffsets)
                         && cmd->BindIndexBuffer(m_geometry->GetIndexBuffer(), 0, m_geometry->GetIndexType());
         for(auto entity : m_cubes)
         {
@@ -167,14 +180,22 @@ private:
             node.set(scene::StaticMeshComponent{cube});
         }
         const auto* source = storage.GetGeometry(geometry);
-        m_geometry         = m_renderSystem.CreateGeometry({source->vertices, source->indices});
+        m_geometry         = m_renderSystem.CreateGeometry({
+            .positions = source->positions,
+            .normals   = source->normals,
+            .colors    = source->colors,
+            .indices   = source->indices,
+        });
         return bool(m_geometry);
     }
 
-    static constexpr VkVertexInputBindingDescription   kBinding{0, sizeof(scene::Vertex), VK_VERTEX_INPUT_RATE_VERTEX};
-    static constexpr VkVertexInputAttributeDescription kAttributes[]{
-        {0, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(scene::Vertex, position)},
-        {1, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(scene::Vertex, color)},
+    static constexpr std::array<VkVertexInputBindingDescription, 2> kBindings{{
+        {0, sizeof(math::vec3), VK_VERTEX_INPUT_RATE_VERTEX},
+        {1, sizeof(math::vec4), VK_VERTEX_INPUT_RATE_VERTEX},
+    }};
+    static constexpr VkVertexInputAttributeDescription              kAttributes[]{
+        {0, 0, VK_FORMAT_R32G32B32_SFLOAT, 0},
+        {1, 1, VK_FORMAT_R32G32B32A32_SFLOAT, 0},
     };
     struct Frame
     {

@@ -308,15 +308,33 @@ bool CommandBuffer::BindDescriptorSet(uint32_t set, const DescriptorSet& descrip
 
 bool CommandBuffer::BindVertexBuffer(uint32_t binding, const Buffer& buffer, VkDeviceSize offset)
 {
-    if(!m_recording || !m_renderPassOpen || !buffer.IsValid() || buffer.GetDevice() != m_device
-       || (buffer.GetUsage() & VK_BUFFER_USAGE_VERTEX_BUFFER_BIT) == 0 || offset > buffer.GetSize())
+    const Buffer* ptr = &buffer;
+    return BindVertexBuffers(binding, std::span{&ptr, 1}, std::span{&offset, 1});
+}
+
+bool CommandBuffer::BindVertexBuffers(uint32_t firstBinding, std::span<const Buffer* const> buffers, std::span<const VkDeviceSize> offsets)
+{
+    if(!m_recording || !m_renderPassOpen || buffers.empty() || buffers.size() != offsets.size())
     {
-        SPARK_LOG_ERROR("Cannot bind vertex buffer in the current command buffer state.");
+        SPARK_LOG_ERROR("Cannot bind vertex buffers in the current command buffer state.");
         return Fail();
     }
 
-    const VkBuffer vkBuffer = buffer.GetBuffer();
-    vkCmdBindVertexBuffers(m_cmd, binding, 1, &vkBuffer, &offset);
+    std::vector<VkBuffer> vkBuffers;
+    vkBuffers.reserve(buffers.size());
+    for(size_t i = 0; i < buffers.size(); ++i)
+    {
+        const Buffer* buffer = buffers[i];
+        if(buffer == nullptr || !buffer->IsValid() || buffer->GetDevice() != m_device
+           || (buffer->GetUsage() & VK_BUFFER_USAGE_VERTEX_BUFFER_BIT) == 0 || offsets[i] > buffer->GetSize())
+        {
+            SPARK_LOG_ERROR("Cannot bind vertex buffer {} in the current command buffer state.", firstBinding + i);
+            return Fail();
+        }
+        vkBuffers.push_back(buffer->GetBuffer());
+    }
+
+    vkCmdBindVertexBuffers(m_cmd, firstBinding, static_cast<uint32_t>(vkBuffers.size()), vkBuffers.data(), offsets.data());
     return true;
 }
 

@@ -321,66 +321,101 @@ bool ReadElements(cgltf_accessor a, F write)
     return true;
 }
 
-// MikkTSpace writes per corner. Expand before generation to preserve UV seams and handedness.
-bool GenerateTangents(std::vector<scene::Vertex>& vertices, std::vector<uint32_t>& indices)
+struct PrimitiveStreams
 {
-    if(indices.size() > INT_MAX)
-        return false;
-    std::vector<scene::Vertex> corners;
-    corners.reserve(indices.size());
+    std::vector<math::vec3> positions;
+    std::vector<math::vec3> normals;
+    std::vector<math::vec4> tangents;
+    std::vector<math::vec2> texCoords;
+    std::vector<math::vec4> colors;
+};
+
+template <typename T>
+void ExpandStream(std::vector<T>& stream, const std::vector<uint32_t>& indices)
+{
+    if(stream.empty())
+        return;
+    std::vector<T> expanded;
+    expanded.reserve(indices.size());
     for(auto index : indices)
-        corners.push_back(vertices[index]);
-    // Callback closures are stateless and use the same contiguous corner representation.
+        expanded.push_back(stream[index]);
+    stream = std::move(expanded);
+}
+
+template <typename T>
+void AppendOptionalStream(std::vector<T>& dst, const std::vector<T>& src, size_t existingVertices, size_t addedVertices, const T& fallback)
+{
+    if(dst.empty() && src.empty())
+        return;
+    if(dst.empty())
+        dst.assign(existingVertices, fallback);
+    if(src.empty())
+        dst.insert(dst.end(), addedVertices, fallback);
+    else
+        dst.insert(dst.end(), src.begin(), src.end());
+}
+
+// MikkTSpace writes per corner. Expand before generation to preserve UV seams and handedness.
+bool GenerateTangents(PrimitiveStreams& streams, std::vector<uint32_t>& indices)
+{
+    if(indices.size() > INT_MAX || streams.normals.empty() || streams.texCoords.empty())
+        return false;
+
+    ExpandStream(streams.positions, indices);
+    ExpandStream(streams.normals, indices);
+    ExpandStream(streams.texCoords, indices);
+    ExpandStream(streams.colors, indices);
+    streams.tangents.assign(indices.size(), math::vec4{1.F, 0.F, 0.F, 1.F});
+
     const SMikkTSpaceInterface callbacks{
         .m_getNumFaces =
             [](const SMikkTSpaceContext* c) {
-                return int(static_cast<std::vector<scene::Vertex>*>(c->m_pUserData)->size() / 3);
+                return int(static_cast<PrimitiveStreams*>(c->m_pUserData)->positions.size() / 3);
             },
         .m_getNumVerticesOfFace = [](const SMikkTSpaceContext*, int) { return 3; },
         .m_getPosition =
             [](const SMikkTSpaceContext* c, float* out, int f, int v) {
-                const auto& p = (*static_cast<std::vector<scene::Vertex>*>(c->m_pUserData))[size_t(f) * 3 + size_t(v)].position;
-                out[0] = p.x;
-                out[1] = p.y;
-                out[2] = p.z;
+                const auto& p = static_cast<PrimitiveStreams*>(c->m_pUserData)->positions[size_t(f) * 3 + size_t(v)];
+                out[0]        = p.x;
+                out[1]        = p.y;
+                out[2]        = p.z;
             },
         .m_getNormal =
             [](const SMikkTSpaceContext* c, float* out, int f, int v) {
-                const auto& n = (*static_cast<std::vector<scene::Vertex>*>(c->m_pUserData))[size_t(f) * 3 + size_t(v)].normal;
-                out[0] = n.x;
-                out[1] = n.y;
-                out[2] = n.z;
+                const auto& n = static_cast<PrimitiveStreams*>(c->m_pUserData)->normals[size_t(f) * 3 + size_t(v)];
+                out[0]        = n.x;
+                out[1]        = n.y;
+                out[2]        = n.z;
             },
         .m_getTexCoord =
             [](const SMikkTSpaceContext* c, float* out, int f, int v) {
-                const auto& uv = (*static_cast<std::vector<scene::Vertex>*>(c->m_pUserData))[size_t(f) * 3 + size_t(v)].texCoord;
-                out[0] = uv.x;
-                out[1] = uv.y;
+                const auto& uv = static_cast<PrimitiveStreams*>(c->m_pUserData)->texCoords[size_t(f) * 3 + size_t(v)];
+                out[0]         = uv.x;
+                out[1]         = uv.y;
             },
         .m_setTSpaceBasic =
             [](const SMikkTSpaceContext* c, const float* t, float sign, int f, int v) {
-                (*static_cast<std::vector<scene::Vertex>*>(c->m_pUserData))[size_t(f) * 3 + size_t(v)].tangent = {t[0], t[1],
-                                                                                                                  t[2], sign};
+                static_cast<PrimitiveStreams*>(c->m_pUserData)->tangents[size_t(f) * 3 + size_t(v)] = {t[0], t[1], t[2], sign};
             },
     };
     auto               interface = callbacks;
-    SMikkTSpaceContext context{&interface, &corners};
+    SMikkTSpaceContext context{&interface, &streams};
     const bool         generated = genTangSpaceDefault(&context);
     size_t             fallback  = 0;
-    for(auto& v : corners)
+    for(size_t i = 0; i < streams.tangents.size(); ++i)
     {
-        const auto  t      = math::vec3(v.tangent);
-        const float length = math::length(math::cross(v.normal, t));
+        const auto& normal = streams.normals[i];
+        const auto  t      = math::vec3(streams.tangents[i]);
+        const float length = math::length(math::cross(normal, t));
         if(!generated || !std::isfinite(length) || length <= 1e-8F)
         {
-            const auto axis = std::abs(v.normal.x) < 0.9F ? math::vec3(1, 0, 0) : math::vec3(0, 1, 0);
-            v.tangent       = math::vec4(math::normalize(math::cross(axis, v.normal)), 1.F);
+            const auto axis     = std::abs(normal.x) < 0.9F ? math::vec3(1, 0, 0) : math::vec3(0, 1, 0);
+            streams.tangents[i] = math::vec4(math::normalize(math::cross(axis, normal)), 1.F);
             ++fallback;
         }
     }
     if(fallback)
         SPARK_LOG_WARN("Used fallback tangent for {} glTF corners", fallback);
-    vertices = std::move(corners);
     std::iota(indices.begin(), indices.end(), 0u);
     return true;
 }
@@ -395,12 +430,12 @@ bool AppendPrimitive(const cgltf_primitive& p, scene::GeometryData& geometry, sc
     const auto count      = position->data->count;
     const auto n          = p.indices ? p.indices->count : count;
     const bool hasNormals = FindAttribute(p, cgltf_attribute_type_normal) != nullptr;
-    if(!count || !n || n % 3 || geometry.vertices.size() > INT32_MAX || n > UINT32_MAX - geometry.indices.size()
-       || (hasNormals ? count : n) > UINT32_MAX - geometry.vertices.size())
+    if(!count || !n || n % 3 || geometry.positions.size() > INT32_MAX || n > UINT32_MAX - geometry.indices.size()
+       || (hasNormals ? count : n) > UINT32_MAX - geometry.positions.size())
         return false;
 
-    std::vector<scene::Vertex> vertices(count);
-    auto                       read = [&](cgltf_attribute_type type, auto member, int width) {
+    PrimitiveStreams streams;
+    auto read = [&]<typename Vec>(cgltf_attribute_type type, std::vector<Vec>& target, int width, Vec defaultValue) {
         const auto* attr = FindAttribute(p, type);
         if(!attr)
             return true;
@@ -415,6 +450,7 @@ bool AppendPrimitive(const cgltf_primitive& p, scene::GeometryData& geometry, sc
         const int fields = int(cgltf_num_components(a->type));
         if(fields != width && !(type == cgltf_attribute_type_color && fields == 3))
             return false;
+        target.assign(count, defaultValue);
         return ReadElements(*a, [&](const cgltf_accessor& src, size_t from, size_t to) {
             float values[4]{};
             if(!cgltf_accessor_read_float(&src, from, values, 4))
@@ -423,15 +459,17 @@ bool AppendPrimitive(const cgltf_primitive& p, scene::GeometryData& geometry, sc
             {
                 if(!std::isfinite(values[i]))
                     return false;
-                (vertices[to].*member)[i] = values[i];
+                target[to][i] = values[i];
             }
             return true;
         });
     };
-    using V = scene::Vertex;
-    if(!read(cgltf_attribute_type_position, &V::position, 3) || !read(cgltf_attribute_type_normal, &V::normal, 3)
-       || !read(cgltf_attribute_type_texcoord, &V::texCoord, 2) || !read(cgltf_attribute_type_color, &V::color, 4)
-       || (hasNormals && !read(cgltf_attribute_type_tangent, &V::tangent, 4)))
+
+    if(!read(cgltf_attribute_type_position, streams.positions, 3, math::vec3{0.F})
+       || !read(cgltf_attribute_type_normal, streams.normals, 3, math::vec3{0.F, 1.F, 0.F})
+       || !read(cgltf_attribute_type_texcoord, streams.texCoords, 2, math::vec2{0.F})
+       || !read(cgltf_attribute_type_color, streams.colors, 4, math::vec4{1.F})
+       || (hasNormals && !read(cgltf_attribute_type_tangent, streams.tangents, 4, math::vec4{1.F, 0.F, 0.F, 1.F})))
         return false;
 
     std::vector<uint32_t> indices(n);
@@ -452,53 +490,54 @@ bool AppendPrimitive(const cgltf_primitive& p, scene::GeometryData& geometry, sc
     for(auto i : indices)
         if(i >= count)
             return false;
+
     if(hasNormals)
     {
-        for(auto& v : vertices)
+        for(auto& normal : streams.normals)
         {
-            const float length = math::length(v.normal);
+            const float length = math::length(normal);
             if(!std::isfinite(length) || length <= 0)
                 return false;
-            v.normal /= length;
+            normal /= length;
         }
     }
     else
     {
-        std::vector<V> flat;
-        flat.reserve(n);
+        ExpandStream(streams.positions, indices);
+        ExpandStream(streams.texCoords, indices);
+        ExpandStream(streams.colors, indices);
+        streams.normals.resize(n);
         for(size_t i = 0; i < n; i += 3)
         {
-            const auto& a = vertices[indices[i]].position;
-            const auto cross = math::cross(vertices[indices[i + 1]].position - a, vertices[indices[i + 2]].position - a);
-            const auto length = math::length(cross);
+            const auto& a      = streams.positions[i];
+            const auto  cross  = math::cross(streams.positions[i + 1] - a, streams.positions[i + 2] - a);
+            const float length = math::length(cross);
             if(!std::isfinite(length))
                 return false;
-            const auto normal = length > 0.F ? cross / length : math::vec3(0, 1, 0);
-            for(size_t j = i; j < i + 3; ++j)
-            {
-                auto& v  = flat.emplace_back(vertices[indices[j]]);
-                v.normal = normal;
-            }
+            const auto normal  = length > 0.F ? cross / length : math::vec3(0, 1, 0);
+            streams.normals[i] = streams.normals[i + 1] = streams.normals[i + 2] = normal;
         }
-        vertices = std::move(flat);
         std::iota(indices.begin(), indices.end(), 0u);
     }
-    const bool  hasUV    = FindAttribute(p, cgltf_attribute_type_texcoord) != nullptr;
+
+    const bool  hasUV    = !streams.texCoords.empty();
     const auto* material = p.material;
     if(!hasUV && material
        && (material->pbr_metallic_roughness.base_color_texture.texture
            || material->pbr_metallic_roughness.metallic_roughness_texture.texture || material->normal_texture.texture
            || material->occlusion_texture.texture || material->emissive_texture.texture))
         return false;
-    const bool hasTangents        = hasNormals && FindAttribute(p, cgltf_attribute_type_tangent);
+
+    const bool hasTangents        = hasNormals && !streams.tangents.empty();
     size_t     degenerateTangents = 0;
     if(hasTangents)
     {
-        for(const auto& v : vertices)
+        for(size_t i = 0; i < streams.tangents.size(); ++i)
         {
-            if(v.tangent.w != 1.F && v.tangent.w != -1.F)
+            const auto& tangent = streams.tangents[i];
+            if(tangent.w != 1.F && tangent.w != -1.F)
                 return false;
-            const float crossLength = math::length(math::cross(v.normal, math::vec3(v.tangent)));
+            const float crossLength = math::length(math::cross(streams.normals[i], math::vec3(tangent)));
             if(!std::isfinite(crossLength))
                 return false;
             if(crossLength <= 1e-8F)
@@ -511,15 +550,23 @@ bool AppendPrimitive(const cgltf_primitive& p, scene::GeometryData& geometry, sc
             SPARK_LOG_WARN("Regenerating glTF primitive tangents with MikkTSpace ({} degenerate source tangents)", degenerateTangents);
         }
     }
-    if(hasUV && (!hasTangents || degenerateTangents) && !GenerateTangents(vertices, indices))
+    if(hasUV && (!hasTangents || degenerateTangents) && !GenerateTangents(streams, indices))
         return false;
 
-    if(vertices.size() > UINT32_MAX - geometry.vertices.size())
+    const size_t existingVertices = geometry.positions.size();
+    const size_t addedVertices    = streams.positions.size();
+    if(addedVertices > UINT32_MAX - existingVertices)
         return false;
+
     mesh.firstIndex   = uint32_t(geometry.indices.size());
     mesh.indexCount   = uint32_t(n);
-    mesh.vertexOffset = int32_t(geometry.vertices.size());
-    geometry.vertices.insert(geometry.vertices.end(), vertices.begin(), vertices.end());
+    mesh.vertexOffset = int32_t(existingVertices);
+
+    geometry.positions.insert(geometry.positions.end(), streams.positions.begin(), streams.positions.end());
+    AppendOptionalStream(geometry.normals, streams.normals, existingVertices, addedVertices, math::vec3{0.F, 1.F, 0.F});
+    AppendOptionalStream(geometry.tangents, streams.tangents, existingVertices, addedVertices, math::vec4{1.F, 0.F, 0.F, 1.F});
+    AppendOptionalStream(geometry.texCoords, streams.texCoords, existingVertices, addedVertices, math::vec2{0.F});
+    AppendOptionalStream(geometry.colors, streams.colors, existingVertices, addedVertices, math::vec4{1.F});
     geometry.indices.insert(geometry.indices.end(), indices.begin(), indices.end());
     return true;
 }

@@ -191,6 +191,22 @@ bool RenderSystem::InitForwardResources()
     });
     if(!pipelineLayout || !defaultSampler)
         return false;
+    struct alignas(16) DummyVertexAttributes
+    {
+        alignas(16) math::vec3 normal{0.F, 1.F, 0.F};
+        alignas(16) math::vec4 tangent{1.F, 0.F, 0.F, 1.F};
+        alignas(16) math::vec2 texCoord{0.F, 0.F};
+        alignas(16) math::vec4 color{1.F, 1.F, 1.F, 1.F};
+    };
+    static_assert(sizeof(DummyVertexAttributes) == 64 && offsetof(DummyVertexAttributes, normal) == 0
+                  && offsetof(DummyVertexAttributes, tangent) == 16 && offsetof(DummyVertexAttributes, texCoord) == 32
+                  && offsetof(DummyVertexAttributes, color) == 48);
+    const DummyVertexAttributes dummyDefaults{};
+    auto                        dummyVertexBuffer =
+        device.CreateBuffer({sizeof(dummyDefaults), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, rhi::BufferMemoryType::HostVisible});
+    if(!dummyVertexBuffer || !dummyVertexBuffer->WriteHostData(0, std::as_bytes(std::span{&dummyDefaults, 1})))
+        return false;
+
     std::vector<FrameResources> frames(device.GetFrameContextCount());
     for(auto& frame : frames)
     {
@@ -201,12 +217,13 @@ bool RenderSystem::InitForwardResources()
         if(!frame.view || !frame.lights)
             return false;
     }
-    m_frames         = std::move(frames);
-    m_defaultSampler = defaultSampler;
-    m_vertexSpirv    = std::move(vertex);
-    m_fragmentSpirv  = std::move(fragment);
-    m_encodePS       = std::move(encode);
-    m_pipelineLayout = pipelineLayout;
+    m_frames            = std::move(frames);
+    m_dummyVertexBuffer = std::move(dummyVertexBuffer);
+    m_defaultSampler    = defaultSampler;
+    m_vertexSpirv       = std::move(vertex);
+    m_fragmentSpirv     = std::move(fragment);
+    m_encodePS          = std::move(encode);
+    m_pipelineLayout    = pipelineLayout;
     return true;
 }
 

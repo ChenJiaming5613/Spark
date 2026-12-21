@@ -51,6 +51,7 @@ public:
     bool BindDescriptorSet(uint32_t set, const DescriptorSet& descriptorSet);
     bool BindDescriptorSet(uint32_t set, const DescriptorSet& descriptorSet, std::span<const uint32_t> dynamicOffsets);
     bool BindVertexBuffer(uint32_t binding, const Buffer& buffer, VkDeviceSize offset);
+    bool BindVertexBuffers(uint32_t firstBinding, std::span<const Buffer* const> buffers, std::span<const VkDeviceSize> offsets);
     bool BindIndexBuffer(const Buffer& buffer, VkDeviceSize offset, VkIndexType indexType);
 
     bool SetViewportAndScissor(VkRect2D area);

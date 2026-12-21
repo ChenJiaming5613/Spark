@@ -83,6 +83,7 @@ private:
     rhi::ImageHandle UploadImage(uint32_t width, uint32_t height, std::span<const uint8_t> pixels, VkFormat format, bool generateMipmaps);
     rhi::ImageHandle    m_whiteTexture, m_flatNormalTexture, m_failedImage;
     rhi::BufferHandle   m_failedMaterialBuffer;
+    rhi::BufferHandle   m_dummyVertexBuffer;
     const rhi::Sampler* m_defaultSampler = nullptr;
 
     struct FrameResources

@@ -8,12 +8,32 @@ namespace spark::scene {
 
 bool GeometryData::IsValid() const
 {
-    if(vertices.empty() || vertices.size() > UINT32_MAX || indices.empty() || indices.size() > UINT32_MAX)
+    if(positions.empty() || positions.size() > UINT32_MAX || indices.empty() || indices.size() > UINT32_MAX)
         return false;
-    for(const auto& vertex : vertices)
-        for(int i = 0; i < 3; ++i)
-            if(!std::isfinite(vertex.position[i]) || !std::isfinite(vertex.normal[i]))
-                return false;
+
+    const size_t count = positions.size();
+    if((!normals.empty() && normals.size() != count) || (!tangents.empty() && tangents.size() != count)
+       || (!texCoords.empty() && texCoords.size() != count) || (!colors.empty() && colors.size() != count))
+        return false;
+
+    const auto isFinite4 = [](const math::vec4& v) {
+        return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z) && std::isfinite(v.w);
+    };
+    for(const auto& p : positions)
+        if(!math::IsFinite(p))
+            return false;
+    for(const auto& n : normals)
+        if(!math::IsFinite(n))
+            return false;
+    for(const auto& t : tangents)
+        if(!isFinite4(t))
+            return false;
+    for(const auto& uv : texCoords)
+        if(!math::IsFinite(uv))
+            return false;
+    for(const auto& c : colors)
+        if(!isFinite4(c))
+            return false;
 
     return true;
 }
@@ -28,11 +48,11 @@ bool CheckRange(const MeshData& mesh, const GeometryData& source, AABB* bounds)
     for(uint32_t i = 0; i < mesh.indexCount; ++i)
     {
         const int64_t vertex = int64_t(source.indices[size_t(mesh.firstIndex) + i]) + mesh.vertexOffset;
-        if(vertex < 0 || uint64_t(vertex) >= source.vertices.size())
+        if(vertex < 0 || uint64_t(vertex) >= source.positions.size())
             return false;
         if(bounds)
         {
-            const auto& p = source.vertices[size_t(vertex)].position;
+            const auto& p = source.positions[size_t(vertex)];
             bounds->min   = i ? math::min(bounds->min, p) : p;
             bounds->max   = i ? math::max(bounds->max, p) : p;
         }
@@ -51,7 +71,7 @@ GeometryID ResourceStorage::AddGeometry(GeometryData&& data)
     if(m_geometries.size() >= InvalidIndex || !data.IsValid())
         return {};
     const GeometryID id{GetGeometryCount()};
-    data.vertexCount = static_cast<uint32_t>(data.vertices.size());
+    data.vertexCount = static_cast<uint32_t>(data.positions.size());
     data.indexCount  = static_cast<uint32_t>(data.indices.size());
     m_geometries.push_back(std::move(data));
     return id;
@@ -189,7 +209,11 @@ void ResourceStorage::ReleaseCpuData()
 {
     for(auto& geometry : m_geometries)
     {
-        std::vector<Vertex>{}.swap(geometry.vertices);
+        std::vector<math::vec3>{}.swap(geometry.positions);
+        std::vector<math::vec3>{}.swap(geometry.normals);
+        std::vector<math::vec4>{}.swap(geometry.tangents);
+        std::vector<math::vec2>{}.swap(geometry.texCoords);
+        std::vector<math::vec4>{}.swap(geometry.colors);
         std::vector<uint32_t>{}.swap(geometry.indices);
     }
     for(auto& t : m_textures)

@@ -64,31 +64,31 @@ struct RenderFixture
         return cmd;
     }
 
-    void Finish()
-    {
-        REQUIRE(device.EndOffscreenFrame());
-    }
+    void Finish() { REQUIRE(device.EndOffscreenFrame()); }
 
     render::GeometryGpuHandle MakeTriangle()
     {
-        auto mesh = renderSystem.CreateGeometry({vertices, triangle});
+        auto mesh = renderSystem.CreateGeometry({.positions = positions, .indices = triangle});
         REQUIRE(mesh);
         return geometries.emplace_back(std::move(mesh));
     }
 
     scene::MeshID AddTriangle()
     {
-        auto geometry =
-            resourceStorage.AddGeometry({"triangle", {vertices.begin(), vertices.end()}, {triangle.begin(), triangle.end()}});
-        auto id = resourceStorage.AddMesh({"triangle", geometry, 0, 3});
+        auto geometry = resourceStorage.AddGeometry({
+            .name      = "triangle",
+            .positions = {positions.begin(), positions.end()},
+            .indices   = {triangle.begin(), triangle.end()},
+        });
+        auto id       = resourceStorage.AddMesh({"triangle", geometry, 0, 3});
         REQUIRE(id.IsValid());
         return id;
     }
 
-    const std::array<render::Vertex, 3>      vertices{{
-        {.position = {-0.5f, -0.5f, 0.5f}},
-        {.position = {0.5f, -0.5f, 0.5f}},
-        {.position = {0.f, 0.5f, 0.5f}},
+    const std::array<math::vec3, 3>          positions{{
+        {-0.5f, -0.5f, 0.5f},
+        {0.5f, -0.5f, 0.5f},
+        {0.f, 0.5f, 0.5f},
     }};
     static constexpr std::array<uint32_t, 3> triangle{0, 1, 2};
     ShaderFiles                              files;

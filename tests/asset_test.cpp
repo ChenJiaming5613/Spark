@@ -46,10 +46,13 @@ TEST_CASE("External, data URI and GLB images share one decoded texture", "[asset
         REQUIRE(storage.GetGeometryCount() == 1);
         const auto* geometry = storage.GetGeometry({0});
         REQUIRE(geometry);
-        REQUIRE(geometry->vertices.size() == 6);
+        REQUIRE(geometry->positions.size() == 6);
+        REQUIRE(geometry->normals.size() == 6);
+        REQUIRE(geometry->texCoords.size() == 6);
+        CHECK(geometry->colors.empty());
         CHECK(geometry->indices == std::vector<uint32_t>{0, 1, 2, 0, 1, 2});
-        CHECK(geometry->vertices[1].texCoord.x == 1.f);
-        CHECK(geometry->vertices[0].normal == math::vec3(0, 0, 1));
+        CHECK(geometry->texCoords[1].x == 1.f);
+        CHECK(geometry->normals[0] == math::vec3(0, 0, 1));
         unsigned seen = 0;
         data.GetWorld().each([&](const scene::StaticMeshComponent& binding) {
             const auto* mesh     = storage.GetMesh(binding.mesh);
@@ -164,10 +167,15 @@ TEST_CASE("Sparse overrides are packed independently of the base stride", "[asse
     scene::Scene data;
     REQUIRE(asset::ImportGLTF(data, "a.gltf"));
     REQUIRE(data.GetResourceStorage().GetMeshCount() == 1);
-    const auto& v = data.GetResourceStorage().GetGeometry({0})->vertices;
-    REQUIRE(v.size() == 3);
-    CHECK(v[0].normal == math::vec3(0, 0, 1));
-    CHECK(v[2].position == math::vec3(0, 1, 0));
+    const auto* g = data.GetResourceStorage().GetGeometry({0});
+    REQUIRE(g);
+    REQUIRE(g->positions.size() == 3);
+    REQUIRE(g->normals.size() == 3);
+    CHECK(g->tangents.empty());
+    CHECK(g->texCoords.empty());
+    CHECK(g->colors.empty());
+    CHECK(g->normals[0] == math::vec3(0, 0, 1));
+    CHECK(g->positions[2] == math::vec3(0, 1, 0));
     CHECK(data.GetWorld().count<scene::TransformComponent>() == 3);
     data.GetWorld().each([](flecs::entity e, const scene::StaticMeshComponent& binding) {
         CHECK_FALSE(binding.material.IsValid());
@@ -377,15 +385,17 @@ TEST_CASE("glTF rebuilds a primitive with a tangent parallel to its normal", "[a
     }
     const auto* geometry = storage.GetGeometry({0});
     REQUIRE(geometry);
-    REQUIRE(geometry->vertices.size() == 3);
+    REQUIRE(geometry->positions.size() == 3);
+    REQUIRE(geometry->normals.size() == 3);
+    REQUIRE(geometry->tangents.size() == 3);
     CHECK(geometry->indices == std::vector<uint32_t>{0, 1, 2});
     REQUIRE(storage.GetMaterial({0}));
     CHECK(storage.GetMaterial({0})->normalTexture.IsValid());
-    for(const auto& vertex : geometry->vertices)
-        CHECK(math::dot(vertex.normal, math::vec3(vertex.tangent)) == 0.F);
-    CHECK(geometry->vertices[0].tangent == math::vec4(0, 1, 0, 1));
-    CHECK(geometry->vertices[1].tangent == math::vec4(0, 1, 0, 1));
-    CHECK(geometry->vertices[2].tangent == (source[24] == 0.F ? math::vec4(0, 0, 1, 1) : math::vec4(0, 1, 0, 1)));
+    for(size_t i = 0; i < geometry->positions.size(); ++i)
+        CHECK(math::dot(geometry->normals[i], math::vec3(geometry->tangents[i])) == 0.F);
+    CHECK(geometry->tangents[0] == math::vec4(0, 1, 0, 1));
+    CHECK(geometry->tangents[1] == math::vec4(0, 1, 0, 1));
+    CHECK(geometry->tangents[2] == (source[24] == 0.F ? math::vec4(0, 0, 1, 1) : math::vec4(0, 1, 0, 1)));
 }
 
 TEST_CASE("glTF samplers map to SamplerData without duplicating TextureData", "[asset]")

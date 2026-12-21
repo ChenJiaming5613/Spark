@@ -7,14 +7,31 @@
 #include <cmath>
 namespace spark::render {
 namespace {
-constexpr VkVertexInputBindingDescription   kVertexBinding{0, sizeof(Vertex), VK_VERTEX_INPUT_RATE_VERTEX};
-constexpr VkVertexInputAttributeDescription kVertexAttributes[]{
-    {0, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(Vertex, position)},
-    {1, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(Vertex, normal)},
-    {2, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(Vertex, tangent)},
-    {3, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(Vertex, texCoord)},
-    {4, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(Vertex, color)},
+constexpr std::array<VkVertexInputAttributeDescription, VertexAttributeCount> kVertexAttributes{{
+    {0, 0, VK_FORMAT_R32G32B32_SFLOAT, 0},
+    {1, 1, VK_FORMAT_R32G32B32_SFLOAT, 0},
+    {2, 2, VK_FORMAT_R32G32B32A32_SFLOAT, 0},
+    {3, 3, VK_FORMAT_R32G32_SFLOAT, 0},
+    {4, 4, VK_FORMAT_R32G32B32A32_SFLOAT, 0},
+}};
+
+constexpr std::array<uint32_t, VertexAttributeCount> kAttributeStrides{
+    sizeof(math::vec3), sizeof(math::vec3), sizeof(math::vec4), sizeof(math::vec2), sizeof(math::vec4),
 };
+
+// Offsets inside RenderSystem::m_dummyVertexBuffer (Position is always required).
+constexpr std::array<VkDeviceSize, VertexAttributeCount> kDummyOffsets{0, 0, 16, 32, 48};
+
+std::array<VkVertexInputBindingDescription, VertexAttributeCount> BuildVertexBindings(uint32_t attributeMask)
+{
+    std::array<VkVertexInputBindingDescription, VertexAttributeCount> bindings{};
+    for(uint32_t i = 0; i < VertexAttributeCount; ++i)
+    {
+        const bool present = (attributeMask & (1U << i)) != 0;
+        bindings[i]        = {i, present ? kAttributeStrides[i] : 0U, VK_VERTEX_INPUT_RATE_VERTEX};
+    }
+    return bindings;
+}
 
 }  // namespace
 void ForwardLitPass::Setup(RenderGraphPass& pass)
@@ -64,25 +81,11 @@ bool ForwardLitPass::Execute(RenderGraphContext& context)
        || (count && !frame.lights->WriteHostData(0, std::as_bytes(std::span{lights.data(), count}))))
         return false;
 
-    const auto format = pass.colorAttachments[0]->GetImage().GetFormat();
-    const bool encode = (format == VK_FORMAT_R8G8B8A8_UNORM || format == VK_FORMAT_B8G8R8A8_UNORM)
-                        && pass.colorAttachments[0] == &m_system.m_device->GetBackbufferImageView();
-    const rhi::GraphicsPipelineDesc pipelineDesc{
-        .vertexSpirv      = m_system.m_vertexSpirv,
-        .fragmentSpirv    = encode ? m_system.m_encodePS : m_system.m_fragmentSpirv,
-        .vertexEntry      = "VSMain",
-        .fragmentEntry    = "PSMain",
-        .topology         = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,
-        .cullMode         = VK_CULL_MODE_NONE,
-        .depthTestEnable  = true,
-        .depthWriteEnable = true,
-        .vertexBindings   = std::span{&kVertexBinding, 1},
-        .vertexAttributes = kVertexAttributes,
-        .pipelineLayout   = m_system.m_pipelineLayout,
-    };
-    auto pipeline = m_system.m_device->RequestGraphicsPipeline(pass, pipelineDesc);
-    if(!pipeline || !cmd.BindGraphicsPipeline(*pipeline) || !cmd.SetViewportAndScissor(pass.renderArea))
-        return false;
+    const auto format             = pass.colorAttachments[0]->GetImage().GetFormat();
+    const bool encode             = (format == VK_FORMAT_R8G8B8A8_UNORM || format == VK_FORMAT_B8G8R8A8_UNORM)
+                                    && pass.colorAttachments[0] == &m_system.m_device->GetBackbufferImageView();
+    uint32_t   boundAttributeMask = UINT32_MAX;
+    bool       viewportConfigured = false;
 
     const auto failed = sceneData->m_meshQuery.find([&](flecs::entity entity, const scene::WorldTransformComponent& world,
                                                         const scene::StaticMeshComponent& component) {
@@ -100,8 +103,53 @@ bool ForwardLitPass::Execute(RenderGraphContext& context)
             SPARK_LOG_ERROR("Entity {} references invalid geometry or material", entity.id());
             return true;
         }
-        const auto& geometry = *sceneData->m_geometries[mesh.geometryIndex];
-        if(!cmd.BindVertexBuffer(0, geometry.GetVertexBuffer(), 0)
+        const auto& geometry      = *sceneData->m_geometries[mesh.geometryIndex];
+        const auto  attributeMask = geometry.GetAttributeMask();
+        if(attributeMask != boundAttributeMask)
+        {
+            const auto                      vertexBindings = BuildVertexBindings(attributeMask);
+            const rhi::GraphicsPipelineDesc pipelineDesc{
+                .vertexSpirv      = m_system.m_vertexSpirv,
+                .fragmentSpirv    = encode ? m_system.m_encodePS : m_system.m_fragmentSpirv,
+                .vertexEntry      = "VSMain",
+                .fragmentEntry    = "PSMain",
+                .topology         = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,
+                .cullMode         = VK_CULL_MODE_NONE,
+                .depthTestEnable  = true,
+                .depthWriteEnable = true,
+                .vertexBindings   = vertexBindings,
+                .vertexAttributes = kVertexAttributes,
+                .pipelineLayout   = m_system.m_pipelineLayout,
+            };
+            auto pipeline = m_system.m_device->RequestGraphicsPipeline(pass, pipelineDesc);
+            if(!pipeline || !cmd.BindGraphicsPipeline(*pipeline))
+                return true;
+            if(!viewportConfigured)
+            {
+                if(!cmd.SetViewportAndScissor(pass.renderArea))
+                    return true;
+                viewportConfigured = true;
+            }
+            boundAttributeMask = attributeMask;
+        }
+
+        std::array<const rhi::Buffer*, VertexAttributeCount> vertexBuffers{};
+        std::array<VkDeviceSize, VertexAttributeCount>       vertexOffsets{};
+        for(uint32_t i = 0; i < VertexAttributeCount; ++i)
+        {
+            const auto attr = static_cast<VertexAttribute>(i);
+            if(geometry.HasAttribute(attr))
+            {
+                vertexBuffers[i] = &geometry.GetVertexBuffer();
+                vertexOffsets[i] = geometry.GetAttributeOffset(attr);
+            }
+            else
+            {
+                vertexBuffers[i] = m_system.m_dummyVertexBuffer.Get();
+                vertexOffsets[i] = kDummyOffsets[i];
+            }
+        }
+        if(!cmd.BindVertexBuffers(0, vertexBuffers, vertexOffsets)
            || !cmd.BindIndexBuffer(geometry.GetIndexBuffer(), 0, geometry.GetIndexType())
            || !cmd.PushConstants(VK_SHADER_STAGE_VERTEX_BIT, 0, std::as_bytes(std::span{&world.matrix, 1})))
             return true;
