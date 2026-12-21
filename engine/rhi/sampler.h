@@ -8,7 +8,7 @@ namespace spark::rhi {
 
 class Device;
 
-struct SamplerDesc
+struct SamplerCreateInfo
 {
     VkFilter             minFilter    = VK_FILTER_NEAREST;
     VkFilter             magFilter    = VK_FILTER_NEAREST;

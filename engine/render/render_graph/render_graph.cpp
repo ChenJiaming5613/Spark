@@ -113,7 +113,7 @@ bool RenderGraph::BuildExecutionOrder(std::vector<RenderGraphPass*>& order) cons
         if(pass->m_depthInput)
             inputs.push_back(pass->m_depthInput);
         std::stable_sort(inputs.begin(), inputs.end(),
-                                                  [](auto* a, auto* b) { return a->m_writer->m_index < b->m_writer->m_index; });
+                         [](auto* a, auto* b) { return a->m_writer->m_index < b->m_writer->m_index; });
         for(auto* t : inputs)
             if(!self(self, t->m_writer, live))
                 return false;
@@ -134,9 +134,9 @@ bool RenderGraph::BuildExecutionOrder(std::vector<RenderGraphPass*>& order) cons
 
 bool RenderGraph::CompileTextures(Plan& plan, const std::vector<RenderGraphPass*>& order) const
 {
-    const auto&                 out = plan.output;
-    std::vector<rhi::ImageDesc> resolved(m_textures.size());
-    std::vector<unsigned>       readers(m_textures.size());
+    const auto&                       out = plan.output;
+    std::vector<rhi::ImageCreateInfo> resolved(m_textures.size());
+    std::vector<unsigned>             readers(m_textures.size());
     plan.mapping.resize(m_textures.size(), UINT32_MAX);
     for(auto& t : m_textures)
     {

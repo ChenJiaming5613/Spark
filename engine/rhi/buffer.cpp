@@ -4,14 +4,14 @@
 
 namespace spark::rhi {
 
-Buffer::Buffer(Device& device, VmaAllocator_T* allocator, VkBuffer buffer, VmaAllocation_T* allocation, const BufferDesc& bufferDesc)
+Buffer::Buffer(Device& device, VmaAllocator_T* allocator, VkBuffer buffer, VmaAllocation_T* allocation, const BufferCreateInfo& bufferCreateInfo)
     : m_device(&device)
     , m_allocator(allocator)
     , m_buffer(buffer)
     , m_allocation(allocation)
-    , m_size(bufferDesc.size)
-    , m_usage(bufferDesc.usage)
-    , m_memoryType(bufferDesc.memoryType)
+    , m_size(bufferCreateInfo.size)
+    , m_usage(bufferCreateInfo.usage)
+    , m_memoryType(bufferCreateInfo.memoryType)
 {
 }
 

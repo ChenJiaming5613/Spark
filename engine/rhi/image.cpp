@@ -66,13 +66,13 @@ ImageView::~ImageView()
     }
 }
 
-Image::Image(Device& device, VkImage externalImage, const ImageDesc& info)
+Image::Image(Device& device, VkImage externalImage, const ImageCreateInfo& imageCreateInfo)
     : m_device(&device)
     , m_image(externalImage)
     , m_isExternalImage(true)
-    , m_format(info.format)
-    , m_extent(info.extent)
-    , m_usage(info.usage)
+    , m_format(imageCreateInfo.format)
+    , m_extent(imageCreateInfo.extent)
+    , m_usage(imageCreateInfo.usage)
 {
     m_view = MakeHandle<ImageView>(device, m_image, m_format, this);
     if(!m_view || !m_view->IsValid())
@@ -81,14 +81,14 @@ Image::Image(Device& device, VkImage externalImage, const ImageDesc& info)
     }
 }
 
-Image::Image(Device& device, VmaAllocator_T* allocator, VkImage image, VmaAllocation_T* allocation, const ImageDesc& info)
+Image::Image(Device& device, VmaAllocator_T* allocator, VkImage image, VmaAllocation_T* allocation, const ImageCreateInfo& imageCreateInfo)
     : m_device(&device)
     , m_allocator(allocator)
     , m_image(image)
     , m_allocation(allocation)
-    , m_format(info.format)
-    , m_extent(info.extent)
-    , m_usage(info.usage)
+    , m_format(imageCreateInfo.format)
+    , m_extent(imageCreateInfo.extent)
+    , m_usage(imageCreateInfo.usage)
 {
     m_view = MakeHandle<ImageView>(device, m_image, m_format, this);
     if(!m_view || !m_view->IsValid())

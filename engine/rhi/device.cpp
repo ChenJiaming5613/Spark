@@ -220,29 +220,29 @@ const ImageView* Device::GetOrCreateDefaultDepthAttachment(VkExtent2D extent)
     return &m_defaultDepthImage->GetView();
 }
 
-BufferHandle Device::CreateBuffer(const BufferDesc& bufferInfo)
+BufferHandle Device::CreateBuffer(const BufferCreateInfo& bufferCreateInfo)
 {
-    if(m_device == VK_NULL_HANDLE || m_allocator == nullptr || bufferInfo.size == 0 || bufferInfo.usage == 0
-       || (bufferInfo.memoryType != BufferMemoryType::HostVisible && bufferInfo.memoryType != BufferMemoryType::DeviceLocal
-           && bufferInfo.memoryType != BufferMemoryType::Readback))
+    if(m_device == VK_NULL_HANDLE || m_allocator == nullptr || bufferCreateInfo.size == 0 || bufferCreateInfo.usage == 0
+       || (bufferCreateInfo.memoryType != BufferMemoryType::HostVisible && bufferCreateInfo.memoryType != BufferMemoryType::DeviceLocal
+           && bufferCreateInfo.memoryType != BufferMemoryType::Readback))
     {
         SPARK_LOG_ERROR("Invalid buffer request.");
         return {};
     }
 
-    const VkBufferCreateInfo bufferCreateInfo{
+    const VkBufferCreateInfo vkBufferCreateInfo{
         .sType       = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
-        .size        = bufferInfo.size,
-        .usage       = bufferInfo.usage,
+        .size        = bufferCreateInfo.size,
+        .usage       = bufferCreateInfo.usage,
         .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
     };
     VmaAllocationCreateInfo allocationInfo{};
-    if(bufferInfo.memoryType == BufferMemoryType::HostVisible)
+    if(bufferCreateInfo.memoryType == BufferMemoryType::HostVisible)
     {
         allocationInfo.usage = VMA_MEMORY_USAGE_AUTO;
         allocationInfo.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT;
     }
-    else if(bufferInfo.memoryType == BufferMemoryType::Readback)
+    else if(bufferCreateInfo.memoryType == BufferMemoryType::Readback)
     {
         allocationInfo.usage          = VMA_MEMORY_USAGE_AUTO;
         allocationInfo.flags          = VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT;
@@ -256,37 +256,37 @@ BufferHandle Device::CreateBuffer(const BufferDesc& bufferInfo)
 
     VkBuffer      buffer     = VK_NULL_HANDLE;
     VmaAllocation allocation = nullptr;
-    if(vmaCreateBuffer(m_allocator, &bufferCreateInfo, &allocationInfo, &buffer, &allocation, nullptr) != VK_SUCCESS)
+    if(vmaCreateBuffer(m_allocator, &vkBufferCreateInfo, &allocationInfo, &buffer, &allocation, nullptr) != VK_SUCCESS)
     {
         SPARK_LOG_ERROR("vmaCreateBuffer failed.");
         return {};
     }
 
-    return BufferHandle(new Buffer(*this, m_allocator, buffer, allocation, bufferInfo));
+    return BufferHandle(new Buffer(*this, m_allocator, buffer, allocation, bufferCreateInfo));
 }
 
-ImageHandle Device::CreateImage(const ImageDesc& info)
+ImageHandle Device::CreateImage(const ImageCreateInfo& imageCreateInfo)
 {
-    if(m_device == VK_NULL_HANDLE || m_allocator == nullptr || info.format == VK_FORMAT_UNDEFINED
-       || info.extent.width == 0 || info.extent.height == 0 || info.usage == 0)
+    if(m_device == VK_NULL_HANDLE || m_allocator == nullptr || imageCreateInfo.format == VK_FORMAT_UNDEFINED
+       || imageCreateInfo.extent.width == 0 || imageCreateInfo.extent.height == 0 || imageCreateInfo.usage == 0)
     {
         SPARK_LOG_ERROR("Invalid image request.");
         return {};
     }
 
-    const bool usesDepthStencil = (info.usage & VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT) != 0;
-    if(usesDepthStencil && !IsDepthStencilFormat(info.format))
+    const bool usesDepthStencil = (imageCreateInfo.usage & VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT) != 0;
+    if(usesDepthStencil && !IsDepthStencilFormat(imageCreateInfo.format))
     {
         SPARK_LOG_ERROR("Depth/stencil attachment usage requires a depth/stencil format.");
         return {};
     }
 
     VkFormatProperties formatProperties{};
-    vkGetPhysicalDeviceFormatProperties(m_physicalDevice, info.format, &formatProperties);
+    vkGetPhysicalDeviceFormatProperties(m_physicalDevice, imageCreateInfo.format, &formatProperties);
     VkFormatFeatureFlags requiredFeatures = 0;
-    if((info.usage & VK_IMAGE_USAGE_SAMPLED_BIT) != 0)
+    if((imageCreateInfo.usage & VK_IMAGE_USAGE_SAMPLED_BIT) != 0)
         requiredFeatures |= VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT;
-    if((info.usage & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) != 0)
+    if((imageCreateInfo.usage & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) != 0)
         requiredFeatures |= VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT;
     if(usesDepthStencil)
         requiredFeatures |= VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT;
@@ -297,31 +297,32 @@ ImageHandle Device::CreateImage(const ImageDesc& info)
     }
 
     VkImageFormatProperties imageProperties{};
-    VkResult result = vkGetPhysicalDeviceImageFormatProperties(m_physicalDevice, info.format, VK_IMAGE_TYPE_2D,
-                                                               VK_IMAGE_TILING_OPTIMAL, info.usage, 0, &imageProperties);
+    VkResult result = vkGetPhysicalDeviceImageFormatProperties(m_physicalDevice, imageCreateInfo.format, VK_IMAGE_TYPE_2D,
+                                                               VK_IMAGE_TILING_OPTIMAL, imageCreateInfo.usage, 0, &imageProperties);
     if(result != VK_SUCCESS)
     {
         SPARK_LOG_ERROR("vkGetPhysicalDeviceImageFormatProperties failed ({})", static_cast<int>(result));
         return {};
     }
-    if(info.extent.width > imageProperties.maxExtent.width || info.extent.height > imageProperties.maxExtent.height
-       || imageProperties.maxExtent.depth == 0 || imageProperties.maxMipLevels == 0
-       || imageProperties.maxArrayLayers == 0 || (imageProperties.sampleCounts & VK_SAMPLE_COUNT_1_BIT) == 0)
+    if(imageCreateInfo.extent.width > imageProperties.maxExtent.width
+       || imageCreateInfo.extent.height > imageProperties.maxExtent.height || imageProperties.maxExtent.depth == 0
+       || imageProperties.maxMipLevels == 0 || imageProperties.maxArrayLayers == 0
+       || (imageProperties.sampleCounts & VK_SAMPLE_COUNT_1_BIT) == 0)
     {
         SPARK_LOG_ERROR("Image dimensions exceed device limits.");
         return {};
     }
 
-    const VkImageCreateInfo imageCreateInfo{
+    const VkImageCreateInfo vkImageCreateInfo{
         .sType         = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
         .imageType     = VK_IMAGE_TYPE_2D,
-        .format        = info.format,
-        .extent        = {info.extent.width, info.extent.height, 1},
+        .format        = imageCreateInfo.format,
+        .extent        = {imageCreateInfo.extent.width, imageCreateInfo.extent.height, 1},
         .mipLevels     = 1,
         .arrayLayers   = 1,
         .samples       = VK_SAMPLE_COUNT_1_BIT,
         .tiling        = VK_IMAGE_TILING_OPTIMAL,
-        .usage         = info.usage,
+        .usage         = imageCreateInfo.usage,
         .sharingMode   = VK_SHARING_MODE_EXCLUSIVE,
         .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
     };
@@ -331,40 +332,40 @@ ImageHandle Device::CreateImage(const ImageDesc& info)
 
     VkImage       image      = VK_NULL_HANDLE;
     VmaAllocation allocation = nullptr;
-    result = vmaCreateImage(m_allocator, &imageCreateInfo, &allocationInfo, &image, &allocation, nullptr);
+    result = vmaCreateImage(m_allocator, &vkImageCreateInfo, &allocationInfo, &image, &allocation, nullptr);
     if(result != VK_SUCCESS)
     {
         SPARK_LOG_ERROR("vmaCreateImage failed ({})", static_cast<int>(result));
         return {};
     }
 
-    ImageHandle handle(new Image(*this, m_allocator, image, allocation, info));
+    ImageHandle handle(new Image(*this, m_allocator, image, allocation, imageCreateInfo));
     if(!handle->IsValid())
         return {};
     return handle;
 }
 
-SamplerHandle Device::CreateSampler(const SamplerDesc& info)
+SamplerHandle Device::CreateSampler(const SamplerCreateInfo& samplerCreateInfo)
 {
-    const bool nearestClamp = info.minFilter == VK_FILTER_NEAREST && info.magFilter == VK_FILTER_NEAREST
-                              && info.addressModeU == VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE
-                              && info.addressModeV == VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
-    const bool linearRepeat = info.minFilter == VK_FILTER_LINEAR && info.magFilter == VK_FILTER_LINEAR
-                              && info.addressModeU == VK_SAMPLER_ADDRESS_MODE_REPEAT
-                              && info.addressModeV == VK_SAMPLER_ADDRESS_MODE_REPEAT;
+    const bool nearestClamp = samplerCreateInfo.minFilter == VK_FILTER_NEAREST && samplerCreateInfo.magFilter == VK_FILTER_NEAREST
+                              && samplerCreateInfo.addressModeU == VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE
+                              && samplerCreateInfo.addressModeV == VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    const bool linearRepeat = samplerCreateInfo.minFilter == VK_FILTER_LINEAR && samplerCreateInfo.magFilter == VK_FILTER_LINEAR
+                              && samplerCreateInfo.addressModeU == VK_SAMPLER_ADDRESS_MODE_REPEAT
+                              && samplerCreateInfo.addressModeV == VK_SAMPLER_ADDRESS_MODE_REPEAT;
     if(m_device == VK_NULL_HANDLE || (!nearestClamp && !linearRepeat))
     {
         SPARK_LOG_ERROR("Invalid sampler request.");
         return {};
     }
 
-    const VkSamplerCreateInfo samplerInfo{
+    const VkSamplerCreateInfo vkSamplerCreateInfo{
         .sType                   = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
-        .magFilter               = info.magFilter,
-        .minFilter               = info.minFilter,
+        .magFilter               = samplerCreateInfo.magFilter,
+        .minFilter               = samplerCreateInfo.minFilter,
         .mipmapMode              = VK_SAMPLER_MIPMAP_MODE_NEAREST,
-        .addressModeU            = info.addressModeU,
-        .addressModeV            = info.addressModeV,
+        .addressModeU            = samplerCreateInfo.addressModeU,
+        .addressModeV            = samplerCreateInfo.addressModeV,
         .addressModeW            = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
         .mipLodBias              = 0.0F,
         .anisotropyEnable        = VK_FALSE,
@@ -378,7 +379,7 @@ SamplerHandle Device::CreateSampler(const SamplerDesc& info)
     };
 
     VkSampler      sampler = VK_NULL_HANDLE;
-    const VkResult result  = vkCreateSampler(m_device, &samplerInfo, nullptr, &sampler);
+    const VkResult result  = vkCreateSampler(m_device, &vkSamplerCreateInfo, nullptr, &sampler);
     if(result != VK_SUCCESS)
     {
         SPARK_LOG_ERROR("vkCreateSampler failed ({})", static_cast<int>(result));
@@ -693,20 +694,20 @@ bool Device::NextFrameContext()
     return true;
 }
 
-SemaphoreHandle Device::CreateSemaphore(VkSemaphoreTypeKHR semaphoreType)
+SemaphoreHandle Device::CreateSemaphore(const SemaphoreCreateInfo& semaphoreCreateInfo)
 {
-    if(semaphoreType != VK_SEMAPHORE_TYPE_BINARY_KHR)
+    if(semaphoreCreateInfo.semaphoreType != VK_SEMAPHORE_TYPE_BINARY_KHR)
         return nullptr;
 
-    const VkSemaphoreCreateInfo createInfo{.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
+    const VkSemaphoreCreateInfo vkSemaphoreCreateInfo{.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
     VkSemaphore                 semaphore = VK_NULL_HANDLE;
-    const VkResult              result    = vkCreateSemaphore(m_device, &createInfo, nullptr, &semaphore);
+    const VkResult              result    = vkCreateSemaphore(m_device, &vkSemaphoreCreateInfo, nullptr, &semaphore);
     if(result != VK_SUCCESS)
     {
         SPARK_LOG_ERROR("vkCreateSemaphore failed ({})", static_cast<int>(result));
         return {};
     }
-    return SemaphoreHandle(new Semaphore(*this, semaphore, semaphoreType));
+    return SemaphoreHandle(new Semaphore(*this, semaphore, semaphoreCreateInfo));
 }
 
 VkQueue Device::GetPresentQueue() const
@@ -729,7 +730,7 @@ bool Device::RegisterSwapchainImages(std::span<const VkImage> images, VkExtent2D
        || (usage & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) == 0 || swapchainLayout == VK_IMAGE_LAYOUT_UNDEFINED)
         return false;
 
-    const ImageDesc imageInfo{
+    const ImageCreateInfo imageCreateInfo{
         .format = format,
         .extent = extent,
         .usage  = usage,
@@ -739,7 +740,7 @@ bool Device::RegisterSwapchainImages(std::span<const VkImage> images, VkExtent2D
     swapchainImages.reserve(images.size());
     for(auto image : images)
     {
-        auto backBuffer = MakeHandle<Image>(*this, image, imageInfo);
+        ImageHandle backBuffer(new Image(*this, image, imageCreateInfo));
         backBuffer->SetSwapchainLayout(swapchainLayout);
         if(!backBuffer->IsValid())
         {
@@ -780,7 +781,7 @@ bool Device::InitOffscreenBackbuffer(VkExtent2D extent, VkFormat format, uint32_
         return false;
     }
 
-    const ImageDesc desc{
+    const ImageCreateInfo imageCreateInfo{
         .format = format,
         .extent = extent,
         .usage  = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
@@ -789,7 +790,7 @@ bool Device::InitOffscreenBackbuffer(VkExtent2D extent, VkFormat format, uint32_
     images.reserve(imageCount);
     for(uint32_t i = 0; i < imageCount; ++i)
     {
-        ImageHandle image = CreateImage(desc);
+        ImageHandle image = CreateImage(imageCreateInfo);
         if(!image || !image->IsValid())
         {
             SPARK_LOG_ERROR("Failed to create offscreen backbuffer image {}.", i);
@@ -1118,9 +1119,9 @@ GraphicsPipelineHandle Device::RequestGraphicsPipeline(const RenderPassInfo& ren
     }
 
     const auto* color = renderPassInfo.colorAttachmentCount ? renderPassInfo.colorAttachments[0] : nullptr;
-    if(color && (!color->IsValid() || color->GetDevice() != this
-                 || !(color->GetImage().GetUsage() & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT)
-                 || color->GetImage().GetFormat() == VK_FORMAT_UNDEFINED))
+    if(color
+       && (!color->IsValid() || color->GetDevice() != this || !(color->GetImage().GetUsage() & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT)
+           || color->GetImage().GetFormat() == VK_FORMAT_UNDEFINED))
     {
         SPARK_LOG_ERROR("Invalid pipeline color attachment.");
         return nullptr;
@@ -1523,7 +1524,7 @@ Device::FrameContext::FrameContext(Device* device, uint32_t frameContextIndex)
                    CommandPool(*device, device->GetQueueInfo().queueFamilyIndices[static_cast<size_t>(QueueType::Compute)]),
                    CommandPool(*device, device->GetQueueInfo().queueFamilyIndices[static_cast<size_t>(QueueType::Transfer)])}
     , fence(device->CreateFence())
-    , renderAcquireSemaphore(device->CreateSemaphore(VK_SEMAPHORE_TYPE_BINARY_KHR))
+    , renderAcquireSemaphore(device->CreateSemaphore({.semaphoreType = VK_SEMAPHORE_TYPE_BINARY_KHR}))
 {
 }
 

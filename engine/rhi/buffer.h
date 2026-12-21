@@ -20,7 +20,7 @@ enum class BufferMemoryType : uint8_t
     Readback,
 };
 
-struct BufferDesc
+struct BufferCreateInfo
 {
     VkDeviceSize       size       = 0;
     VkBufferUsageFlags usage      = 0;
@@ -44,7 +44,7 @@ public:
 private:
     friend class Device;
 
-    Buffer(Device& device, VmaAllocator_T* allocator, VkBuffer buffer, VmaAllocation_T* allocation, const BufferDesc& bufferDesc);
+    Buffer(Device& device, VmaAllocator_T* allocator, VkBuffer buffer, VmaAllocation_T* allocation, const BufferCreateInfo& bufferCreateInfo);
 
     Device*            m_device     = nullptr;
     VmaAllocator_T*    m_allocator  = nullptr;

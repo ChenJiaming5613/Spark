@@ -4,8 +4,8 @@
 namespace spark::render {
 struct RenderGraph::CompiledRenderGraphTexture
 {
-    rhi::ImageDesc image{};
-    uint32_t       lastUse = 0;
+    rhi::ImageCreateInfo image{};
+    uint32_t             lastUse = 0;
 };
 struct RenderGraph::CompiledRenderGraphPass
 {

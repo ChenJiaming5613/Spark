@@ -8,10 +8,10 @@ void SemaphoreDeleter::operator()(Semaphore* semaphore)
     delete semaphore;
 }
 
-Semaphore::Semaphore(Device& device, VkSemaphore semaphore, VkSemaphoreTypeKHR semaphoreType)
+Semaphore::Semaphore(Device& device, VkSemaphore semaphore, const SemaphoreCreateInfo& semaphoreCreateInfo)
     : m_device(&device)
     , m_semaphore(semaphore)
-    , m_semaphoreType(semaphoreType)
+    , m_semaphoreType(semaphoreCreateInfo.semaphoreType)
 {
 }
 

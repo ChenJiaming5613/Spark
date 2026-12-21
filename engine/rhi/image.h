@@ -14,7 +14,7 @@ class Image;
 class CommandBuffer;
 class RenderPass;
 
-struct ImageDesc
+struct ImageCreateInfo
 {
     VkFormat          format = VK_FORMAT_UNDEFINED;
     VkExtent2D        extent = {};
@@ -50,7 +50,6 @@ using ImageViewHandle = IntrusivePtr<ImageView>;
 class Image : public IntrusivePtrEnabled<Image, std::default_delete<Image>, MultiThreadCounter>
 {
 public:
-    Image(Device& device, VkImage externalImage, const ImageDesc& info);
     ~Image();
 
     bool              IsValid() const;
@@ -70,7 +69,8 @@ private:
     VkImageLayout GetSwapchainLayout() const { return m_swapchainLayout; }
     void          SetSwapchainLayout(VkImageLayout layout) { m_swapchainLayout = layout; }
 
-    Image(Device& device, VmaAllocator_T* allocator, VkImage image, VmaAllocation_T* allocation, const ImageDesc& info);
+    Image(Device& device, VkImage externalImage, const ImageCreateInfo& imageCreateInfo);
+    Image(Device& device, VmaAllocator_T* allocator, VkImage image, VmaAllocation_T* allocation, const ImageCreateInfo& imageCreateInfo);
 
     Device*           m_device          = nullptr;
     VmaAllocator_T*   m_allocator       = nullptr;

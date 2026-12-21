@@ -15,7 +15,7 @@
 namespace {
 
 using spark::rhi::BackbufferRenderPassType;
-using spark::rhi::BufferDesc;
+using spark::rhi::BufferCreateInfo;
 using spark::rhi::BufferHandle;
 using spark::rhi::BufferMemoryType;
 using spark::rhi::CommandBuffer;
@@ -108,12 +108,12 @@ private:
            || !spark::utils::ReadFile("shaders/indexed_quad_PSMain.frag.spv", m_fragmentSpirv))
             return false;
 
-        m_vertexStaging = device.CreateBuffer(BufferDesc{
+        m_vertexStaging = device.CreateBuffer(BufferCreateInfo{
             .size       = sizeof(kVertices),
             .usage      = VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
             .memoryType = BufferMemoryType::HostVisible,
         });
-        m_indexStaging  = device.CreateBuffer(BufferDesc{
+        m_indexStaging  = device.CreateBuffer(BufferCreateInfo{
             .size       = sizeof(kIndices),
             .usage      = VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
             .memoryType = BufferMemoryType::HostVisible,
@@ -122,12 +122,12 @@ private:
            || !m_indexStaging->WriteHostData(0, std::as_bytes(std::span{kIndices})))
             return false;
 
-        m_vertexBuffer = device.CreateBuffer(BufferDesc{
+        m_vertexBuffer = device.CreateBuffer(BufferCreateInfo{
             .size       = sizeof(kVertices),
             .usage      = VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
             .memoryType = BufferMemoryType::DeviceLocal,
         });
-        m_indexBuffer  = device.CreateBuffer(BufferDesc{
+        m_indexBuffer  = device.CreateBuffer(BufferCreateInfo{
             .size       = sizeof(kIndices),
             .usage      = VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
             .memoryType = BufferMemoryType::DeviceLocal,

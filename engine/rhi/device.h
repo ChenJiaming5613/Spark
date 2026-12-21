@@ -86,10 +86,10 @@ public:
     // and its resources alive through the last recorded or submitted GPU use.
     DescriptorSetHandle AllocateDescriptorSet(const DescriptorSetLayout& layout);
 
-    BufferHandle    CreateBuffer(const BufferDesc& bufferInfo);
-    ImageHandle     CreateImage(const ImageDesc& info);
-    SamplerHandle   CreateSampler(const SamplerDesc& info);
-    SemaphoreHandle CreateSemaphore(VkSemaphoreTypeKHR semaphoreType);
+    BufferHandle    CreateBuffer(const BufferCreateInfo& bufferCreateInfo);
+    ImageHandle     CreateImage(const ImageCreateInfo& imageCreateInfo);
+    SamplerHandle   CreateSampler(const SamplerCreateInfo& samplerCreateInfo);
+    SemaphoreHandle CreateSemaphore(const SemaphoreCreateInfo& semaphoreCreateInfo);
     FenceHandle     CreateFence();
 
     // A successful enqueue moves cmd into the pending batch. If a completion fence

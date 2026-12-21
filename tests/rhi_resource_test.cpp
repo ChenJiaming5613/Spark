@@ -326,27 +326,27 @@ TEST_CASE("RHI image and sampler requests reject invalid descriptions", "[rhi][r
     DeviceFixture fixture;
     Device&       device = fixture.device;
 
-    ImageDesc invalid{};
-    CHECK_FALSE(device.CreateImage(invalid));
-    invalid.format = VK_FORMAT_R8G8B8A8_UNORM;
-    CHECK_FALSE(device.CreateImage(invalid));
-    invalid.extent = {64, 64};
-    CHECK_FALSE(device.CreateImage(invalid));
+    ImageCreateInfo invalidCreateInfo{};
+    CHECK_FALSE(device.CreateImage(invalidCreateInfo));
+    invalidCreateInfo.format = VK_FORMAT_R8G8B8A8_UNORM;
+    CHECK_FALSE(device.CreateImage(invalidCreateInfo));
+    invalidCreateInfo.extent = {64, 64};
+    CHECK_FALSE(device.CreateImage(invalidCreateInfo));
 
-    const ImageDesc valid{
+    const ImageCreateInfo validCreateInfo{
         .format = VK_FORMAT_R8G8B8A8_UNORM,
         .extent = {64, 64},
         .usage  = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
     };
-    REQUIRE(device.CreateImage(valid));
+    REQUIRE(device.CreateImage(validCreateInfo));
 
-    SamplerDesc samplerInfo{
+    SamplerCreateInfo samplerCreateInfo{
         .minFilter = VK_FILTER_LINEAR,
     };
-    CHECK_FALSE(device.CreateSampler(samplerInfo));
+    CHECK_FALSE(device.CreateSampler(samplerCreateInfo));
 
-    samplerInfo = {};
-    REQUIRE(device.CreateSampler(samplerInfo));
+    samplerCreateInfo = {};
+    REQUIRE(device.CreateSampler(samplerCreateInfo));
     REQUIRE(device.CreateSampler({VK_FILTER_LINEAR, VK_FILTER_LINEAR, VK_SAMPLER_ADDRESS_MODE_REPEAT, VK_SAMPLER_ADDRESS_MODE_REPEAT}));
 }
 
@@ -355,19 +355,19 @@ TEST_CASE("RHI image creation follows requested usage features", "[rhi][resource
     DeviceFixture fixture;
     Device&       device = fixture.device;
 
-    const ImageDesc colorAttachment{
+    const ImageCreateInfo colorAttachmentCreateInfo{
         .format = VK_FORMAT_R8G8B8A8_UNORM,
         .extent = {64, 64},
         .usage  = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,
     };
-    REQUIRE(device.CreateImage(colorAttachment));
+    REQUIRE(device.CreateImage(colorAttachmentCreateInfo));
 
-    const ImageDesc colorAttachmentAndSampled{
+    const ImageCreateInfo colorAttachmentAndSampledCreateInfo{
         .format = VK_FORMAT_R8G8B8A8_UNORM,
         .extent = {64, 64},
         .usage  = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
     };
-    REQUIRE(device.CreateImage(colorAttachmentAndSampled));
+    REQUIRE(device.CreateImage(colorAttachmentAndSampledCreateInfo));
 }
 
 TEST_CASE("RHI render pass accepts a normal color attachment", "[rhi][resource]")
@@ -376,18 +376,18 @@ TEST_CASE("RHI render pass accepts a normal color attachment", "[rhi][resource]"
     Device&       device = fixture.device;
     REQUIRE(device.NextFrameContext());
 
-    const ImageDesc colorAttachment{
+    const ImageCreateInfo colorAttachmentCreateInfo{
         .format = VK_FORMAT_R8G8B8A8_UNORM,
         .extent = {64, 64},
         .usage  = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,
     };
-    const ImageDesc sampledOnly{
+    const ImageCreateInfo sampledOnlyCreateInfo{
         .format = VK_FORMAT_R8G8B8A8_UNORM,
         .extent = {64, 64},
         .usage  = VK_IMAGE_USAGE_SAMPLED_BIT,
     };
-    auto image   = device.CreateImage(colorAttachment);
-    auto texture = device.CreateImage(sampledOnly);
+    auto image   = device.CreateImage(colorAttachmentCreateInfo);
+    auto texture = device.CreateImage(sampledOnlyCreateInfo);
     REQUIRE(image);
     REQUIRE(texture);
 
@@ -534,12 +534,12 @@ TEST_CASE("RHI combined image sampler writes are validated and frozen", "[rhi][r
     DeviceFixture fixture;
     Device&       device = fixture.device;
 
-    const ImageDesc imageInfo{
+    const ImageCreateInfo imageCreateInfo{
         .format = VK_FORMAT_R8G8B8A8_UNORM,
         .extent = {64, 64},
         .usage  = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
     };
-    auto image   = device.CreateImage(imageInfo);
+    auto image   = device.CreateImage(imageCreateInfo);
     auto sampler = device.CreateSampler({});
     REQUIRE(image);
     REQUIRE(sampler);
@@ -599,23 +599,23 @@ TEST_CASE("RHI uniform buffer descriptor writes are validated and frozen", "[rhi
     DeviceFixture fixture;
     Device&       device = fixture.device;
 
-    const BufferDesc uboDesc{
+    const BufferCreateInfo uboCreateInfo{
         .size       = 64,
         .usage      = VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
         .memoryType = BufferMemoryType::HostVisible,
     };
-    auto            ubo          = device.CreateBuffer(uboDesc);
-    auto            missingUsage = device.CreateBuffer({
+    auto                  ubo          = device.CreateBuffer(uboCreateInfo);
+    auto                  missingUsage = device.CreateBuffer({
         .size       = 64,
         .usage      = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
         .memoryType = BufferMemoryType::HostVisible,
     });
-    const ImageDesc imageInfo{
+    const ImageCreateInfo imageCreateInfo{
         .format = VK_FORMAT_R8G8B8A8_UNORM,
         .extent = {64, 64},
         .usage  = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
     };
-    auto image   = device.CreateImage(imageInfo);
+    auto image   = device.CreateImage(imageCreateInfo);
     auto sampler = device.CreateSampler({});
     REQUIRE(ubo);
     REQUIRE(missingUsage);
@@ -634,7 +634,7 @@ TEST_CASE("RHI uniform buffer descriptor writes are validated and frozen", "[rhi
     CHECK_FALSE(set->HasWrittenBinding(0));
 
     DeviceFixture      other;
-    const BufferHandle foreignBuffer = other.device.CreateBuffer(uboDesc);
+    const BufferHandle foreignBuffer = other.device.CreateBuffer(uboCreateInfo);
     REQUIRE(foreignBuffer);
     CHECK_FALSE(set->WriteUniformBuffer(1, *ubo, 0, 64));
     CHECK_FALSE(set->WriteUniformBuffer(2, *ubo, 0, 64));
@@ -676,12 +676,12 @@ TEST_CASE("RHI buffer to image copy validates regions", "[rhi][resource]")
     });
     REQUIRE(staging);
 
-    const ImageDesc imageInfo{
+    const ImageCreateInfo imageCreateInfo{
         .format = VK_FORMAT_R8G8B8A8_UNORM,
         .extent = {64, 64},
         .usage  = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
     };
-    auto image = device.CreateImage(imageInfo);
+    auto image = device.CreateImage(imageCreateInfo);
     REQUIRE(image);
 
     VkBufferImageCopy region{
@@ -703,9 +703,9 @@ TEST_CASE("RHI buffer to image copy validates regions", "[rhi][resource]")
     region.imageExtent.width = 65;
     CHECK_FALSE(command->CopyBufferToImage(*staging, *image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, region));
 
-    ImageDesc srgbInfo = imageInfo;
-    srgbInfo.format    = VK_FORMAT_R8G8B8A8_SRGB;
-    auto srgbImage     = device.CreateImage(srgbInfo);
+    ImageCreateInfo srgbCreateInfo = imageCreateInfo;
+    srgbCreateInfo.format          = VK_FORMAT_R8G8B8A8_SRGB;
+    auto srgbImage                 = device.CreateImage(srgbCreateInfo);
     REQUIRE(srgbImage);
     region.imageExtent.width = 64;
     CHECK(command->CopyBufferToImage(*staging, *srgbImage, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, region));
@@ -714,15 +714,15 @@ TEST_CASE("RHI buffer to image copy validates regions", "[rhi][resource]")
 
 TEST_CASE("RHI identical buffer descriptions create independent resources", "[rhi][resource]")
 {
-    DeviceFixture    fixture;
-    const BufferDesc desc{
+    DeviceFixture          fixture;
+    const BufferCreateInfo bufferCreateInfo{
         .size       = 64,
         .usage      = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
         .memoryType = BufferMemoryType::HostVisible,
     };
 
-    auto first  = fixture.device.CreateBuffer(desc);
-    auto second = fixture.device.CreateBuffer(desc);
+    auto first  = fixture.device.CreateBuffer(bufferCreateInfo);
+    auto second = fixture.device.CreateBuffer(bufferCreateInfo);
     REQUIRE(first);
     REQUIRE(second);
     CHECK(first != second);

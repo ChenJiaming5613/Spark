@@ -5,6 +5,11 @@
 
 namespace spark::rhi {
 
+struct SemaphoreCreateInfo
+{
+    VkSemaphoreTypeKHR semaphoreType = VK_SEMAPHORE_TYPE_BINARY_KHR;
+};
+
 class Device;
 class Semaphore;
 struct SemaphoreDeleter
@@ -28,7 +33,7 @@ public:
 private:
     friend class Device;
 
-    Semaphore(Device& device, VkSemaphore semaphore, VkSemaphoreTypeKHR semaphoreType);
+    Semaphore(Device& device, VkSemaphore semaphore, const SemaphoreCreateInfo& semaphoreCreateInfo);
 
     Device*            m_device        = nullptr;
     VkSemaphore        m_semaphore     = VK_NULL_HANDLE;
