@@ -16,6 +16,7 @@
 #include "render_pass.h"
 #include "sampler.h"
 #include "semaphore.h"
+#include "shader_reflection.h"
 #include "base/intrusive.h"
 
 namespace spark::rhi {
@@ -76,10 +77,14 @@ public:
     GraphicsPipelineHandle RequestGraphicsPipeline(const RenderPassInfo& renderPassInfo, const GraphicsPipelineDesc& pipelineDesc);
     // Returns the render pass handle matching renderPassInfo. Used by external renderers that build pipelines from
     // raw Vulkan handles (e.g. ImGui_ImplVulkan). The render pass stays owned and cached by this Device.
-    [[nodiscard]] VkRenderPass   GetRenderPass(const RenderPassInfo& renderPassInfo);
-    const DescriptorSetLayout*   RequestDescriptorSetLayout(std::span<const VkDescriptorSetLayoutBinding> bindings);
-    const PipelineLayout*        RequestPipelineLayout(std::span<const DescriptorSetLayout* const> setLayouts,
-                                                       std::span<const VkPushConstantRange>        pushConstantRanges = {});
+    [[nodiscard]] VkRenderPass GetRenderPass(const RenderPassInfo& renderPassInfo);
+    const DescriptorSetLayout* RequestDescriptorSetLayout(std::span<const VkDescriptorSetLayoutBinding> bindings);
+    const PipelineLayout*      RequestPipelineLayout(std::span<const DescriptorSetLayout* const> setLayouts,
+                                                     std::span<const VkPushConstantRange>        pushConstantRanges = {});
+    [[nodiscard]] const PipelineLayout* RequestPipelineLayoutFromShaders(std::span<const ShaderStageInfo> stages,
+                                                                         std::span<const DescriptorBindingOverride> bindingOverrides = {});
+    [[nodiscard]] const PipelineLayout* RequestPipelineLayoutFromReflection(const ShaderReflection& reflection,
+                                                                            std::span<const DescriptorBindingOverride> bindingOverrides = {});
     [[nodiscard]] const Sampler* RequestSampler(const SamplerCreateInfo& samplerCreateInfo);
     [[nodiscard]] bool           SupportsLinearBlit(VkFormat format) const;
 
@@ -153,19 +158,20 @@ private:
     FrameContext& GetFrameContext() const;
 
     bool RegisterSwapchainImages(std::span<const VkImage> images, VkExtent2D extent, VkFormat format, VkImageUsageFlags usage, VkImageLayout swapchainLayout);
-    void               UnregisterSwapchainImages();
-    SemaphoreHandle    GetRenderAcquireSemaphore();
-    void               SetSwapchainImageIndex(uint32_t index);
-    void               SetOffscreenBackbufferView(const ImageView& view);
-    void               SetRenderFinishedSemaphore(SemaphoreHandle renderFinishedSemaphore);
-    bool               DrainPendingAcquire();
-    bool               EnqueueCommandBuffer(CommandBufferHandle& cmd);
-    bool               FlushGraphicsQueue(FenceHandle* completion);
-    bool               FlushFrameSubmission();
-    bool               HasSubmittedSwapchainWork() const;
-    void               MarkSwapchainPresented() const;
-    const RenderPass&  RequestRenderPass(const RenderPassInfo& renderPassInfo);
-    const Framebuffer& RequestFramebuffer(const RenderPassInfo& renderPassInfo);
+    void                       UnregisterSwapchainImages();
+    SemaphoreHandle            GetRenderAcquireSemaphore();
+    void                       SetSwapchainImageIndex(uint32_t index);
+    void                       SetOffscreenBackbufferView(const ImageView& view);
+    void                       SetRenderFinishedSemaphore(SemaphoreHandle renderFinishedSemaphore);
+    bool                       DrainPendingAcquire();
+    bool                       EnqueueCommandBuffer(CommandBufferHandle& cmd);
+    bool                       FlushGraphicsQueue(FenceHandle* completion);
+    bool                       FlushFrameSubmission();
+    bool                       HasSubmittedSwapchainWork() const;
+    void                       MarkSwapchainPresented() const;
+    const RenderPass&          RequestRenderPass(const RenderPassInfo& renderPassInfo);
+    const Framebuffer&         RequestFramebuffer(const RenderPassInfo& renderPassInfo);
+    const DescriptorSetLayout* RequestEmptyDescriptorSetLayout();
 
     VkInstance       m_instance       = VK_NULL_HANDLE;
     VkPhysicalDevice m_physicalDevice = VK_NULL_HANDLE;

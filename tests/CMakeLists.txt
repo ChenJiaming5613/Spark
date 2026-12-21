@@ -46,12 +46,13 @@ target_link_libraries(spark_asset_tests PRIVATE spark_asset spark_utils Catch2::
 target_compile_definitions(spark_asset_tests PRIVATE SPARK_ASSET_FIXTURE_DIR="${asset_fixture_dir}")
 add_test(NAME spark_asset_tests COMMAND spark_asset_tests)
 
-add_executable(spark_rhi_tests context_test.cpp rhi_resource_test.cpp)
+add_executable(spark_rhi_tests context_test.cpp rhi_resource_test.cpp shader_reflection_test.cpp)
 target_link_libraries(spark_rhi_tests PRIVATE spark_rhi Catch2::Catch2WithMain)
 target_compile_definitions(spark_rhi_tests PRIVATE
         SPARK_TEST_SHADER_DIR="${CMAKE_BINARY_DIR}/samples/s01_triangle/compiled/shaders/"
-        SPARK_TEST_ARRAY_SHADER_DIR="${CMAKE_CURRENT_BINARY_DIR}/compiled/shaders/")
-add_dependencies(spark_rhi_tests spark_s01_triangle_shaders)
+        SPARK_TEST_ARRAY_SHADER_DIR="${CMAKE_CURRENT_BINARY_DIR}/compiled/shaders/"
+        SPARK_TEST_FORWARD_SHADER_DIR="${CMAKE_BINARY_DIR}/samples/s08_gltf_scene/compiled/shaders/")
+add_dependencies(spark_rhi_tests spark_s01_triangle_shaders spark_s08_gltf_scene_shaders)
 add_spark_shaders(spark_rhi_tests
     CONFIG shaders/descriptor_arrays.cfg
     SOURCES shaders/descriptor_arrays.slang shaders/five_descriptors.slang shaders/multiple_sets.slang

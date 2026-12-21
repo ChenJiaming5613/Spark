@@ -181,12 +181,15 @@ bool RenderSystem::BuildMaterials(RenderScene& target, const scene::ResourceStor
                               material.occlusionStrength,
                               material.normalTexture.IsValid() ? 1u : 0u};
         std::memcpy(bytes.data() + offset, &gpu, sizeof(gpu));
-        auto set = m_device->AllocateDescriptorSet(*m_pipelineLayout->GetDescriptorSetLayout(1));
+        const auto* textureLayout = m_pipelineLayout->GetDescriptorSetLayout(1);
+        auto        set           = m_device->AllocateDescriptorSet(*textureLayout);
         if(!set)
             return false;
         const scene::SamplerData defaultSamplerData{};
         for(uint32_t slot = 0; slot < scene::MaterialData::textures.size(); ++slot)
         {
+            if(textureLayout->FindBinding(slot) == nullptr)
+                continue;
             const auto  texId     = material.*scene::MaterialData::textures[slot];
             const auto  samplerId = material.*scene::MaterialData::samplers[slot];
             const auto& image =

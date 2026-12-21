@@ -65,16 +65,6 @@ constexpr std::array<VkVertexInputAttributeDescription, 2> kVertexAttributes{{
     {1, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(Vertex, uv)},
 }};
 
-constexpr std::array<VkDescriptorSetLayoutBinding, 2> kBindings{{
-    {0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT, nullptr},
-    {
-        .binding         = kTextureBinding,
-        .descriptorType  = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
-        .descriptorCount = 1,
-        .stageFlags      = VK_SHADER_STAGE_FRAGMENT_BIT,
-    },
-}};
-
 constexpr VkImageSubresourceRange kColorRange{
     .aspectMask     = VK_IMAGE_ASPECT_COLOR_BIT,
     .baseMipLevel   = 0,
@@ -309,20 +299,19 @@ private:
 
     bool InitTextureSet(rhi::Device& device)
     {
-        m_sampler                    = device.RequestSampler({
+        m_sampler = device.RequestSampler({
             .minFilter    = VK_FILTER_NEAREST,
             .magFilter    = VK_FILTER_NEAREST,
             .addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
             .addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
         });
-        const auto* textureSetLayout = device.RequestDescriptorSetLayout(kBindings);
+        const std::array stages{
+            rhi::ShaderStageInfo{m_vertexSpirv, "VSMain"},
+            rhi::ShaderStageInfo{m_fragmentSpirv, "PSMain"},
+        };
+        m_pipelineLayout = device.RequestPipelineLayoutFromShaders(stages);
+        const auto* textureSetLayout = m_pipelineLayout ? m_pipelineLayout->GetDescriptorSetLayout(kTextureSet) : nullptr;
         if(!m_sampler || !textureSetLayout)
-            return false;
-
-        const std::array<const rhi::DescriptorSetLayout*, 1> setLayouts{textureSetLayout};
-        constexpr VkPushConstantRange ranges[] = {{VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(math::mat4)}};
-        m_pipelineLayout                       = device.RequestPipelineLayout(setLayouts, ranges);
-        if(!m_pipelineLayout)
             return false;
 
         std::vector<FrameResources> frames(device.GetFrameContextCount());

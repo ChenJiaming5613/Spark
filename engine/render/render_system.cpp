@@ -23,13 +23,7 @@ namespace spark::render {
 namespace {
 
 static_assert(sizeof(math::mat4) == 64);
-constexpr VkDescriptorSetLayoutBinding kViewBindings[]{
-    {0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
-    {1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
-    {2, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
-};
-constexpr VkPushConstantRange kModelRange{VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(math::mat4)};
-bool                          ReadShader(const char* path, std::vector<uint32_t>& spirv)
+bool ReadShader(const char* path, std::vector<uint32_t>& spirv)
 {
     if(!utils::ReadFile(path, spirv) || spirv.size() <= 5 || spirv.front() != 0x07230203U)
     {
@@ -173,13 +167,14 @@ bool RenderSystem::InitForwardResources()
     if(!ReadShader("shaders/forward_VSMain.vert.spv", vertex) || !ReadShader("shaders/forward_PSMain.frag.spv", fragment)
        || !ReadShader("shaders/forward_PSMain.srgb.frag.spv", encode))
         return false;
-    std::array<VkDescriptorSetLayoutBinding, 5> textureBindings{};
-    for(uint32_t i = 0; i < textureBindings.size(); ++i)
-        textureBindings[i] = {i, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
-    const std::array layouts{device.RequestDescriptorSetLayout(kViewBindings), device.RequestDescriptorSetLayout(textureBindings)};
-    if(!layouts[0] || !layouts[1])
-        return false;
-    const auto* pipelineLayout = device.RequestPipelineLayout(layouts, std::span{&kModelRange, 1});
+    const std::array stages{
+        rhi::ShaderStageInfo{vertex, "VSMain"},
+        rhi::ShaderStageInfo{fragment, "PSMain"},
+    };
+    constexpr std::array overrides{
+        rhi::DescriptorBindingOverride{0, 2, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC},
+    };
+    const auto* pipelineLayout = device.RequestPipelineLayoutFromShaders(stages, overrides);
     const auto* defaultSampler = device.RequestSampler({
         .minFilter    = VK_FILTER_LINEAR,
         .magFilter    = VK_FILTER_LINEAR,

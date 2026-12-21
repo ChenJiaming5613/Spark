@@ -523,6 +523,36 @@ const DescriptorSetLayout* Device::RequestDescriptorSetLayout(std::span<const Vk
     return created;
 }
 
+const DescriptorSetLayout* Device::RequestEmptyDescriptorSetLayout()
+{
+    if(m_device == VK_NULL_HANDLE)
+        return nullptr;
+
+    for(const std::unique_ptr<DescriptorSetLayout>& existing : m_descriptorSetLayouts)
+    {
+        if(existing->Matches({}))
+            return existing.get();
+    }
+
+    const VkDescriptorSetLayoutCreateInfo createInfo{
+        .sType        = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
+        .bindingCount = 0,
+        .pBindings    = nullptr,
+    };
+    VkDescriptorSetLayout layout = VK_NULL_HANDLE;
+    const VkResult        result = vkCreateDescriptorSetLayout(m_device, &createInfo, nullptr, &layout);
+    if(result != VK_SUCCESS)
+    {
+        SPARK_LOG_ERROR("vkCreateDescriptorSetLayout (empty placeholder) failed ({})", static_cast<int>(result));
+        return nullptr;
+    }
+
+    auto        entry   = std::unique_ptr<DescriptorSetLayout>(new DescriptorSetLayout(*this, layout, {}));
+    const auto* created = entry.get();
+    m_descriptorSetLayouts.push_back(std::move(entry));
+    return created;
+}
+
 VkDeviceSize Device::GetMinStorageBufferOffsetAlignment() const
 {
     return m_context ? m_context->GetPhysicalDeviceProperties().limits.minStorageBufferOffsetAlignment : 1;
@@ -667,9 +697,84 @@ const PipelineLayout* Device::RequestPipelineLayout(std::span<const DescriptorSe
     return created;
 }
 
+const PipelineLayout* Device::RequestPipelineLayoutFromShaders(std::span<const ShaderStageInfo> stages,
+                                                               std::span<const DescriptorBindingOverride> bindingOverrides)
+{
+    ShaderReflection reflection;
+    if(!ReflectProgram(stages, reflection))
+        return nullptr;
+    return RequestPipelineLayoutFromReflection(reflection, bindingOverrides);
+}
+
+const PipelineLayout* Device::RequestPipelineLayoutFromReflection(const ShaderReflection& reflection,
+                                                                  std::span<const DescriptorBindingOverride> bindingOverrides)
+{
+    if(m_device == VK_NULL_HANDLE || m_context == nullptr)
+    {
+        SPARK_LOG_ERROR("Invalid reflected pipeline layout request.");
+        return nullptr;
+    }
+    if(reflection.setBindings.size() > MaxDescriptorSetCount)
+    {
+        SPARK_LOG_ERROR("Reflected descriptor set count {} exceeds MaxDescriptorSetCount ({}).",
+                        reflection.setBindings.size(), MaxDescriptorSetCount);
+        return nullptr;
+    }
+
+    auto setBindings = reflection.setBindings;
+    for(size_t i = 0; i < bindingOverrides.size(); ++i)
+    {
+        const DescriptorBindingOverride& ov = bindingOverrides[i];
+        for(size_t j = 0; j < i; ++j)
+        {
+            if(bindingOverrides[j].set == ov.set && bindingOverrides[j].binding == ov.binding)
+            {
+                SPARK_LOG_ERROR("Duplicate descriptor binding override for ({}, {}).", ov.set, ov.binding);
+                return nullptr;
+            }
+        }
+        if(ov.set >= setBindings.size())
+        {
+            SPARK_LOG_ERROR("Descriptor binding override ({}, {}) references a missing descriptor set.", ov.set, ov.binding);
+            return nullptr;
+        }
+        auto&      bindings = setBindings[ov.set];
+        const auto it = std::find_if(bindings.begin(), bindings.end(),
+                                     [&](const VkDescriptorSetLayoutBinding& b) { return b.binding == ov.binding; });
+        if(it == bindings.end())
+        {
+            SPARK_LOG_ERROR("Descriptor binding override ({}, {}) references a missing binding.", ov.set, ov.binding);
+            return nullptr;
+        }
+        const bool validOverride =
+            (it->descriptorType == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER && ov.descriptorType == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC)
+            || (it->descriptorType == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER && ov.descriptorType == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC);
+        if(!validOverride)
+        {
+            SPARK_LOG_ERROR("Invalid descriptor type override at ({}, {}): {} -> {}.", ov.set, ov.binding,
+                            static_cast<int>(it->descriptorType), static_cast<int>(ov.descriptorType));
+            return nullptr;
+        }
+        it->descriptorType = ov.descriptorType;
+    }
+
+    std::vector<const DescriptorSetLayout*> setLayouts;
+    setLayouts.reserve(setBindings.size());
+    for(const auto& bindings : setBindings)
+    {
+        const DescriptorSetLayout* setLayout =
+            bindings.empty() ? RequestEmptyDescriptorSetLayout() : RequestDescriptorSetLayout(bindings);
+        if(setLayout == nullptr)
+            return nullptr;
+        setLayouts.push_back(setLayout);
+    }
+
+    return RequestPipelineLayout(setLayouts, reflection.pushConstantRanges);
+}
+
 DescriptorSetHandle Device::AllocateDescriptorSet(const DescriptorSetLayout& layout)
 {
-    if(m_device == VK_NULL_HANDLE || layout.GetDevice() != this || !layout.IsValid())
+    if(m_device == VK_NULL_HANDLE || layout.GetDevice() != this || !layout.IsValid() || layout.GetBindings().empty())
     {
         SPARK_LOG_ERROR("Invalid descriptor set allocation request.");
         return {};
