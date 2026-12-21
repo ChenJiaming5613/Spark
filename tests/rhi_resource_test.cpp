@@ -340,14 +340,35 @@ TEST_CASE("RHI image and sampler requests reject invalid descriptions", "[rhi][r
     };
     REQUIRE(device.CreateImage(validCreateInfo));
 
-    SamplerCreateInfo samplerCreateInfo{
-        .minFilter = VK_FILTER_LINEAR,
-    };
-    CHECK_FALSE(device.CreateSampler(samplerCreateInfo));
+    SamplerCreateInfo invalidSampler{};
+    invalidSampler.minLod = 2.0F;
+    invalidSampler.maxLod = 1.0F;
+    CHECK_FALSE(device.RequestSampler(invalidSampler));
+    invalidSampler        = {};
+    invalidSampler.minLod = -1.0F;
+    CHECK_FALSE(device.RequestSampler(invalidSampler));
+    invalidSampler           = {};
+    invalidSampler.minFilter = VK_FILTER_MAX_ENUM;
+    CHECK_FALSE(device.RequestSampler(invalidSampler));
 
-    samplerCreateInfo = {};
-    REQUIRE(device.CreateSampler(samplerCreateInfo));
-    REQUIRE(device.CreateSampler({VK_FILTER_LINEAR, VK_FILTER_LINEAR, VK_SAMPLER_ADDRESS_MODE_REPEAT, VK_SAMPLER_ADDRESS_MODE_REPEAT}));
+    const Sampler* defaultSampler = device.RequestSampler({});
+    REQUIRE(defaultSampler);
+    CHECK(device.RequestSampler({}) == defaultSampler);
+
+    const SamplerCreateInfo trilinearRepeat{
+        .minFilter    = VK_FILTER_LINEAR,
+        .magFilter    = VK_FILTER_LINEAR,
+        .mipmapMode   = VK_SAMPLER_MIPMAP_MODE_LINEAR,
+        .addressModeU = VK_SAMPLER_ADDRESS_MODE_REPEAT,
+        .addressModeV = VK_SAMPLER_ADDRESS_MODE_REPEAT,
+        .addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
+        .maxLod       = VK_LOD_CLAMP_NONE,
+    };
+    const Sampler* trilinear = device.RequestSampler(trilinearRepeat);
+    REQUIRE(trilinear);
+    CHECK(trilinear != defaultSampler);
+    CHECK(device.RequestSampler(trilinearRepeat) == trilinear);
+    CHECK(trilinear->GetCreateInfo() == trilinearRepeat);
 }
 
 TEST_CASE("RHI image creation follows requested usage features", "[rhi][resource]")
@@ -539,8 +560,8 @@ TEST_CASE("RHI combined image sampler writes are validated and frozen", "[rhi][r
         .extent = {64, 64},
         .usage  = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
     };
-    auto image   = device.CreateImage(imageCreateInfo);
-    auto sampler = device.CreateSampler({});
+    auto        image   = device.CreateImage(imageCreateInfo);
+    const auto* sampler = device.RequestSampler({});
     REQUIRE(image);
     REQUIRE(sampler);
 
@@ -615,8 +636,8 @@ TEST_CASE("RHI uniform buffer descriptor writes are validated and frozen", "[rhi
         .extent = {64, 64},
         .usage  = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
     };
-    auto image   = device.CreateImage(imageCreateInfo);
-    auto sampler = device.CreateSampler({});
+    auto        image   = device.CreateImage(imageCreateInfo);
+    const auto* sampler = device.RequestSampler({});
     REQUIRE(ubo);
     REQUIRE(missingUsage);
     REQUIRE(image);
@@ -960,8 +981,8 @@ TEST_CASE("RHI descriptor array writes select the correct shader elements", "[rh
         texels[i] = {0, textureG[i], 0, 255};
     }
 
-    const auto staging = device.CreateBuffer({.size = sizeof(texels), .usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT});
-    const auto sampler = device.CreateSampler({.minFilter = VK_FILTER_NEAREST, .magFilter = VK_FILTER_NEAREST});
+    const auto  staging = device.CreateBuffer({.size = sizeof(texels), .usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT});
+    const auto* sampler = device.RequestSampler({.minFilter = VK_FILTER_NEAREST, .magFilter = VK_FILTER_NEAREST});
     REQUIRE(staging);
     REQUIRE(sampler);
     REQUIRE(staging->WriteHostData(0, std::as_bytes(std::span{texels})));
@@ -1175,7 +1196,7 @@ TEST_CASE("RHI five descriptor types share a layout with independent pool budget
         CHECK(pool.samplers == 32);
     }
     CHECK(pools.allocatedFrom.back() == pools.created[1].pool);
-    const auto sampler = device.CreateSampler({});
+    const auto* sampler = device.RequestSampler({});
     REQUIRE(sampler);
     REQUIRE(sets.front()->WriteSampler(4, *sampler));
     REQUIRE(sets.front()->WriteSampler(4, *sampler, 1));
@@ -1232,7 +1253,8 @@ TEST_CASE("RHI draws with arrays of all five descriptor types", "[rhi][resource]
                                       .usage  = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT});
         REQUIRE(texture);
     }
-    const std::array samplers{device.CreateSampler({}), device.CreateSampler({})};
+    const std::array samplers{device.RequestSampler({}),
+                              device.RequestSampler({.minFilter = VK_FILTER_LINEAR, .magFilter = VK_FILTER_LINEAR})};
     const auto       staging = device.CreateBuffer({.size = sizeof(texels), .usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT});
     REQUIRE(samplers[0]);
     REQUIRE(samplers[1]);
@@ -1315,8 +1337,8 @@ TEST_CASE("RHI draws with arrays of all five descriptor types", "[rhi][resource]
     REQUIRE(nonSampled);
     Device other;
     REQUIRE(other.SetContext(*fixture.context));
-    const auto foreignStorage = other.CreateBuffer({.size = 16, .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT});
-    const auto foreignSampler = other.CreateSampler({});
+    const auto  foreignStorage = other.CreateBuffer({.size = 16, .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT});
+    const auto* foreignSampler = other.RequestSampler({});
     REQUIRE(foreignStorage);
     REQUIRE(foreignSampler);
     const auto beforeInvalid = trace.updateCalls;
@@ -2374,4 +2396,113 @@ TEST_CASE("Dynamic storage descriptor bindings validate aligned windows and arra
         CHECK_FALSE(set.WriteDynamicStorageBuffer(3, buffer, 0, 48));
         cmd->EndRenderPass();
     }
+}
+
+TEST_CASE("RHI mipmap image creation, generation and readback", "[rhi][resource]")
+{
+    CHECK(ComputeMipLevels({0, 0}) == 0);
+    CHECK(ComputeMipLevels({1, 1}) == 1);
+    CHECK(ComputeMipLevels({4, 2}) == 3);
+    CHECK(ComputeMipLevels({4, 4}) == 3);
+    CHECK(ComputeMipLevels({16, 8}) == 5);
+
+    DeviceFixture fixture;
+    Device&       device = fixture.device;
+
+    CHECK_FALSE(device.CreateImage({
+        .format    = VK_FORMAT_R8G8B8A8_UNORM,
+        .extent    = {4, 4},
+        .usage     = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+        .mipLevels = 4,
+    }));
+
+    const auto image = device.CreateImage({
+        .format    = VK_FORMAT_R8G8B8A8_UNORM,
+        .extent    = {4, 4},
+        .usage     = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+        .mipLevels = 0,
+    });
+    REQUIRE(image);
+    CHECK(image->GetMipLevels() == 3);
+    CHECK(image->GetView().GetLevelCount() == 3);
+    CHECK(image->GetMipExtent(0).width == 4);
+    CHECK(image->GetMipExtent(0).height == 4);
+    CHECK(image->GetMipExtent(1).width == 2);
+    CHECK(image->GetMipExtent(1).height == 2);
+    CHECK(image->GetMipExtent(2).width == 1);
+    CHECK(image->GetMipExtent(2).height == 1);
+    CHECK(image->GetMipExtent(3).width == 0);
+
+    if(!device.SupportsLinearBlit(VK_FORMAT_R8G8B8A8_UNORM))
+        return;
+
+    // 4x4 image split into four 2x2 uniform quadrants:
+    // top-left: (200, 0, 0, 255), top-right: (0, 200, 0, 255),
+    // bottom-left: (0, 0, 200, 255), bottom-right: (200, 200, 200, 255).
+    std::array<uint8_t, 4 * 4 * 4> pixels{};
+    for(uint32_t y = 0; y < 4; ++y)
+    {
+        for(uint32_t x = 0; x < 4; ++x)
+        {
+            const size_t idx = (size_t(y) * 4 + x) * 4;
+            if(y < 2 && x < 2)
+                pixels[idx] = 200;
+            else if(y < 2 && x >= 2)
+                pixels[idx + 1] = 200;
+            else if(y >= 2 && x < 2)
+                pixels[idx + 2] = 200;
+            else
+                pixels[idx] = pixels[idx + 1] = pixels[idx + 2] = 200;
+            pixels[idx + 3] = 255;
+        }
+    }
+
+    const auto staging  = device.CreateBuffer({.size = pixels.size(), .usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT});
+    const auto readback = device.CreateBuffer(
+        {.size = 4 * 4 + 4, .usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT, .memoryType = BufferMemoryType::Readback});
+    REQUIRE(staging);
+    REQUIRE(readback);
+    REQUIRE(staging->WriteHostData(0, std::as_bytes(std::span{pixels})));
+
+    REQUIRE(device.NextFrameContext());
+    auto cmd = device.AllocateCommandBuffer();
+    REQUIRE(cmd);
+    REQUIRE(cmd->ImageBarrier(*image, {.srcStageMask     = VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+                                       .dstStageMask     = VK_PIPELINE_STAGE_TRANSFER_BIT,
+                                       .dstAccessMask    = VK_ACCESS_TRANSFER_WRITE_BIT,
+                                       .oldLayout        = VK_IMAGE_LAYOUT_UNDEFINED,
+                                       .newLayout        = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                                       .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}}));
+    const VkBufferImageCopy uploadRegion{.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, .imageExtent = {4, 4, 1}};
+    REQUIRE(cmd->CopyBufferToImage(*staging, *image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, uploadRegion));
+    REQUIRE(cmd->GenerateMipmaps(*image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                                 VK_ACCESS_TRANSFER_WRITE_BIT));
+
+    const VkBufferImageCopy readMip1{
+        .bufferOffset = 0, .imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 1, 0, 1}, .imageExtent = {2, 2, 1}};
+    const VkBufferImageCopy readMip2{
+        .bufferOffset = 16, .imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 2, 0, 1}, .imageExtent = {1, 1, 1}};
+    REQUIRE(cmd->CopyImageToBuffer(*image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, *readback, readMip1));
+    REQUIRE(cmd->CopyImageToBuffer(*image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, *readback, readMip2));
+
+    FenceHandle done;
+    REQUIRE(device.Submit(cmd, &done));
+    REQUIRE(done);
+    REQUIRE(done->WaitFence());
+
+    std::array<uint8_t, 20> out{};
+    REQUIRE(readback->ReadHostData(0, std::as_writable_bytes(std::span{out})));
+    // Mip 1 (2x2): each texel equals its uniform 2x2 quadrant.
+    CHECK(out[0] == 200);
+    CHECK(out[1] == 0);
+    CHECK(out[5] == 200);
+    CHECK(out[10] == 200);
+    CHECK(out[12] == 200);
+    CHECK(out[13] == 200);
+    CHECK(out[14] == 200);
+    // Mip 2 (1x1): average of the 4 quadrants -> (100, 100, 100, 255).
+    CHECK(std::abs(int(out[16]) - 100) <= 1);
+    CHECK(std::abs(int(out[17]) - 100) <= 1);
+    CHECK(std::abs(int(out[18]) - 100) <= 1);
+    CHECK(out[19] == 255);
 }

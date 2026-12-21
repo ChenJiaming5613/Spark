@@ -36,7 +36,7 @@ private:
         constexpr std::array<VkDescriptorSetLayoutBinding, 1> bindings{
             {{0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr}}};
         const auto* setLayout = device.RequestDescriptorSetLayout(bindings);
-        m_sampler             = device.CreateSampler({});
+        m_sampler             = device.RequestSampler({});
         if(!setLayout || !m_sampler)
             return false;
 
@@ -137,7 +137,7 @@ private:
         return true;
     }
 
-    rhi::SamplerHandle         m_sampler;
+    const rhi::Sampler*        m_sampler = nullptr;
     rhi::ImageHandle           m_image;
     rhi::DescriptorSetHandle   m_set;
     bool                       m_sampled    = false;

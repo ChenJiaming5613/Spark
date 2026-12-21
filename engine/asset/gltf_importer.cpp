@@ -605,6 +605,76 @@ bool ReadImage(const char* path, const cgltf_image& image, scene::TextureData& o
     return true;
 }
 
+bool ReadSampler(const cgltf_sampler& src, scene::SamplerData& out)
+{
+    out = {};
+    if(src.name)
+        out.name = src.name;
+
+    switch(static_cast<int>(src.mag_filter))
+    {
+        case 0:
+        case 9729:  // LINEAR
+            out.magFilter = scene::TextureFilter::Linear;
+            break;
+        case 9728:  // NEAREST
+            out.magFilter = scene::TextureFilter::Nearest;
+            break;
+        default:
+            return false;
+    }
+
+    switch(static_cast<int>(src.min_filter))
+    {
+        case 0:
+        case 9987:  // LINEAR_MIPMAP_LINEAR
+            out.minFilter  = scene::TextureFilter::Linear;
+            out.mipmapMode = scene::TextureMipmapMode::Linear;
+            break;
+        case 9728:  // NEAREST
+            out.minFilter  = scene::TextureFilter::Nearest;
+            out.mipmapMode = scene::TextureMipmapMode::None;
+            break;
+        case 9729:  // LINEAR
+            out.minFilter  = scene::TextureFilter::Linear;
+            out.mipmapMode = scene::TextureMipmapMode::None;
+            break;
+        case 9984:  // NEAREST_MIPMAP_NEAREST
+            out.minFilter  = scene::TextureFilter::Nearest;
+            out.mipmapMode = scene::TextureMipmapMode::Nearest;
+            break;
+        case 9985:  // LINEAR_MIPMAP_NEAREST
+            out.minFilter  = scene::TextureFilter::Linear;
+            out.mipmapMode = scene::TextureMipmapMode::Nearest;
+            break;
+        case 9986:  // NEAREST_MIPMAP_LINEAR
+            out.minFilter  = scene::TextureFilter::Nearest;
+            out.mipmapMode = scene::TextureMipmapMode::Linear;
+            break;
+        default:
+            return false;
+    }
+
+    const auto readWrap = [](int mode, scene::TextureWrapMode& wrap) {
+        switch(mode)
+        {
+            case 0:
+            case 10497:  // REPEAT
+                wrap = scene::TextureWrapMode::Repeat;
+                return true;
+            case 33648:  // MIRRORED_REPEAT
+                wrap = scene::TextureWrapMode::MirroredRepeat;
+                return true;
+            case 33071:  // CLAMP_TO_EDGE
+                wrap = scene::TextureWrapMode::ClampToEdge;
+                return true;
+            default:
+                return false;
+        }
+    };
+    return readWrap(static_cast<int>(src.wrap_s), out.wrapU) && readWrap(static_cast<int>(src.wrap_t), out.wrapV);
+}
+
 // IDs here are local to this import until Publish remaps them into the destination.
 struct ImportData
 {
@@ -617,8 +687,10 @@ struct ImportData
     std::vector<ImportedNode>                                               nodes;
     std::vector<scene::MeshData>                                            meshes;
     std::vector<scene::TextureData>                                         textures;
+    std::vector<scene::SamplerData>                                         samplers;
     std::vector<scene::MaterialData>                                        materials;
     std::array<std::unordered_map<const cgltf_image*, scene::TextureID>, 2> images;
+    std::unordered_map<const cgltf_sampler*, scene::SamplerID>              mappedSamplers;
     std::unordered_map<const cgltf_material*, scene::MaterialID>            mappedMaterials;
 
 
@@ -660,6 +732,17 @@ struct ImportData
                 texture.colorSpace = space;
             }
             material.*scene::MaterialData::textures[i] = entry->second;
+
+            if(const auto* srcSampler = view.texture->sampler)
+            {
+                if(samplers.size() >= scene::InvalidIndex)
+                    return false;
+                const auto [sEntry, sFresh] =
+                    mappedSamplers.try_emplace(srcSampler, scene::SamplerID{uint32_t(samplers.size())});
+                if(sFresh && !ReadSampler(*srcSampler, samplers.emplace_back()))
+                    return false;
+                material.*scene::MaterialData::samplers[i] = sEntry->second;
+            }
         }
         return true;
     }
@@ -681,12 +764,16 @@ struct ImportData
         const auto& storage = dest.GetResourceStorage();
         if(geometries.size() > scene::InvalidIndex - storage.GetGeometryCount()
            || textures.size() > scene::InvalidIndex - storage.GetTextureCount()
+           || samplers.size() > scene::InvalidIndex - storage.GetSamplerCount()
            || materials.size() > scene::InvalidIndex - storage.GetMaterialCount()
            || meshes.size() > scene::InvalidIndex - storage.GetMeshCount())
             return false;
 
         for(const auto& texture : textures)
             if(!texture.IsValid())
+                return false;
+        for(const auto& sampler : samplers)
+            if(!sampler.IsValid())
                 return false;
         for(const auto& material : materials)
         {
@@ -697,6 +784,9 @@ struct ImportData
                 const auto id = material.*scene::MaterialData::textures[i];
                 if(id.IsValid()
                    && (id.index >= textures.size() || textures[id.index].colorSpace != scene::MaterialData::textureColorSpaces[i]))
+                    return false;
+                const auto samplerId = material.*scene::MaterialData::samplers[i];
+                if(samplerId.IsValid() && (!id.IsValid() || samplerId.index >= samplers.size()))
                     return false;
             }
         }
@@ -740,12 +830,14 @@ struct ImportData
     {
         auto&                          storage = dest.GetResourceStorage();
         std::vector<scene::TextureID>  textureIDs;
+        std::vector<scene::SamplerID>  samplerIDs;
         std::vector<scene::MaterialID> materialIDs;
         std::vector<scene::MeshID>     meshIDs;
         std::vector<flecs::entity>     entities;
         std::vector<scene::GeometryID> geometryIDs;
         geometryIDs.reserve(geometries.size());
         textureIDs.reserve(textures.size());
+        samplerIDs.reserve(samplers.size());
         materialIDs.reserve(materials.size());
         meshIDs.reserve(meshes.size());
         entities.reserve(nodes.size());
@@ -765,6 +857,11 @@ struct ImportData
             textureIDs.push_back(storage.AddTexture(std::move(texture)));
             assert(textureIDs.back().IsValid());
         }
+        for(auto& sampler : samplers)
+        {
+            samplerIDs.push_back(storage.AddSampler(std::move(sampler)));
+            assert(samplerIDs.back().IsValid());
+        }
         for(auto& material : materials)
         {
             for(auto slot : scene::MaterialData::textures)
@@ -772,6 +869,12 @@ struct ImportData
                 auto& texture = material.*slot;
                 if(texture.IsValid())
                     texture = textureIDs[texture.index];
+            }
+            for(auto slot : scene::MaterialData::samplers)
+            {
+                auto& sampler = material.*slot;
+                if(sampler.IsValid())
+                    sampler = samplerIDs[sampler.index];
             }
             materialIDs.push_back(storage.AddMaterial(std::move(material)));
             assert(materialIDs.back().IsValid());

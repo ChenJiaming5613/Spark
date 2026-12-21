@@ -129,14 +129,14 @@ std::vector<uint32_t> Shader(const char* file)
 // Reuse S04's real shaders. Each live frame slot has its own descriptor set.
 struct Draws
 {
-    rhi::Device&          device;
-    std::vector<uint32_t> depthPS    = Shader(SPARK_GRAPH_DEPTH_PS);
-    std::vector<uint32_t> triangleVS = Shader(SPARK_GRAPH_SHADER_DIR "triangle_VSMain.vert.spv"),
-                          trianglePS = Shader(SPARK_GRAPH_SHADER_DIR "triangle_PSMain.frag.spv");
-    std::vector<uint32_t> quadVS     = Shader(SPARK_GRAPH_SHADER_DIR "composite_VSMain.vert.spv"),
-                          quadPS     = Shader(SPARK_GRAPH_SHADER_DIR "composite_PSMain.frag.spv");
+    rhi::Device&                          device;
+    std::vector<uint32_t>                 depthPS    = Shader(SPARK_GRAPH_DEPTH_PS);
+    std::vector<uint32_t>                 triangleVS = Shader(SPARK_GRAPH_SHADER_DIR "triangle_VSMain.vert.spv"),
+                                          trianglePS = Shader(SPARK_GRAPH_SHADER_DIR "triangle_PSMain.frag.spv");
+    std::vector<uint32_t>                 quadVS     = Shader(SPARK_GRAPH_SHADER_DIR "composite_VSMain.vert.spv"),
+                                          quadPS     = Shader(SPARK_GRAPH_SHADER_DIR "composite_PSMain.frag.spv");
     const rhi::PipelineLayout*            layout{};
-    rhi::SamplerHandle                    sampler;
+    const rhi::Sampler*                   sampler{};
     std::vector<rhi::DescriptorSetHandle> sets;
     explicit Draws(rhi::Device& d)
         : device(d)
@@ -147,7 +147,7 @@ struct Draws
         REQUIRE(setLayout);
         layout = d.RequestPipelineLayout(std::span{&setLayout, 1});
         REQUIRE(layout);
-        sampler = d.CreateSampler({});
+        sampler = d.RequestSampler({});
         REQUIRE(sampler);
         for(unsigned i = 0; i < d.GetFrameContextCount(); ++i)
         {
@@ -158,14 +158,14 @@ struct Draws
     ~Draws() { device.WaitIdle(); }
     bool Triangle(RenderGraphContext& ctx, bool test = false, bool write = false)
     {
-        auto& info     = ctx.GetRenderPassInfo();
-        auto  pipeline = device.RequestGraphicsPipeline(info, {.vertexSpirv = triangleVS,
-                                                               .fragmentSpirv = info.colorAttachmentCount ? trianglePS : depthPS,
-                                                               .vertexEntry      = "VSMain",
-                                                               .fragmentEntry    = "PSMain",
-                                                               .depthTestEnable  = test,
-                                                               .depthWriteEnable = write});
-        auto& cmd      = ctx.GetCommandBuffer();
+        auto& info = ctx.GetRenderPassInfo();
+        auto pipeline = device.RequestGraphicsPipeline(info, {.vertexSpirv = triangleVS,
+                                                              .fragmentSpirv = info.colorAttachmentCount ? trianglePS : depthPS,
+                                                              .vertexEntry      = "VSMain",
+                                                              .fragmentEntry    = "PSMain",
+                                                              .depthTestEnable  = test,
+                                                              .depthWriteEnable = write});
+        auto& cmd = ctx.GetCommandBuffer();
         return pipeline && cmd.BindGraphicsPipeline(*pipeline) && cmd.SetViewportAndScissor(info.renderArea) && cmd.Draw(3);
     }
     bool Quad(RenderGraphContext& ctx, const RenderGraphTexture& texture)

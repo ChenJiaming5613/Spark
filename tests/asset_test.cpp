@@ -26,10 +26,20 @@ TEST_CASE("External, data URI and GLB images share one decoded texture", "[asset
         CHECK(data.GetWorld().count<scene::TransformComponent>() == 6);
         CHECK(data.GetWorld().count<scene::StaticMeshComponent>() == 2);
         REQUIRE(data.GetResourceStorage().GetTextureCount() == 2);
+        REQUIRE(data.GetResourceStorage().GetSamplerCount() == 2);
         CHECK(data.GetResourceStorage().GetTexture({0})->pixels == expectedPixels);
         CHECK(data.GetResourceStorage().GetTexture({1})->pixels == expectedPixels);
         CHECK(data.GetResourceStorage().GetTexture({0})->colorSpace == scene::TextureColorSpace::SRGB);
         CHECK(data.GetResourceStorage().GetTexture({1})->colorSpace == scene::TextureColorSpace::Linear);
+        const scene::SamplerData nearestClampMirrored{
+            .magFilter  = scene::TextureFilter::Nearest,
+            .minFilter  = scene::TextureFilter::Nearest,
+            .mipmapMode = scene::TextureMipmapMode::None,
+            .wrapU      = scene::TextureWrapMode::ClampToEdge,
+            .wrapV      = scene::TextureWrapMode::MirroredRepeat,
+        };
+        CHECK(*data.GetResourceStorage().GetSampler({0}) == scene::SamplerData{});
+        CHECK(*data.GetResourceStorage().GetSampler({1}) == nearestClampMirrored);
         REQUIRE(data.GetResourceStorage().GetMaterialCount() == 2);
         const auto& storage = data.GetResourceStorage();
         REQUIRE(storage.GetMeshCount() == 2);
@@ -51,8 +61,12 @@ TEST_CASE("External, data URI and GLB images share one decoded texture", "[asset
             CHECK(mesh->vertexOffset == int32_t(mesh->firstIndex));
             CHECK(mesh->firstIndex == (material->name == "Blue" ? 0 : 3));
             CHECK(material->baseColorTexture.index == 0);
+            CHECK(material->baseColorSampler.index == (material->name == "Blue" ? 0u : 1u));
             if(material->name == "Blue")
+            {
                 CHECK(material->metallicRoughnessTexture.index == 1);
+                CHECK(material->metallicRoughnessSampler.index == 1);
+            }
             seen |= material->name == "Blue" ? 1u : (material->name == "Red" ? 2u : 0u);
         });
         CHECK(seen == 3);
@@ -120,6 +134,7 @@ TEST_CASE("Import errors preserve existing output", "[asset]")
     CHECK(sentinel.is_alive());
     CHECK(data.GetResourceStorage().GetMeshCount() == 2);
     CHECK(data.GetResourceStorage().GetTextureCount() == 2);
+    CHECK(data.GetResourceStorage().GetSamplerCount() == 2);
     CHECK(data.GetResourceStorage().GetMaterialCount() == 2);
 }
 
@@ -211,6 +226,7 @@ TEST_CASE("Multiple imports remap resources and keep existing entities on failur
         CHECK(m->baseColorFactor == math::vec4(.5f, .25f, 0, 1));
         CHECK(m->baseColorTexture.index == 2);
         REQUIRE(world.GetResourceStorage().GetTextureCount() == 4);
+        CHECK(world.GetResourceStorage().GetSamplerCount() == 4);
         CHECK_FALSE(world.GetResourceStorage().GetTexture({2})->pixels.empty());
     }
     SECTION("missing metallic roughness image still fails when base color maps are omitted")
@@ -220,6 +236,7 @@ TEST_CASE("Multiple imports remap resources and keep existing entities on failur
         files.bytes.erase("models/grid a.png");
         CHECK_FALSE(asset::ImportGLTF(world, "models/pair.gltf"));
         CHECK(world.GetResourceStorage().GetTextureCount() == 2);
+        CHECK(world.GetResourceStorage().GetSamplerCount() == 2);
     }
     SECTION("failed imports leave existing resource addresses intact")
     {
@@ -264,6 +281,7 @@ TEST_CASE("Multiple imports remap resources and keep existing entities on failur
         CHECK(world.GetResourceStorage().GetMeshCount() == 2);
         CHECK(world.GetResourceStorage().GetMaterialCount() == 2);
         CHECK(world.GetResourceStorage().GetTextureCount() == 2);
+        CHECK(world.GetResourceStorage().GetSamplerCount() == 2);
     }
 }
 
@@ -284,10 +302,15 @@ TEST_CASE("glTF imports all core texture slots and shares linear ORM image data"
     REQUIRE(asset::ImportGLTF(world, "models/pair.gltf"));
     const auto& storage = world.GetResourceStorage();
     REQUIRE(storage.GetTextureCount() == 2);
+    REQUIRE(storage.GetSamplerCount() == 2);
     const auto* blue = storage.GetMaterial({0});
+    const auto* red  = storage.GetMaterial({1});
     REQUIRE(blue);
+    REQUIRE(red);
     REQUIRE(blue->name == "Blue");
     CHECK(blue->baseColorTexture == blue->emissiveTexture);
+    CHECK(blue->baseColorSampler != blue->emissiveSampler);
+    CHECK(blue->emissiveSampler == red->baseColorSampler);
     CHECK(blue->normalTexture == blue->occlusionTexture);
     CHECK(blue->occlusionTexture == blue->metallicRoughnessTexture);
     CHECK(blue->baseColorTexture != blue->normalTexture);
@@ -363,4 +386,84 @@ TEST_CASE("glTF rebuilds a primitive with a tangent parallel to its normal", "[a
     CHECK(geometry->vertices[0].tangent == math::vec4(0, 1, 0, 1));
     CHECK(geometry->vertices[1].tangent == math::vec4(0, 1, 0, 1));
     CHECK(geometry->vertices[2].tangent == (source[24] == 0.F ? math::vec4(0, 0, 1, 1) : math::vec4(0, 1, 0, 1)));
+}
+
+TEST_CASE("glTF samplers map to SamplerData without duplicating TextureData", "[asset]")
+{
+    Files            files;
+    ScopedFileSystem scope(&files);
+    files.AddPair();
+
+    // Two materials sharing the same image:
+    // - tex 0: omitted sampler -> invalid SamplerID (default sampler)
+    // - tex 1: NEAREST + CLAMP_TO_EDGE + MIRRORED_REPEAT (mipmapMode = None)
+    // - tex 2: same glTF sampler as tex 1 -> shares SamplerID
+    const std::string json              = R"({
+      "asset":{"version":"2.0"},"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0}],
+      "meshes":[{"primitives":[
+        {"attributes":{"POSITION":0,"TEXCOORD_0":1},"indices":2,"material":0},
+        {"attributes":{"POSITION":0,"TEXCOORD_0":1},"indices":2,"material":1}
+      ]}],
+      "materials":[
+        {"name":"DefaultMat","pbrMetallicRoughness":{"baseColorTexture":{"index":0}}},
+        {"name":"NearestMat","pbrMetallicRoughness":{"baseColorTexture":{"index":1}},"emissiveTexture":{"index":2}}
+      ],
+      "samplers":[
+        {"magFilter":9728,"minFilter":9728,"wrapS":33071,"wrapT":33648}
+      ],
+      "textures":[
+        {"source":0},
+        {"source":0,"sampler":0},
+        {"source":0,"sampler":0}
+      ],
+      "images":[{"uri":"grid%20a.png"}],
+      "buffers":[{"uri":"tri.bin","byteLength":52}],
+      "bufferViews":[
+        {"buffer":0,"byteLength":48,"byteStride":16,"target":34962},
+        {"buffer":0,"byteOffset":48,"byteLength":3,"target":34963}
+      ],
+      "accessors":[
+        {"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","min":[0,0,0],"max":[1,1,0]},
+        {"bufferView":0,"byteOffset":12,"componentType":5123,"normalized":true,"type":"VEC2","count":3},
+        {"bufferView":1,"componentType":5121,"count":3,"type":"SCALAR"}
+      ]
+    })";
+    files.bytes["models/samplers.gltf"] = {json.begin(), json.end()};
+
+    scene::Scene world;
+    REQUIRE(asset::ImportGLTF(world, "models/samplers.gltf"));
+    const auto& storage = world.GetResourceStorage();
+    REQUIRE(storage.GetTextureCount() == 1);
+    REQUIRE(storage.GetSamplerCount() == 1);
+
+    const auto* mat0 = storage.GetMaterial({0});
+    const auto* mat1 = storage.GetMaterial({1});
+    REQUIRE(mat0);
+    REQUIRE(mat1);
+    CHECK(mat0->baseColorTexture == mat1->baseColorTexture);
+    CHECK(mat1->baseColorTexture == mat1->emissiveTexture);
+    CHECK_FALSE(mat0->baseColorSampler.IsValid());
+    CHECK(mat1->baseColorSampler.IsValid());
+    CHECK(mat1->baseColorSampler == mat1->emissiveSampler);
+
+    const auto* nearestSampler = storage.GetSampler(mat1->baseColorSampler);
+    REQUIRE(nearestSampler);
+    CHECK(*nearestSampler
+          == scene::SamplerData{
+              .magFilter  = scene::TextureFilter::Nearest,
+              .minFilter  = scene::TextureFilter::Nearest,
+              .mipmapMode = scene::TextureMipmapMode::None,
+              .wrapU      = scene::TextureWrapMode::ClampToEdge,
+              .wrapV      = scene::TextureWrapMode::MirroredRepeat,
+          });
+
+    // Invalid glTF sampler enum rejects import without mutating existing Scene.
+    std::string badJson = json;
+    const auto  pos     = badJson.find("9728");
+    REQUIRE(pos != std::string::npos);
+    badJson.replace(pos, 4, "1234");
+    files.bytes["models/bad_sampler.gltf"] = {badJson.begin(), badJson.end()};
+    CHECK_FALSE(asset::ImportGLTF(world, "models/bad_sampler.gltf"));
+    CHECK(storage.GetTextureCount() == 1);
+    CHECK(storage.GetSamplerCount() == 1);
 }

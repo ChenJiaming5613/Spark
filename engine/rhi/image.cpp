@@ -1,9 +1,25 @@
 #include "image.h"
+#include <algorithm>
 #include "device.h"
 #include "base/log.h"
 #include "vma.h"
 
 namespace spark::rhi {
+
+uint32_t ComputeMipLevels(VkExtent2D extent)
+{
+    if(extent.width == 0 || extent.height == 0)
+        return 0;
+
+    uint32_t maxDim = std::max(extent.width, extent.height);
+    uint32_t levels = 1;
+    while(maxDim > 1U)
+    {
+        maxDim >>= 1U;
+        ++levels;
+    }
+    return levels;
+}
 
 VkImageAspectFlags GetImageAspectMask(VkFormat format)
 {
@@ -34,10 +50,11 @@ Device* ImageView::GetDevice() const
     return m_device;
 }
 
-ImageView::ImageView(Device& device, VkImage image, VkFormat format, Image* imageOwner)
+ImageView::ImageView(Device& device, VkImage image, VkFormat format, Image* imageOwner, uint32_t levelCount)
     : m_device(&device)
     , m_image(imageOwner)
     , m_aspectMask(GetImageAspectMask(format))
+    , m_levelCount(levelCount)
     , m_imageViewId(device.AllocateImageViewId())
 {
     VkImageViewCreateInfo createInfo{.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
@@ -47,7 +64,7 @@ ImageView::ImageView(Device& device, VkImage image, VkFormat format, Image* imag
     createInfo.subresourceRange = {
         .aspectMask     = m_aspectMask,
         .baseMipLevel   = 0,
-        .levelCount     = 1,
+        .levelCount     = m_levelCount,
         .baseArrayLayer = 0,
         .layerCount     = 1,
     };
@@ -72,9 +89,10 @@ Image::Image(Device& device, VkImage externalImage, const ImageCreateInfo& image
     , m_isExternalImage(true)
     , m_format(imageCreateInfo.format)
     , m_extent(imageCreateInfo.extent)
+    , m_mipLevels(imageCreateInfo.mipLevels == 0 ? ComputeMipLevels(imageCreateInfo.extent) : imageCreateInfo.mipLevels)
     , m_usage(imageCreateInfo.usage)
 {
-    m_view = MakeHandle<ImageView>(device, m_image, m_format, this);
+    m_view = MakeHandle<ImageView>(device, m_image, m_format, this, m_mipLevels);
     if(!m_view || !m_view->IsValid())
     {
         m_view.Reset();
@@ -88,9 +106,10 @@ Image::Image(Device& device, VmaAllocator_T* allocator, VkImage image, VmaAlloca
     , m_allocation(allocation)
     , m_format(imageCreateInfo.format)
     , m_extent(imageCreateInfo.extent)
+    , m_mipLevels(imageCreateInfo.mipLevels == 0 ? ComputeMipLevels(imageCreateInfo.extent) : imageCreateInfo.mipLevels)
     , m_usage(imageCreateInfo.usage)
 {
-    m_view = MakeHandle<ImageView>(device, m_image, m_format, this);
+    m_view = MakeHandle<ImageView>(device, m_image, m_format, this, m_mipLevels);
     if(!m_view || !m_view->IsValid())
     {
         m_view.Reset();
@@ -113,6 +132,13 @@ Image::~Image()
 bool Image::IsValid() const
 {
     return m_image != VK_NULL_HANDLE && m_view && m_view->IsValid();
+}
+
+VkExtent2D Image::GetMipExtent(uint32_t mipLevel) const
+{
+    if(mipLevel >= m_mipLevels)
+        return {};
+    return {std::max(1U, m_extent.width >> mipLevel), std::max(1U, m_extent.height >> mipLevel)};
 }
 
 }  // namespace spark::rhi

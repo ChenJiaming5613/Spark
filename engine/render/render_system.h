@@ -72,18 +72,18 @@ private:
     bool InitForwardResources();
     bool BuildMaterials(RenderScene& target, const scene::ResourceStorage& storage);
     friend class ForwardLitPass;
-    bool               PrepareGraph(const rhi::RenderPassInfo& pass);
-    ForwardLitPass     m_forwardLitPass{*this};
-    RenderGraph        m_renderGraph;
-    BackbufferInfo     m_output{};
-    VkFormat           m_depthFormat = VK_FORMAT_UNDEFINED;
-    RenderView         m_view{};
-    rhi::Context*      m_context = nullptr;
-    void               AbandonImGuiFrame();
-    rhi::ImageHandle   UploadImage(uint32_t width, uint32_t height, std::span<const uint8_t> pixels, VkFormat format);
-    rhi::ImageHandle   m_whiteTexture, m_flatNormalTexture, m_failedImage;
-    rhi::BufferHandle  m_failedMaterialBuffer;
-    rhi::SamplerHandle m_sampler;
+    bool           PrepareGraph(const rhi::RenderPassInfo& pass);
+    ForwardLitPass m_forwardLitPass{*this};
+    RenderGraph    m_renderGraph;
+    BackbufferInfo m_output{};
+    VkFormat       m_depthFormat = VK_FORMAT_UNDEFINED;
+    RenderView     m_view{};
+    rhi::Context*  m_context = nullptr;
+    void           AbandonImGuiFrame();
+    rhi::ImageHandle UploadImage(uint32_t width, uint32_t height, std::span<const uint8_t> pixels, VkFormat format, bool generateMipmaps);
+    rhi::ImageHandle    m_whiteTexture, m_flatNormalTexture, m_failedImage;
+    rhi::BufferHandle   m_failedMaterialBuffer;
+    const rhi::Sampler* m_defaultSampler = nullptr;
 
     struct FrameResources
     {

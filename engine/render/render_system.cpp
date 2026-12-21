@@ -180,9 +180,16 @@ bool RenderSystem::InitForwardResources()
     if(!layouts[0] || !layouts[1])
         return false;
     const auto* pipelineLayout = device.RequestPipelineLayout(layouts, std::span{&kModelRange, 1});
-    auto        sampler        = device.CreateSampler(
-        {VK_FILTER_LINEAR, VK_FILTER_LINEAR, VK_SAMPLER_ADDRESS_MODE_REPEAT, VK_SAMPLER_ADDRESS_MODE_REPEAT});
-    if(!pipelineLayout || !sampler)
+    const auto* defaultSampler = device.RequestSampler({
+        .minFilter    = VK_FILTER_LINEAR,
+        .magFilter    = VK_FILTER_LINEAR,
+        .mipmapMode   = VK_SAMPLER_MIPMAP_MODE_NEAREST,
+        .addressModeU = VK_SAMPLER_ADDRESS_MODE_REPEAT,
+        .addressModeV = VK_SAMPLER_ADDRESS_MODE_REPEAT,
+        .addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
+        .maxLod       = 0.0F,
+    });
+    if(!pipelineLayout || !defaultSampler)
         return false;
     std::vector<FrameResources> frames(device.GetFrameContextCount());
     for(auto& frame : frames)
@@ -195,7 +202,7 @@ bool RenderSystem::InitForwardResources()
             return false;
     }
     m_frames         = std::move(frames);
-    m_sampler        = std::move(sampler);
+    m_defaultSampler = defaultSampler;
     m_vertexSpirv    = std::move(vertex);
     m_fragmentSpirv  = std::move(fragment);
     m_encodePS       = std::move(encode);

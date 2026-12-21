@@ -29,6 +29,10 @@ public:
     [[nodiscard]] const TextureData* GetTexture(TextureID id) const;
     [[nodiscard]] uint32_t           GetTextureCount() const;
 
+    [[nodiscard]] SamplerID          AddSampler(SamplerData&& data);
+    [[nodiscard]] const SamplerData* GetSampler(SamplerID id) const;
+    [[nodiscard]] uint32_t           GetSamplerCount() const;
+
     // Retain IDs, counts, mesh ranges, bounds and image dimensions.
     void ReleaseCpuData();
 
@@ -37,6 +41,7 @@ private:
     std::vector<MeshData>     m_meshes;
     std::vector<MaterialData> m_materials;
     std::vector<TextureData>  m_textures;
+    std::vector<SamplerData>  m_samplers;
 };
 
 }  // namespace spark::scene

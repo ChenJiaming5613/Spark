@@ -307,7 +307,7 @@ private:
 
     bool InitTextureSet(rhi::Device& device)
     {
-        m_sampler                    = device.CreateSampler({
+        m_sampler                    = device.RequestSampler({
             .minFilter    = VK_FILTER_NEAREST,
             .magFilter    = VK_FILTER_NEAREST,
             .addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
@@ -340,10 +340,10 @@ private:
         return true;
     }
 
-    rhi::BufferHandle  m_stagingBuffer;
-    rhi::BufferHandle  m_geometryBuffer;
-    rhi::ImageHandle   m_texture;
-    rhi::SamplerHandle m_sampler;
+    rhi::BufferHandle   m_stagingBuffer;
+    rhi::BufferHandle   m_geometryBuffer;
+    rhi::ImageHandle    m_texture;
+    const rhi::Sampler* m_sampler = nullptr;
     struct FrameResources
     {
         rhi::BufferHandle        camera;

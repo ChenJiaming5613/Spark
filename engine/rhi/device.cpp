@@ -1,5 +1,6 @@
 #include "device.h"
 #include <algorithm>
+#include <cmath>
 #include <iterator>
 #include <limits>
 #include <new>
@@ -105,6 +106,7 @@ Device::~Device()
     UnregisterSwapchainImages();
     m_graphicsPipelines.clear();
     m_pipelineLayouts.clear();
+    m_samplers.clear();
     m_descriptorSetAllocators.clear();
     m_descriptorSetLayouts.clear();
     if(m_allocator != nullptr)
@@ -265,12 +267,33 @@ BufferHandle Device::CreateBuffer(const BufferCreateInfo& bufferCreateInfo)
     return BufferHandle(new Buffer(*this, m_allocator, buffer, allocation, bufferCreateInfo));
 }
 
+bool Device::SupportsLinearBlit(VkFormat format) const
+{
+    if(m_physicalDevice == VK_NULL_HANDLE || format == VK_FORMAT_UNDEFINED)
+        return false;
+
+    VkFormatProperties formatProperties{};
+    vkGetPhysicalDeviceFormatProperties(m_physicalDevice, format, &formatProperties);
+    constexpr VkFormatFeatureFlags required = VK_FORMAT_FEATURE_BLIT_SRC_BIT | VK_FORMAT_FEATURE_BLIT_DST_BIT
+                                              | VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
+    return (formatProperties.optimalTilingFeatures & required) == required;
+}
+
 ImageHandle Device::CreateImage(const ImageCreateInfo& imageCreateInfo)
 {
     if(m_device == VK_NULL_HANDLE || m_allocator == nullptr || imageCreateInfo.format == VK_FORMAT_UNDEFINED
        || imageCreateInfo.extent.width == 0 || imageCreateInfo.extent.height == 0 || imageCreateInfo.usage == 0)
     {
         SPARK_LOG_ERROR("Invalid image request.");
+        return {};
+    }
+
+    const uint32_t maxMipLevelsForExtent = ComputeMipLevels(imageCreateInfo.extent);
+    const uint32_t mipLevels = imageCreateInfo.mipLevels == 0 ? maxMipLevelsForExtent : imageCreateInfo.mipLevels;
+    if(mipLevels == 0 || mipLevels > maxMipLevelsForExtent)
+    {
+        SPARK_LOG_ERROR("Invalid image mipLevels ({}) for extent {}x{} (max {}).", imageCreateInfo.mipLevels,
+                        imageCreateInfo.extent.width, imageCreateInfo.extent.height, maxMipLevelsForExtent);
         return {};
     }
 
@@ -288,6 +311,10 @@ ImageHandle Device::CreateImage(const ImageCreateInfo& imageCreateInfo)
         requiredFeatures |= VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT;
     if((imageCreateInfo.usage & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) != 0)
         requiredFeatures |= VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT;
+    if((imageCreateInfo.usage & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) != 0)
+        requiredFeatures |= VK_FORMAT_FEATURE_TRANSFER_SRC_BIT;
+    if((imageCreateInfo.usage & VK_IMAGE_USAGE_TRANSFER_DST_BIT) != 0)
+        requiredFeatures |= VK_FORMAT_FEATURE_TRANSFER_DST_BIT;
     if(usesDepthStencil)
         requiredFeatures |= VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT;
     if((formatProperties.optimalTilingFeatures & requiredFeatures) != requiredFeatures)
@@ -306,10 +333,10 @@ ImageHandle Device::CreateImage(const ImageCreateInfo& imageCreateInfo)
     }
     if(imageCreateInfo.extent.width > imageProperties.maxExtent.width
        || imageCreateInfo.extent.height > imageProperties.maxExtent.height || imageProperties.maxExtent.depth == 0
-       || imageProperties.maxMipLevels == 0 || imageProperties.maxArrayLayers == 0
+       || mipLevels > imageProperties.maxMipLevels || imageProperties.maxArrayLayers == 0
        || (imageProperties.sampleCounts & VK_SAMPLE_COUNT_1_BIT) == 0)
     {
-        SPARK_LOG_ERROR("Image dimensions exceed device limits.");
+        SPARK_LOG_ERROR("Image dimensions or mipLevels exceed device limits.");
         return {};
     }
 
@@ -318,7 +345,7 @@ ImageHandle Device::CreateImage(const ImageCreateInfo& imageCreateInfo)
         .imageType     = VK_IMAGE_TYPE_2D,
         .format        = imageCreateInfo.format,
         .extent        = {imageCreateInfo.extent.width, imageCreateInfo.extent.height, 1},
-        .mipLevels     = 1,
+        .mipLevels     = mipLevels,
         .arrayLayers   = 1,
         .samples       = VK_SAMPLE_COUNT_1_BIT,
         .tiling        = VK_IMAGE_TILING_OPTIMAL,
@@ -339,41 +366,57 @@ ImageHandle Device::CreateImage(const ImageCreateInfo& imageCreateInfo)
         return {};
     }
 
-    ImageHandle handle(new Image(*this, m_allocator, image, allocation, imageCreateInfo));
+    ImageCreateInfo resolvedInfo = imageCreateInfo;
+    resolvedInfo.mipLevels       = mipLevels;
+    ImageHandle handle(new Image(*this, m_allocator, image, allocation, resolvedInfo));
     if(!handle->IsValid())
         return {};
     return handle;
 }
 
-SamplerHandle Device::CreateSampler(const SamplerCreateInfo& samplerCreateInfo)
+const Sampler* Device::RequestSampler(const SamplerCreateInfo& samplerCreateInfo)
 {
-    const bool nearestClamp = samplerCreateInfo.minFilter == VK_FILTER_NEAREST && samplerCreateInfo.magFilter == VK_FILTER_NEAREST
-                              && samplerCreateInfo.addressModeU == VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE
-                              && samplerCreateInfo.addressModeV == VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
-    const bool linearRepeat = samplerCreateInfo.minFilter == VK_FILTER_LINEAR && samplerCreateInfo.magFilter == VK_FILTER_LINEAR
-                              && samplerCreateInfo.addressModeU == VK_SAMPLER_ADDRESS_MODE_REPEAT
-                              && samplerCreateInfo.addressModeV == VK_SAMPLER_ADDRESS_MODE_REPEAT;
-    if(m_device == VK_NULL_HANDLE || (!nearestClamp && !linearRepeat))
+    const auto isValidFilter = [](VkFilter filter) { return filter == VK_FILTER_NEAREST || filter == VK_FILTER_LINEAR; };
+    const auto isValidMipmapMode = [](VkSamplerMipmapMode mode) {
+        return mode == VK_SAMPLER_MIPMAP_MODE_NEAREST || mode == VK_SAMPLER_MIPMAP_MODE_LINEAR;
+    };
+    const auto isValidAddressMode = [](VkSamplerAddressMode mode) {
+        return mode == VK_SAMPLER_ADDRESS_MODE_REPEAT || mode == VK_SAMPLER_ADDRESS_MODE_MIRRORED_REPEAT
+               || mode == VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    };
+
+    if(m_device == VK_NULL_HANDLE || !isValidFilter(samplerCreateInfo.minFilter)
+       || !isValidFilter(samplerCreateInfo.magFilter) || !isValidMipmapMode(samplerCreateInfo.mipmapMode)
+       || !isValidAddressMode(samplerCreateInfo.addressModeU) || !isValidAddressMode(samplerCreateInfo.addressModeV)
+       || !isValidAddressMode(samplerCreateInfo.addressModeW) || !std::isfinite(samplerCreateInfo.mipLodBias)
+       || !std::isfinite(samplerCreateInfo.minLod) || !std::isfinite(samplerCreateInfo.maxLod)
+       || samplerCreateInfo.minLod < 0.0F || samplerCreateInfo.minLod > samplerCreateInfo.maxLod)
     {
         SPARK_LOG_ERROR("Invalid sampler request.");
-        return {};
+        return nullptr;
+    }
+
+    for(const std::unique_ptr<Sampler>& existing : m_samplers)
+    {
+        if(existing->Matches(samplerCreateInfo))
+            return existing.get();
     }
 
     const VkSamplerCreateInfo vkSamplerCreateInfo{
         .sType                   = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
         .magFilter               = samplerCreateInfo.magFilter,
         .minFilter               = samplerCreateInfo.minFilter,
-        .mipmapMode              = VK_SAMPLER_MIPMAP_MODE_NEAREST,
+        .mipmapMode              = samplerCreateInfo.mipmapMode,
         .addressModeU            = samplerCreateInfo.addressModeU,
         .addressModeV            = samplerCreateInfo.addressModeV,
-        .addressModeW            = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
-        .mipLodBias              = 0.0F,
+        .addressModeW            = samplerCreateInfo.addressModeW,
+        .mipLodBias              = samplerCreateInfo.mipLodBias,
         .anisotropyEnable        = VK_FALSE,
         .maxAnisotropy           = 1.0F,
         .compareEnable           = VK_FALSE,
         .compareOp               = VK_COMPARE_OP_ALWAYS,
-        .minLod                  = 0.0F,
-        .maxLod                  = 0.0F,
+        .minLod                  = samplerCreateInfo.minLod,
+        .maxLod                  = samplerCreateInfo.maxLod,
         .borderColor             = VK_BORDER_COLOR_INT_OPAQUE_BLACK,
         .unnormalizedCoordinates = VK_FALSE,
     };
@@ -383,9 +426,13 @@ SamplerHandle Device::CreateSampler(const SamplerCreateInfo& samplerCreateInfo)
     if(result != VK_SUCCESS)
     {
         SPARK_LOG_ERROR("vkCreateSampler failed ({})", static_cast<int>(result));
-        return {};
+        return nullptr;
     }
-    return SamplerHandle(new Sampler(*this, sampler));
+
+    auto        entry   = std::unique_ptr<Sampler>(new Sampler(*this, sampler, samplerCreateInfo));
+    const auto* created = entry.get();
+    m_samplers.push_back(std::move(entry));
+    return created;
 }
 
 const DescriptorSetLayout* Device::RequestDescriptorSetLayout(std::span<const VkDescriptorSetLayoutBinding> bindings)

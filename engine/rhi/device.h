@@ -76,10 +76,12 @@ public:
     GraphicsPipelineHandle RequestGraphicsPipeline(const RenderPassInfo& renderPassInfo, const GraphicsPipelineDesc& pipelineDesc);
     // Returns the render pass handle matching renderPassInfo. Used by external renderers that build pipelines from
     // raw Vulkan handles (e.g. ImGui_ImplVulkan). The render pass stays owned and cached by this Device.
-    [[nodiscard]] VkRenderPass GetRenderPass(const RenderPassInfo& renderPassInfo);
-    const DescriptorSetLayout* RequestDescriptorSetLayout(std::span<const VkDescriptorSetLayoutBinding> bindings);
-    const PipelineLayout*      RequestPipelineLayout(std::span<const DescriptorSetLayout* const> setLayouts,
-                                                     std::span<const VkPushConstantRange>        pushConstantRanges = {});
+    [[nodiscard]] VkRenderPass   GetRenderPass(const RenderPassInfo& renderPassInfo);
+    const DescriptorSetLayout*   RequestDescriptorSetLayout(std::span<const VkDescriptorSetLayoutBinding> bindings);
+    const PipelineLayout*        RequestPipelineLayout(std::span<const DescriptorSetLayout* const> setLayouts,
+                                                       std::span<const VkPushConstantRange>        pushConstantRanges = {});
+    [[nodiscard]] const Sampler* RequestSampler(const SamplerCreateInfo& samplerCreateInfo);
+    [[nodiscard]] bool           SupportsLinearBlit(VkFormat format) const;
 
     CommandBufferHandle AllocateCommandBuffer(CommandBufferType commandBufferType = CommandBufferType::Generic) const;
     // Serialize allocation and final handle release on this Device. Keep the set
@@ -88,7 +90,6 @@ public:
 
     BufferHandle    CreateBuffer(const BufferCreateInfo& bufferCreateInfo);
     ImageHandle     CreateImage(const ImageCreateInfo& imageCreateInfo);
-    SamplerHandle   CreateSampler(const SamplerCreateInfo& samplerCreateInfo);
     SemaphoreHandle CreateSemaphore(const SemaphoreCreateInfo& semaphoreCreateInfo);
     FenceHandle     CreateFence();
 
@@ -195,6 +196,7 @@ private:
     std::vector<std::unique_ptr<DescriptorSetLayout>>                                       m_descriptorSetLayouts;
     std::unordered_map<const DescriptorSetLayout*, std::unique_ptr<DescriptorSetAllocator>> m_descriptorSetAllocators;
     std::vector<std::unique_ptr<PipelineLayout>>                                            m_pipelineLayouts;
+    std::vector<std::unique_ptr<Sampler>>                                                   m_samplers;
     // Hash buckets narrow candidates; every entry is then checked against its full
     // creation description so equal hashes can hold distinct pipelines.
     std::unordered_map<Hash, std::vector<GraphicsPipelineHandle>> m_graphicsPipelines;

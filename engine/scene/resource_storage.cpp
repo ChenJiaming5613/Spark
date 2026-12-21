@@ -102,9 +102,13 @@ MaterialID ResourceStorage::AddMaterial(MaterialData&& data)
         return {};
     for(size_t i = 0; i < MaterialData::textures.size(); ++i)
     {
-        const auto  id      = data.*MaterialData::textures[i];
-        const auto* texture = GetTexture(id);
-        if(id.IsValid() && (!texture || texture->colorSpace != MaterialData::textureColorSpaces[i]))
+        const auto  texId   = data.*MaterialData::textures[i];
+        const auto* texture = GetTexture(texId);
+        if(texId.IsValid() && (!texture || texture->colorSpace != MaterialData::textureColorSpaces[i]))
+            return {};
+
+        const auto samplerId = data.*MaterialData::samplers[i];
+        if(samplerId.IsValid() && (!texId.IsValid() || !GetSampler(samplerId)))
             return {};
     }
 
@@ -121,6 +125,18 @@ const MaterialData* ResourceStorage::GetMaterial(MaterialID id) const
 uint32_t ResourceStorage::GetMaterialCount() const
 {
     return static_cast<uint32_t>(m_materials.size());
+}
+
+bool SamplerData::IsValid() const
+{
+    const bool validMag  = magFilter == TextureFilter::Nearest || magFilter == TextureFilter::Linear;
+    const bool validMin  = minFilter == TextureFilter::Nearest || minFilter == TextureFilter::Linear;
+    const bool validMip  = mipmapMode == TextureMipmapMode::None || mipmapMode == TextureMipmapMode::Nearest
+                           || mipmapMode == TextureMipmapMode::Linear;
+    const auto validWrap = [](TextureWrapMode mode) {
+        return mode == TextureWrapMode::Repeat || mode == TextureWrapMode::MirroredRepeat || mode == TextureWrapMode::ClampToEdge;
+    };
+    return validMag && validMin && validMip && validWrap(wrapU) && validWrap(wrapV);
 }
 
 bool TextureData::IsValid() const
@@ -148,6 +164,25 @@ const TextureData* ResourceStorage::GetTexture(TextureID id) const
 uint32_t ResourceStorage::GetTextureCount() const
 {
     return static_cast<uint32_t>(m_textures.size());
+}
+
+SamplerID ResourceStorage::AddSampler(SamplerData&& data)
+{
+    if(m_samplers.size() >= InvalidIndex || !data.IsValid())
+        return {};
+    const SamplerID id{GetSamplerCount()};
+    m_samplers.push_back(std::move(data));
+    return id;
+}
+
+const SamplerData* ResourceStorage::GetSampler(SamplerID id) const
+{
+    return id.index < m_samplers.size() ? &m_samplers[id.index] : nullptr;
+}
+
+uint32_t ResourceStorage::GetSamplerCount() const
+{
+    return static_cast<uint32_t>(m_samplers.size());
 }
 
 void ResourceStorage::ReleaseCpuData()

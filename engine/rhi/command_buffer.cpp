@@ -223,7 +223,7 @@ bool CommandBuffer::BeginRenderPass(const RenderPassInfo& renderPassInfo, VkSubp
     renderPassBeginInfo.clearValueCount = clearValueCount;
     renderPassBeginInfo.pClearValues    = clearValueCount != 0 ? clearValues : nullptr;
     vkCmdBeginRenderPass(m_cmd, &renderPassBeginInfo, subPassContents);
-    m_renderPassOpen        = true;
+    m_renderPassOpen = true;
     m_colorAttachmentFormat = colorCount ? renderPassInfo.colorAttachments[0]->GetImage().GetFormat() : VK_FORMAT_UNDEFINED;
     m_depthAttachmentFormat = depthView != nullptr ? depthView->GetImage().GetFormat() : VK_FORMAT_UNDEFINED;
     m_renderArea            = renderPassInfo.renderArea;
@@ -543,10 +543,16 @@ bool CommandBuffer::ImageBarrier(const Image& image, const ImageBarrierInfo& inf
         }
     };
 
+    const uint32_t mipLevels = image.GetMipLevels();
+    const bool validMipRange = info.subresourceRange.baseMipLevel < mipLevels
+                               && (info.subresourceRange.levelCount == VK_REMAINING_MIP_LEVELS
+                                   || (info.subresourceRange.levelCount > 0
+                                       && info.subresourceRange.levelCount <= mipLevels - info.subresourceRange.baseMipLevel));
+
     if(!m_recording || m_renderPassOpen || !image.IsValid() || image.GetDevice() != m_device || info.srcStageMask == 0
        || info.dstStageMask == 0 || info.newLayout == VK_IMAGE_LAYOUT_UNDEFINED || info.newLayout == VK_IMAGE_LAYOUT_PREINITIALIZED
-       || info.subresourceRange.aspectMask != image.GetView().GetAspectMask() || info.subresourceRange.baseMipLevel != 0
-       || info.subresourceRange.levelCount != 1 || info.subresourceRange.baseArrayLayer != 0 || info.subresourceRange.layerCount != 1
+       || info.subresourceRange.aspectMask != image.GetView().GetAspectMask() || !validMipRange
+       || info.subresourceRange.baseArrayLayer != 0 || info.subresourceRange.layerCount != 1
        || !usageAllowsLayout(image.GetUsage(), info.oldLayout) || !usageAllowsLayout(image.GetUsage(), info.newLayout))
     {
         SPARK_LOG_ERROR("Invalid image barrier request.");
@@ -573,19 +579,20 @@ bool CommandBuffer::CopyBufferToImage(const Buffer& src, const Image& dst, VkIma
     const VkFormat format = dst.GetFormat();
     if(!m_recording || m_renderPassOpen || !src.IsValid() || !dst.IsValid() || src.GetDevice() != m_device
        || dst.GetDevice() != m_device || (src.GetUsage() & VK_BUFFER_USAGE_TRANSFER_SRC_BIT) == 0
-       || (dst.GetUsage() & VK_IMAGE_USAGE_TRANSFER_DST_BIT) == 0 || (format != VK_FORMAT_R8G8B8A8_UNORM && format != VK_FORMAT_R8G8B8A8_SRGB)
-       || dstLayout != VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL || region.bufferRowLength != 0
-       || region.bufferImageHeight != 0 || region.bufferOffset % 4 != 0 || region.bufferOffset > src.GetSize()
-       || region.imageSubresource.aspectMask != VK_IMAGE_ASPECT_COLOR_BIT || region.imageSubresource.mipLevel != 0
-       || region.imageSubresource.baseArrayLayer != 0 || region.imageSubresource.layerCount != 1
-       || region.imageOffset.x < 0 || region.imageOffset.y < 0 || region.imageOffset.z != 0
-       || region.imageExtent.width == 0 || region.imageExtent.height == 0 || region.imageExtent.depth != 1)
+       || (dst.GetUsage() & VK_IMAGE_USAGE_TRANSFER_DST_BIT) == 0
+       || (format != VK_FORMAT_R8G8B8A8_UNORM && format != VK_FORMAT_R8G8B8A8_SRGB) || dstLayout != VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL
+       || region.bufferRowLength != 0 || region.bufferImageHeight != 0 || region.bufferOffset % 4 != 0
+       || region.bufferOffset > src.GetSize() || region.imageSubresource.aspectMask != VK_IMAGE_ASPECT_COLOR_BIT
+       || region.imageSubresource.mipLevel >= dst.GetMipLevels() || region.imageSubresource.baseArrayLayer != 0
+       || region.imageSubresource.layerCount != 1 || region.imageOffset.x < 0 || region.imageOffset.y < 0
+       || region.imageOffset.z != 0 || region.imageExtent.width == 0 || region.imageExtent.height == 0
+       || region.imageExtent.depth != 1)
     {
         SPARK_LOG_ERROR("Invalid buffer to image copy request.");
         return Fail();
     }
 
-    const VkExtent2D extent = dst.GetExtent();
+    const VkExtent2D extent = dst.GetMipExtent(region.imageSubresource.mipLevel);
     if(static_cast<uint64_t>(region.imageOffset.x) + region.imageExtent.width > extent.width
        || static_cast<uint64_t>(region.imageOffset.y) + region.imageExtent.height > extent.height)
     {
@@ -613,19 +620,19 @@ bool CommandBuffer::CopyImageToBuffer(const Image& src, VkImageLayout srcLayout,
                                      || format == VK_FORMAT_R8G8B8A8_SRGB || format == VK_FORMAT_B8G8R8A8_SRGB;
     if(!m_recording || m_renderPassOpen || !src.IsValid() || !dst.IsValid() || src.GetDevice() != m_device
        || dst.GetDevice() != m_device || (src.GetUsage() & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) == 0
-       || (dst.GetUsage() & VK_BUFFER_USAGE_TRANSFER_DST_BIT) == 0 || !supportedFormat
-       || srcLayout != VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL || region.bufferRowLength != 0
-       || region.bufferImageHeight != 0 || region.bufferOffset % 4 != 0 || region.bufferOffset > dst.GetSize()
-       || region.imageSubresource.aspectMask != VK_IMAGE_ASPECT_COLOR_BIT || region.imageSubresource.mipLevel != 0
-       || region.imageSubresource.baseArrayLayer != 0 || region.imageSubresource.layerCount != 1
-       || region.imageOffset.x < 0 || region.imageOffset.y < 0 || region.imageOffset.z != 0
-       || region.imageExtent.width == 0 || region.imageExtent.height == 0 || region.imageExtent.depth != 1)
+       || (dst.GetUsage() & VK_BUFFER_USAGE_TRANSFER_DST_BIT) == 0 || !supportedFormat || srcLayout != VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL
+       || region.bufferRowLength != 0 || region.bufferImageHeight != 0 || region.bufferOffset % 4 != 0
+       || region.bufferOffset > dst.GetSize() || region.imageSubresource.aspectMask != VK_IMAGE_ASPECT_COLOR_BIT
+       || region.imageSubresource.mipLevel >= src.GetMipLevels() || region.imageSubresource.baseArrayLayer != 0
+       || region.imageSubresource.layerCount != 1 || region.imageOffset.x < 0 || region.imageOffset.y < 0
+       || region.imageOffset.z != 0 || region.imageExtent.width == 0 || region.imageExtent.height == 0
+       || region.imageExtent.depth != 1)
     {
         SPARK_LOG_ERROR("Invalid image to buffer copy request.");
         return Fail();
     }
 
-    const VkExtent2D extent = src.GetExtent();
+    const VkExtent2D extent = src.GetMipExtent(region.imageSubresource.mipLevel);
     if(static_cast<uint64_t>(region.imageOffset.x) + region.imageExtent.width > extent.width
        || static_cast<uint64_t>(region.imageOffset.y) + region.imageExtent.height > extent.height)
     {
@@ -643,6 +650,103 @@ bool CommandBuffer::CopyImageToBuffer(const Image& src, VkImageLayout srcLayout,
     }
 
     vkCmdCopyImageToBuffer(m_cmd, src.GetImage(), srcLayout, dst.GetBuffer(), 1, &region);
+    return true;
+}
+
+bool CommandBuffer::BlitImage(const Image& src, VkImageLayout srcLayout, const Image& dst, VkImageLayout dstLayout, const VkImageBlit& region, VkFilter filter)
+{
+    const auto validBlitOffsets = [](const VkOffset3D(&offsets)[2], VkExtent2D extent) {
+        const auto inRange = [](int32_t value, uint32_t limit) {
+            return value >= 0 && static_cast<uint32_t>(value) <= limit;
+        };
+        return inRange(offsets[0].x, extent.width) && inRange(offsets[1].x, extent.width)
+               && inRange(offsets[0].y, extent.height) && inRange(offsets[1].y, extent.height)
+               && offsets[0].x != offsets[1].x && offsets[0].y != offsets[1].y && offsets[0].z == 0 && offsets[1].z == 1;
+    };
+
+    if(!m_recording || m_renderPassOpen || !src.IsValid() || !dst.IsValid() || src.GetDevice() != m_device || dst.GetDevice() != m_device
+       || (src.GetUsage() & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) == 0 || (dst.GetUsage() & VK_IMAGE_USAGE_TRANSFER_DST_BIT) == 0
+       || (srcLayout != VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL && srcLayout != VK_IMAGE_LAYOUT_GENERAL)
+       || (dstLayout != VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL && dstLayout != VK_IMAGE_LAYOUT_GENERAL)
+       || (filter != VK_FILTER_NEAREST && filter != VK_FILTER_LINEAR)
+       || region.srcSubresource.aspectMask != src.GetView().GetAspectMask()
+       || region.dstSubresource.aspectMask != dst.GetView().GetAspectMask()
+       || region.srcSubresource.mipLevel >= src.GetMipLevels() || region.dstSubresource.mipLevel >= dst.GetMipLevels()
+       || region.srcSubresource.baseArrayLayer != 0 || region.srcSubresource.layerCount != 1
+       || region.dstSubresource.baseArrayLayer != 0 || region.dstSubresource.layerCount != 1
+       || !validBlitOffsets(region.srcOffsets, src.GetMipExtent(region.srcSubresource.mipLevel))
+       || !validBlitOffsets(region.dstOffsets, dst.GetMipExtent(region.dstSubresource.mipLevel)))
+    {
+        SPARK_LOG_ERROR("Invalid image blit request.");
+        return Fail();
+    }
+
+    if(filter == VK_FILTER_LINEAR
+       && (!m_device->SupportsLinearBlit(src.GetFormat()) || !m_device->SupportsLinearBlit(dst.GetFormat())))
+    {
+        SPARK_LOG_ERROR("Linear blit is not supported for the requested image format.");
+        return Fail();
+    }
+
+    vkCmdBlitImage(m_cmd, src.GetImage(), srcLayout, dst.GetImage(), dstLayout, 1, &region, filter);
+    return true;
+}
+
+bool CommandBuffer::GenerateMipmaps(const Image& image, VkImageLayout baseLevelLayout, VkPipelineStageFlags srcStageMask, VkAccessFlags srcAccessMask)
+{
+    if(!m_recording || m_renderPassOpen || !image.IsValid() || image.GetDevice() != m_device || image.GetMipLevels() <= 1
+       || (image.GetUsage() & (VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT))
+              != (VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT)
+       || srcStageMask == 0 || baseLevelLayout == VK_IMAGE_LAYOUT_UNDEFINED
+       || baseLevelLayout == VK_IMAGE_LAYOUT_PREINITIALIZED || !m_device->SupportsLinearBlit(image.GetFormat()))
+    {
+        SPARK_LOG_ERROR("Invalid mipmap generation request.");
+        return Fail();
+    }
+
+    const VkImageAspectFlags aspect    = image.GetView().GetAspectMask();
+    const uint32_t           mipLevels = image.GetMipLevels();
+
+    if(!ImageBarrier(image, {.srcStageMask     = srcStageMask,
+                             .srcAccessMask    = srcAccessMask,
+                             .dstStageMask     = VK_PIPELINE_STAGE_TRANSFER_BIT,
+                             .dstAccessMask    = VK_ACCESS_TRANSFER_READ_BIT,
+                             .oldLayout        = baseLevelLayout,
+                             .newLayout        = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                             .subresourceRange = {aspect, 0, 1, 0, 1}})
+       || !ImageBarrier(image, {.srcStageMask     = VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+                                .srcAccessMask    = 0,
+                                .dstStageMask     = VK_PIPELINE_STAGE_TRANSFER_BIT,
+                                .dstAccessMask    = VK_ACCESS_TRANSFER_WRITE_BIT,
+                                .oldLayout        = VK_IMAGE_LAYOUT_UNDEFINED,
+                                .newLayout        = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                                .subresourceRange = {aspect, 1, mipLevels - 1, 0, 1}}))
+        return false;
+
+    for(uint32_t level = 1; level < mipLevels; ++level)
+    {
+        const VkExtent2D  srcExtent = image.GetMipExtent(level - 1);
+        const VkExtent2D  dstExtent = image.GetMipExtent(level);
+        const VkImageBlit blit{
+            .srcSubresource = {aspect, level - 1, 0, 1},
+            .srcOffsets = {{0, 0, 0}, {static_cast<int32_t>(srcExtent.width), static_cast<int32_t>(srcExtent.height), 1}},
+            .dstSubresource = {aspect, level, 0, 1},
+            .dstOffsets = {{0, 0, 0}, {static_cast<int32_t>(dstExtent.width), static_cast<int32_t>(dstExtent.height), 1}},
+        };
+
+        if(!BlitImage(image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, blit, VK_FILTER_LINEAR))
+            return false;
+
+        if(!ImageBarrier(image, {.srcStageMask     = VK_PIPELINE_STAGE_TRANSFER_BIT,
+                                 .srcAccessMask    = VK_ACCESS_TRANSFER_WRITE_BIT,
+                                 .dstStageMask     = VK_PIPELINE_STAGE_TRANSFER_BIT,
+                                 .dstAccessMask    = VK_ACCESS_TRANSFER_READ_BIT,
+                                 .oldLayout        = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                                 .newLayout        = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                                 .subresourceRange = {aspect, level, 1, 0, 1}}))
+            return false;
+    }
+
     return true;
 }
 

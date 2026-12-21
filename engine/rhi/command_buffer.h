@@ -72,6 +72,15 @@ public:
     [[nodiscard]] bool ImageBarrier(const Image& image, const ImageBarrierInfo& info);
     [[nodiscard]] bool CopyBufferToImage(const Buffer& src, const Image& dst, VkImageLayout dstLayout, const VkBufferImageCopy& region);
     [[nodiscard]] bool CopyImageToBuffer(const Image& src, VkImageLayout srcLayout, const Buffer& dst, const VkBufferImageCopy& region);
+    [[nodiscard]] bool BlitImage(const Image&       src,
+                                 VkImageLayout      srcLayout,
+                                 const Image&       dst,
+                                 VkImageLayout      dstLayout,
+                                 const VkImageBlit& region,
+                                 VkFilter           filter);
+    // Precondition: outside a render pass; mip 0 is in baseLevelLayout, mips 1..N-1 are UNDEFINED.
+    // Postcondition: all mip levels (0..N-1) are in VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL.
+    [[nodiscard]] bool GenerateMipmaps(const Image& image, VkImageLayout baseLevelLayout, VkPipelineStageFlags srcStageMask, VkAccessFlags srcAccessMask);
 
     Device*                GetDevice() const { return m_device; }
     uint64_t               GetFrameId() const { return m_frameId; }

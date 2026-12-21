@@ -241,7 +241,7 @@ private:
 
     bool InitTextureSet(rhi::Device& device)
     {
-        m_sampler                    = device.CreateSampler({
+        m_sampler                    = device.RequestSampler({
             .minFilter    = VK_FILTER_NEAREST,
             .magFilter    = VK_FILTER_NEAREST,
             .addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
@@ -267,7 +267,7 @@ private:
     rhi::BufferHandle          m_stagingBuffer;
     rhi::BufferHandle          m_geometryBuffer;
     rhi::ImageHandle           m_texture;
-    rhi::SamplerHandle         m_sampler;
+    const rhi::Sampler*        m_sampler = nullptr;
     rhi::DescriptorSetHandle   m_textureSet;
     const rhi::PipelineLayout* m_pipelineLayout = nullptr;
     std::vector<uint32_t>      m_vertexSpirv;

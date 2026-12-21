@@ -23,6 +23,38 @@ RenderScene::RenderScene(scene::Scene& source)
 }
 
 namespace {
+rhi::SamplerCreateInfo ToRhiSamplerCreateInfo(const scene::SamplerData& sampler)
+{
+    const auto toFilter = [](scene::TextureFilter filter) {
+        return filter == scene::TextureFilter::Nearest ? VK_FILTER_NEAREST : VK_FILTER_LINEAR;
+    };
+    const auto toWrap = [](scene::TextureWrapMode wrap) {
+        switch(wrap)
+        {
+            case scene::TextureWrapMode::MirroredRepeat:
+                return VK_SAMPLER_ADDRESS_MODE_MIRRORED_REPEAT;
+            case scene::TextureWrapMode::ClampToEdge:
+                return VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+            case scene::TextureWrapMode::Repeat:
+            default:
+                return VK_SAMPLER_ADDRESS_MODE_REPEAT;
+        }
+    };
+
+    const bool useMipmaps = sampler.mipmapMode != scene::TextureMipmapMode::None;
+    return {
+        .minFilter = toFilter(sampler.minFilter),
+        .magFilter = toFilter(sampler.magFilter),
+        .mipmapMode = sampler.mipmapMode == scene::TextureMipmapMode::Linear ? VK_SAMPLER_MIPMAP_MODE_LINEAR : VK_SAMPLER_MIPMAP_MODE_NEAREST,
+        .addressModeU = toWrap(sampler.wrapU),
+        .addressModeV = toWrap(sampler.wrapV),
+        .addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
+        .mipLodBias   = 0.0F,
+        .minLod       = 0.0F,
+        .maxLod       = useMipmaps ? VK_LOD_CLAMP_NONE : 0.0F,
+    };
+}
+
 bool CanLoad(const scene::ResourceStorage& storage)
 {
     // ResourceStorage validates references on insertion. CPU payloads may
@@ -77,12 +109,29 @@ bool RenderSystem::LoadScene(scene::Scene& source)
         const auto& mesh = *storage.GetMesh({i});
         next->m_meshes.push_back({mesh.geometry.index, mesh.firstIndex, mesh.indexCount, mesh.vertexOffset});
     }
+    std::vector<bool>        needsMipmaps(storage.GetTextureCount(), false);
+    const scene::SamplerData defaultSamplerData{};
+    for(uint32_t i = 0; i < storage.GetMaterialCount(); ++i)
+    {
+        const auto& material = *storage.GetMaterial({i});
+        for(size_t slot = 0; slot < scene::MaterialData::textures.size(); ++slot)
+        {
+            const auto texId = material.*scene::MaterialData::textures[slot];
+            if(!texId.IsValid())
+                continue;
+            const auto  samplerId   = material.*scene::MaterialData::samplers[slot];
+            const auto& samplerData = samplerId.IsValid() ? *storage.GetSampler(samplerId) : defaultSamplerData;
+            if(samplerData.mipmapMode != scene::TextureMipmapMode::None)
+                needsMipmaps[texId.index] = true;
+        }
+    }
+
     for(uint32_t i = 0; i < storage.GetTextureCount(); ++i)
     {
         const auto& t = *storage.GetTexture({i});
-        if(!next->m_textures.emplace_back(
-               UploadImage(t.width, t.height, t.pixels,
-                           t.colorSpace == scene::TextureColorSpace::SRGB ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM)))
+        if(!next->m_textures.emplace_back(UploadImage(t.width, t.height, t.pixels,
+                                                      t.colorSpace == scene::TextureColorSpace::SRGB ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM,
+                                                      needsMipmaps[i])))
             return false;
     }
     if((!next->m_meshes.empty() || storage.GetMaterialCount()) && !BuildMaterials(*next, storage))
@@ -98,14 +147,14 @@ bool RenderSystem::BuildMaterials(RenderScene& target, const scene::ResourceStor
     if(!m_whiteTexture)
     {
         constexpr uint8_t white[]{255, 255, 255, 255};
-        m_whiteTexture = UploadImage(1, 1, white, VK_FORMAT_R8G8B8A8_SRGB);
+        m_whiteTexture = UploadImage(1, 1, white, VK_FORMAT_R8G8B8A8_SRGB, false);
         if(!m_whiteTexture)
             return false;
     }
     if(!m_flatNormalTexture)
     {
         constexpr uint8_t normal[]{128, 128, 255, 255};
-        m_flatNormalTexture = UploadImage(1, 1, normal, VK_FORMAT_R8G8B8A8_UNORM);
+        m_flatNormalTexture = UploadImage(1, 1, normal, VK_FORMAT_R8G8B8A8_UNORM, false);
         if(!m_flatNormalTexture)
             return false;
     }
@@ -135,11 +184,20 @@ bool RenderSystem::BuildMaterials(RenderScene& target, const scene::ResourceStor
         auto set = m_device->AllocateDescriptorSet(*m_pipelineLayout->GetDescriptorSetLayout(1));
         if(!set)
             return false;
+        const scene::SamplerData defaultSamplerData{};
         for(uint32_t slot = 0; slot < scene::MaterialData::textures.size(); ++slot)
         {
-            const auto id = material.*scene::MaterialData::textures[slot];
-            const auto& image = id.IsValid() ? target.m_textures[id.index] : (slot == 2 ? m_flatNormalTexture : m_whiteTexture);
-            if(!set->WriteCombinedImageSampler(slot, image->GetView(), *m_sampler, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL))
+            const auto  texId     = material.*scene::MaterialData::textures[slot];
+            const auto  samplerId = material.*scene::MaterialData::samplers[slot];
+            const auto& image =
+                texId.IsValid() ? target.m_textures[texId.index] : (slot == 2 ? m_flatNormalTexture : m_whiteTexture);
+            const rhi::Sampler* sampler = m_defaultSampler;
+            if(texId.IsValid())
+            {
+                const auto& samplerData = samplerId.IsValid() ? *storage.GetSampler(samplerId) : defaultSamplerData;
+                sampler                 = m_device->RequestSampler(ToRhiSamplerCreateInfo(samplerData));
+            }
+            if(!sampler || !set->WriteCombinedImageSampler(slot, image->GetView(), *sampler, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL))
                 return false;
         }
         target.m_materials.push_back({offset, std::move(set)});
@@ -177,17 +235,33 @@ bool RenderSystem::BuildMaterials(RenderScene& target, const scene::ResourceStor
     return true;
 }
 
-rhi::ImageHandle RenderSystem::UploadImage(uint32_t width, uint32_t height, std::span<const uint8_t> pixels, VkFormat format)
+rhi::ImageHandle RenderSystem::UploadImage(uint32_t width, uint32_t height, std::span<const uint8_t> pixels, VkFormat format, bool generateMipmaps)
 {
     auto staging = m_device->CreateBuffer({pixels.size(), VK_BUFFER_USAGE_TRANSFER_SRC_BIT, rhi::BufferMemoryType::HostVisible});
     if(!staging || !staging->WriteHostData(0, std::as_bytes(pixels)))
         return {};
-    auto image = m_device->CreateImage(
-        {.format = format, .extent = {width, height}, .usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT});
+
+    bool useMipmaps = generateMipmaps && (width > 1U || height > 1U);
+    if(useMipmaps && !m_device->SupportsLinearBlit(format))
+    {
+        SPARK_LOG_WARN("Format {} does not support linear blit; falling back to single mip level.", static_cast<int>(format));
+        useMipmaps = false;
+    }
+
+    const VkImageUsageFlags usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT
+                                    | (useMipmaps ? VK_IMAGE_USAGE_TRANSFER_SRC_BIT : 0U);
+    auto                    image = m_device->CreateImage({
+        .format    = format,
+        .extent    = {width, height},
+        .usage     = usage,
+        .mipLevels = useMipmaps ? 0U : 1U,
+    });
     if(!image)
         return {};
+
     auto                              cmd = m_device->AllocateCommandBuffer();
-    constexpr VkImageSubresourceRange range{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    constexpr VkImageSubresourceRange mip0Range{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    const VkImageSubresourceRange     allMipsRange{VK_IMAGE_ASPECT_COLOR_BIT, 0, image->GetMipLevels(), 0, 1};
     const VkBufferImageCopy copy{.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, .imageExtent = {width, height, 1}};
     if(!cmd
        || !cmd->ImageBarrier(*image, {.srcStageMask     = VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
@@ -195,16 +269,34 @@ rhi::ImageHandle RenderSystem::UploadImage(uint32_t width, uint32_t height, std:
                                       .dstAccessMask    = VK_ACCESS_TRANSFER_WRITE_BIT,
                                       .oldLayout        = VK_IMAGE_LAYOUT_UNDEFINED,
                                       .newLayout        = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                                      .subresourceRange = range})
-       || !cmd->CopyBufferToImage(*staging, *image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, copy)
-       || !cmd->ImageBarrier(*image, {.srcStageMask     = VK_PIPELINE_STAGE_TRANSFER_BIT,
-                                      .srcAccessMask    = VK_ACCESS_TRANSFER_WRITE_BIT,
-                                      .dstStageMask     = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
-                                      .dstAccessMask    = VK_ACCESS_SHADER_READ_BIT,
-                                      .oldLayout        = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                                      .newLayout        = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                                      .subresourceRange = range}))
+                                      .subresourceRange = mip0Range})
+       || !cmd->CopyBufferToImage(*staging, *image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, copy))
         return {};
+
+    if(useMipmaps)
+    {
+        if(!cmd->GenerateMipmaps(*image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT)
+           || !cmd->ImageBarrier(*image, {.srcStageMask     = VK_PIPELINE_STAGE_TRANSFER_BIT,
+                                          .srcAccessMask    = VK_ACCESS_TRANSFER_READ_BIT,
+                                          .dstStageMask     = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                                          .dstAccessMask    = VK_ACCESS_SHADER_READ_BIT,
+                                          .oldLayout        = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                                          .newLayout        = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                                          .subresourceRange = allMipsRange}))
+            return {};
+    }
+    else
+    {
+        if(!cmd->ImageBarrier(*image, {.srcStageMask     = VK_PIPELINE_STAGE_TRANSFER_BIT,
+                                       .srcAccessMask    = VK_ACCESS_TRANSFER_WRITE_BIT,
+                                       .dstStageMask     = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                                       .dstAccessMask    = VK_ACCESS_SHADER_READ_BIT,
+                                       .oldLayout        = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                                       .newLayout        = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                                       .subresourceRange = mip0Range}))
+            return {};
+    }
+
     rhi::FenceHandle done;
     if(!m_device->Submit(cmd, &done) || !done || !done->WaitFence())
     {

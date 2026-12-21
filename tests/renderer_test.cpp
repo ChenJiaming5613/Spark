@@ -173,6 +173,50 @@ struct FailPipelineLayout
     PFN_vkCreatePipelineLayout previous;
 };
 
+struct BlitAndSamplerTrace
+{
+    BlitAndSamplerTrace()
+        : previousBlit(std::exchange(vkCmdBlitImage, RecordBlit))
+        , previousCreateSampler(std::exchange(vkCreateSampler, RecordCreateSampler))
+    {
+        active = this;
+    }
+    ~BlitAndSamplerTrace()
+    {
+        vkCmdBlitImage  = previousBlit;
+        vkCreateSampler = previousCreateSampler;
+        active          = nullptr;
+    }
+
+    static VKAPI_ATTR void VKAPI_CALL RecordBlit(VkCommandBuffer    cmd,
+                                                 VkImage            src,
+                                                 VkImageLayout      srcLayout,
+                                                 VkImage            dst,
+                                                 VkImageLayout      dstLayout,
+                                                 uint32_t           regionCount,
+                                                 const VkImageBlit* regions,
+                                                 VkFilter           filter)
+    {
+        active->blitCount += regionCount;
+        active->previousBlit(cmd, src, srcLayout, dst, dstLayout, regionCount, regions, filter);
+    }
+
+    static VKAPI_ATTR VkResult VKAPI_CALL RecordCreateSampler(VkDevice                     device,
+                                                              const VkSamplerCreateInfo*   info,
+                                                              const VkAllocationCallbacks* alloc,
+                                                              VkSampler*                   sampler)
+    {
+        active->createdSamplers.push_back(*info);
+        return active->previousCreateSampler(device, info, alloc, sampler);
+    }
+
+    static inline BlitAndSamplerTrace* active = nullptr;
+    PFN_vkCmdBlitImage                 previousBlit;
+    PFN_vkCreateSampler                previousCreateSampler;
+    uint32_t                           blitCount = 0;
+    std::vector<VkSamplerCreateInfo>   createdSamplers;
+};
+
 }  // namespace
 
 TEST_CASE("RenderSystem records the scene query directly with frame-local descriptors", "[renderer][vulkan]")
@@ -676,4 +720,82 @@ TEST_CASE("Forward PBR checks directional light capacity before recording draws"
     CHECK(trace.draws.size() == (count <= 16 ? 1 : 0));
     if(count <= 16)
         f.Finish();
+}
+
+TEST_CASE("RenderSystem generates mipmaps across shared textures and caches samplers", "[renderer][vulkan]")
+{
+    test::RenderFixture f;
+    REQUIRE(f.renderSystem.Init(f.device));
+    const auto mesh = f.AddTriangle();
+
+    const std::vector<uint8_t> pixels(4 * 4 * 4, 255);
+    // sharedTex is used by matA (mipmapped) and matB (no mipmaps): must generate mipmaps once and upload one GPU image.
+    const auto sharedTex = f.resourceStorage.AddTexture({
+        .name       = "shared",
+        .width      = 4,
+        .height     = 4,
+        .pixels     = pixels,
+        .colorSpace = scene::TextureColorSpace::SRGB,
+    });
+    // noMipTex is only used with mipmapMode = None: must not generate mipmaps.
+    const auto noMipTex     = f.resourceStorage.AddTexture({
+        .name       = "no_mip",
+        .width      = 4,
+        .height     = 4,
+        .pixels     = pixels,
+        .colorSpace = scene::TextureColorSpace::SRGB,
+    });
+    const auto mipSampler   = f.resourceStorage.AddSampler({
+        .name       = "trilinear_clamp_mirrored",
+        .magFilter  = scene::TextureFilter::Linear,
+        .minFilter  = scene::TextureFilter::Linear,
+        .mipmapMode = scene::TextureMipmapMode::Linear,
+        .wrapU      = scene::TextureWrapMode::ClampToEdge,
+        .wrapV      = scene::TextureWrapMode::MirroredRepeat,
+    });
+    const auto noMipSampler = f.resourceStorage.AddSampler({
+        .name       = "nearest_repeat",
+        .magFilter  = scene::TextureFilter::Nearest,
+        .minFilter  = scene::TextureFilter::Nearest,
+        .mipmapMode = scene::TextureMipmapMode::None,
+        .wrapU      = scene::TextureWrapMode::Repeat,
+        .wrapV      = scene::TextureWrapMode::Repeat,
+    });
+    REQUIRE(sharedTex.IsValid());
+    REQUIRE(noMipTex.IsValid());
+    REQUIRE(mipSampler.IsValid());
+    REQUIRE(noMipSampler.IsValid());
+
+    const auto matA = f.resourceStorage.AddMaterial({
+        .name             = "A",
+        .baseColorTexture = sharedTex,
+        .emissiveTexture  = sharedTex,
+        .baseColorSampler = mipSampler,
+        .emissiveSampler  = mipSampler,
+    });
+    const auto matB = f.resourceStorage.AddMaterial({
+        .name             = "B",
+        .baseColorTexture = sharedTex,
+        .emissiveTexture  = noMipTex,
+        .baseColorSampler = noMipSampler,
+        .emissiveSampler  = noMipSampler,
+    });
+    REQUIRE(matA.IsValid());
+    REQUIRE(matB.IsValid());
+    f.scene.CreateEntity().set(scene::StaticMeshComponent{mesh, matA});
+    f.scene.CreateEntity().set(scene::StaticMeshComponent{mesh, matB});
+    f.scene.UpdateTransforms();
+
+    BlitAndSamplerTrace trace;
+    f.BeginFrame();
+    REQUIRE(f.renderSystem.LoadScene(f.scene));
+    if(f.device.SupportsLinearBlit(VK_FORMAT_R8G8B8A8_SRGB))
+    {
+        // Only sharedTex generates mips (4->2, 2->1 = 2 blits); noMipTex generates none.
+        CHECK(trace.blitCount == 2);
+    }
+    // Created samplers: 1 default sampler + 1 trilinear clamp/mirrored + 1 nearest repeat (cached across slots).
+    CHECK(trace.createdSamplers.size() == 3);
+    REQUIRE(f.renderSystem.Render({}));
+    f.Finish();
 }

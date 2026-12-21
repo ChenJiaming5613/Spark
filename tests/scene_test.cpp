@@ -75,3 +75,55 @@ TEST_CASE("Hierarchy edits reject invalid paths without changing existing links"
     s.UpdateTransforms();
     CHECK(math::length(math::vec3(b.get<WorldTransformComponent>().matrix[3]) - math::vec3(0, 6, 0)) < 1e-5f);
 }
+
+TEST_CASE("ResourceStorage validates SamplerData and MaterialData sampler references", "[scene]")
+{
+    Scene s;
+    auto& storage = s.GetResourceStorage();
+
+    SamplerData invalidSampler{
+        .name  = "bad_sampler",
+        .wrapU = static_cast<TextureWrapMode>(99),
+    };
+    CHECK_FALSE(invalidSampler.IsValid());
+    CHECK_FALSE(storage.AddSampler(std::move(invalidSampler)).IsValid());
+
+    const auto samplerId = storage.AddSampler({
+        .name       = "nearest_clamp_mirrored",
+        .magFilter  = TextureFilter::Nearest,
+        .minFilter  = TextureFilter::Nearest,
+        .mipmapMode = TextureMipmapMode::None,
+        .wrapU      = TextureWrapMode::ClampToEdge,
+        .wrapV      = TextureWrapMode::MirroredRepeat,
+    });
+    REQUIRE(samplerId.IsValid());
+    CHECK(storage.GetSamplerCount() == 1);
+
+    const auto texId = storage.AddTexture({
+        .name       = "albedo",
+        .width      = 2,
+        .height     = 2,
+        .pixels     = std::vector<uint8_t>(16, 255),
+        .colorSpace = TextureColorSpace::SRGB,
+    });
+    REQUIRE(texId.IsValid());
+
+    // Sampler without a paired texture or out-of-range SamplerID must be rejected.
+    CHECK_FALSE(storage.AddMaterial({.name = "orphan_sampler", .baseColorSampler = samplerId}).IsValid());
+    CHECK_FALSE(storage.AddMaterial({.name = "bad_sampler_id", .baseColorTexture = texId, .baseColorSampler = {9}}).IsValid());
+
+    const auto matId = storage.AddMaterial({
+        .name             = "valid",
+        .baseColorTexture = texId,
+        .baseColorSampler = samplerId,
+    });
+    REQUIRE(matId.IsValid());
+
+    const auto expectedSampler = *storage.GetSampler(samplerId);
+    storage.ReleaseCpuData();
+    REQUIRE(storage.GetTexture(texId));
+    CHECK(storage.GetTexture(texId)->pixels.empty());
+    REQUIRE(storage.GetSampler(samplerId));
+    CHECK(*storage.GetSampler(samplerId) == expectedSampler);
+    CHECK(storage.GetMaterial(matId)->baseColorSampler == samplerId);
+}

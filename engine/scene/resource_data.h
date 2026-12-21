@@ -32,6 +32,13 @@ struct TextureID
     bool               operator==(const TextureID&) const = default;
 };
 
+struct SamplerID
+{
+    uint32_t           index = InvalidIndex;
+    [[nodiscard]] bool IsValid() const { return index != InvalidIndex; }
+    bool               operator==(const SamplerID&) const = default;
+};
+
 struct MaterialID
 {
     uint32_t           index = InvalidIndex;
@@ -84,21 +91,68 @@ enum class TextureColorSpace : uint8_t
     SRGB
 };
 
+enum class TextureFilter : uint8_t
+{
+    Nearest,
+    Linear
+};
+
+enum class TextureMipmapMode : uint8_t
+{
+    None,
+    Nearest,
+    Linear
+};
+
+enum class TextureWrapMode : uint8_t
+{
+    Repeat,
+    MirroredRepeat,
+    ClampToEdge
+};
+
+struct SamplerData
+{
+    std::string       name;
+    TextureFilter     magFilter  = TextureFilter::Linear;
+    TextureFilter     minFilter  = TextureFilter::Linear;
+    TextureMipmapMode mipmapMode = TextureMipmapMode::Linear;
+    TextureWrapMode   wrapU      = TextureWrapMode::Repeat;
+    TextureWrapMode   wrapV      = TextureWrapMode::Repeat;
+
+    [[nodiscard]] bool IsValid() const;
+    bool               operator==(const SamplerData&) const = default;
+};
+
 struct MaterialData
 {
     std::string name;
-    math::vec4  baseColorFactor{1.F};
-    TextureID   baseColorTexture;
-    math::vec3  emissiveFactor{0.F};
-    float       metallicFactor    = 1.F;
-    float       roughnessFactor   = 1.F;
-    float       normalScale       = 1.F;
-    float       occlusionStrength = 1.F;
-    TextureID   metallicRoughnessTexture, normalTexture, occlusionTexture, emissiveTexture;
+
+    math::vec4 baseColorFactor{1.F};
+    math::vec3 emissiveFactor{0.F};
+    float      metallicFactor    = 1.F;
+    float      roughnessFactor   = 1.F;
+    float      normalScale       = 1.F;
+    float      occlusionStrength = 1.F;
+
+    TextureID baseColorTexture;
+    TextureID metallicRoughnessTexture;
+    TextureID normalTexture;
+    TextureID occlusionTexture;
+    TextureID emissiveTexture;
+
+    SamplerID baseColorSampler;
+    SamplerID metallicRoughnessSampler;
+    SamplerID normalSampler;
+    SamplerID occlusionSampler;
+    SamplerID emissiveSampler;
 
     static constexpr std::array textures{&MaterialData::baseColorTexture, &MaterialData::metallicRoughnessTexture,
                                          &MaterialData::normalTexture, &MaterialData::occlusionTexture,
                                          &MaterialData::emissiveTexture};
+    static constexpr std::array samplers{&MaterialData::baseColorSampler, &MaterialData::metallicRoughnessSampler,
+                                         &MaterialData::normalSampler, &MaterialData::occlusionSampler,
+                                         &MaterialData::emissiveSampler};
     static constexpr std::array textureColorSpaces{TextureColorSpace::SRGB, TextureColorSpace::Linear, TextureColorSpace::Linear,
                                                    TextureColorSpace::Linear, TextureColorSpace::SRGB};
 
