@@ -27,11 +27,24 @@ bool QuerySurfaceInfo(VkPhysicalDevice device, VkSurfaceKHR surface, spark::rhi:
 
 VkSurfaceFormatKHR ChooseSurfaceFormat(const std::vector<VkSurfaceFormatKHR>& availableSurfaceFormats)
 {
-    for(const auto& availableFormat : availableSurfaceFormats)
+    constexpr VkFormat preferredFormats[] = {VK_FORMAT_R8G8B8A8_SRGB, VK_FORMAT_B8G8R8A8_SRGB};
+    for(VkFormat preferred : preferredFormats)
     {
-        if(availableFormat.format == VK_FORMAT_B8G8R8A8_SRGB && availableFormat.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR)
+        for(const auto& availableFormat : availableSurfaceFormats)
         {
-            return availableFormat;
+            if(availableFormat.format == preferred && availableFormat.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR)
+            {
+                if(availableFormat.format == VK_FORMAT_R8G8B8A8_SRGB)
+                {
+                    SPARK_LOG_INFO("[RHI] Select color Format: VK_FORMAT_R8G8B8A8_SRGB");
+                }
+                else if(availableFormat.format == VK_FORMAT_B8G8R8A8_SRGB)
+                {
+                    SPARK_LOG_INFO("[RHI] Select color Format: VK_FORMAT_B8G8R8A8_SRGB");
+                }
+
+                return availableFormat;
+            }
         }
     }
 

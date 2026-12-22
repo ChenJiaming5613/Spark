@@ -1,3 +1,4 @@
+#include <imgui.h>
 #include "application/gltf_viewer_application.h"
 
 namespace {
@@ -17,6 +18,15 @@ protected:
         GetCamera().LookAt({1.12F, -1.08F, 2.85F}, {0.14F, -0.10F, 0.F});
         GetCamera().SetPerspective({math::radians(39.F), 0.1F, 100.F});
         return LoadGltf("glTF-Sample-Assets/Models/Sponza/glTF/Sponza.gltf").is_valid();
+    }
+
+    void OnUI() override
+    {
+        if(ImGui::Begin("My Panel"))
+        {
+            ImGui::Text("Hello Sponza");
+        }
+        ImGui::End();
     }
 };
 

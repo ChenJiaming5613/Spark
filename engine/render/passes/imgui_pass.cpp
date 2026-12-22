@@ -11,9 +11,26 @@
 #include "rhi/context.h"
 #include "rhi/device.h"
 #include "rhi/render_pass.h"
+#include "utils/file.h"
 
 namespace spark::render {
 namespace {
+
+bool IsSrgbFormat(VkFormat format)
+{
+    return format == VK_FORMAT_B8G8R8A8_SRGB || format == VK_FORMAT_R8G8B8A8_SRGB || format == VK_FORMAT_A8B8G8R8_SRGB_PACK32;
+}
+
+bool ReadShader(const char* path, std::vector<uint32_t>& spirv)
+{
+    if(!utils::ReadFile(path, spirv))
+    {
+        SPARK_LOG_ERROR("Missing or invalid SPIR-V: '{}'.", path);
+        spirv.clear();
+        return false;
+    }
+    return true;
+}
 
 void CheckVkResult(VkResult result)
 {
@@ -52,8 +69,20 @@ bool ImGuiPass::Init(rhi::Context& context, rhi::Device& device, const rhi::Rend
     initInfo.MinAllocationSize           = 1024U * 1024U;
     initInfo.CheckVkResultFn             = CheckVkResult;
 
+    m_srgbFragSpirv.clear();
+    if(pass.colorAttachmentCount > 0 && pass.colorAttachments[0] != nullptr
+       && IsSrgbFormat(pass.colorAttachments[0]->GetImage().GetFormat()))
+    {
+        if(!ReadShader("shaders/imgui_srgb.frag.spv", m_srgbFragSpirv))
+            return false;
+        initInfo.CustomShaderFragCreateInfo.sType    = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
+        initInfo.CustomShaderFragCreateInfo.codeSize = m_srgbFragSpirv.size() * sizeof(uint32_t);
+        initInfo.CustomShaderFragCreateInfo.pCode    = m_srgbFragSpirv.data();
+    }
+
     if(initInfo.PipelineInfoMain.RenderPass == VK_NULL_HANDLE || !ImGui_ImplVulkan_Init(&initInfo))
     {
+        m_srgbFragSpirv.clear();
         SPARK_LOG_ERROR("Failed to initialize ImGui Vulkan backend.");
         return false;
     }
@@ -93,6 +122,7 @@ void ImGuiPass::Shutdown()
         ImGui_ImplVulkan_Shutdown();
         m_initialized = false;
     }
+    m_srgbFragSpirv.clear();
 }
 
 }  // namespace spark::render

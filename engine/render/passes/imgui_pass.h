@@ -1,5 +1,8 @@
 #pragma once
 
+#include <cstdint>
+#include <vector>
+
 #include "render/render_graph/pass.h"
 #include "base/hash.h"
 
@@ -30,8 +33,9 @@ public:
     [[nodiscard]] bool IsInitialized() const { return m_initialized; }
 
 private:
-    Hash m_renderPassHash = 0;
-    bool m_initialized    = false;
+    std::vector<uint32_t> m_srgbFragSpirv;
+    Hash                  m_renderPassHash = 0;
+    bool                  m_initialized    = false;
 };
 
 }  // namespace spark::render

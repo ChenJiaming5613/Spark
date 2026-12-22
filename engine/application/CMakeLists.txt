@@ -52,5 +52,7 @@ function(add_spark_gltf_viewer target)
         SOURCES "${shader_dir}/forward.slang" "${shader_dir}/common/transform.slang"
                 "${shader_dir}/material/surface.slang" "${shader_dir}/lighting/brdf.slang"
                 "${shader_dir}/lighting/lighting.slang" "${shader_dir}/postprocess/tonemapping.slang"
-        OUTPUTS forward_VSMain.vert.spv forward_PSMain.frag.spv forward_PSMain.srgb.frag.spv)
+                "${shader_dir}/imgui_srgb.slang"
+        OUTPUTS forward_VSMain.vert.spv forward_PSMain.frag.spv forward_PSMain.srgb.frag.spv
+                imgui_srgb.frag.spv)
 endfunction()
