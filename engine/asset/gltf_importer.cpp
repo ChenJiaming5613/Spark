@@ -1,4 +1,5 @@
 #include "gltf_importer.h"
+#include "dds_loader.h"
 #include "base/log.h"
 
 #include "scene/scene_components.h"
@@ -435,7 +436,8 @@ bool AppendPrimitive(const cgltf_primitive& p, scene::GeometryData& geometry, sc
         return false;
 
     PrimitiveStreams streams;
-    auto read = [&]<typename Vec>(cgltf_attribute_type type, std::vector<Vec>& target, int width, Vec defaultValue) {
+    auto read = [&]<typename Vec>(cgltf_attribute_type type, std::vector<Vec>& target, int width, Vec defaultValue,
+                                  bool allowNonFinite = false) {
         const auto* attr = FindAttribute(p, type);
         if(!attr)
             return true;
@@ -457,7 +459,7 @@ bool AppendPrimitive(const cgltf_primitive& p, scene::GeometryData& geometry, sc
                 return false;
             for(int i = 0; i < fields; ++i)
             {
-                if(!std::isfinite(values[i]))
+                if(!allowNonFinite && !std::isfinite(values[i]))
                     return false;
                 target[to][i] = values[i];
             }
@@ -469,7 +471,7 @@ bool AppendPrimitive(const cgltf_primitive& p, scene::GeometryData& geometry, sc
        || !read(cgltf_attribute_type_normal, streams.normals, 3, math::vec3{0.F, 1.F, 0.F})
        || !read(cgltf_attribute_type_texcoord, streams.texCoords, 2, math::vec2{0.F})
        || !read(cgltf_attribute_type_color, streams.colors, 4, math::vec4{1.F})
-       || (hasNormals && !read(cgltf_attribute_type_tangent, streams.tangents, 4, math::vec4{1.F, 0.F, 0.F, 1.F})))
+       || (hasNormals && !read(cgltf_attribute_type_tangent, streams.tangents, 4, math::vec4{1.F, 0.F, 0.F, 1.F}, true)))
         return false;
 
     std::vector<uint32_t> indices(n);
@@ -535,12 +537,15 @@ bool AppendPrimitive(const cgltf_primitive& p, scene::GeometryData& geometry, sc
         for(size_t i = 0; i < streams.tangents.size(); ++i)
         {
             const auto& tangent = streams.tangents[i];
-            if(tangent.w != 1.F && tangent.w != -1.F)
-                return false;
+            const bool  finite  = std::isfinite(tangent.x) && std::isfinite(tangent.y) && std::isfinite(tangent.z)
+                                  && std::isfinite(tangent.w);
+            if(!finite || (tangent.w != 1.F && tangent.w != -1.F))
+            {
+                ++degenerateTangents;
+                continue;
+            }
             const float crossLength = math::length(math::cross(streams.normals[i], math::vec3(tangent)));
-            if(!std::isfinite(crossLength))
-                return false;
-            if(crossLength <= 1e-8F)
+            if(!std::isfinite(crossLength) || crossLength <= 1e-8F)
                 ++degenerateTangents;
         }
         if(degenerateTangents)
@@ -598,7 +603,7 @@ struct ImportedNode
     uint32_t                  geometry = scene::InvalidIndex;
 };
 
-bool ReadImage(const char* path, const cgltf_image& image, scene::TextureData& out)
+bool ReadImage(const char* path, const cgltf_image& image, bool allowDdsFallback, scene::TextureData& out)
 {
     std::vector<uint8_t> bytes;
     const uint8_t*       encoded = nullptr;
@@ -625,31 +630,118 @@ bool ReadImage(const char* path, const cgltf_image& image, scene::TextureData& o
             if(!decoded)
                 decoded = DataUriBytes(*uri, "image/jpeg");
             if(!decoded)
+                decoded = DataUriBytes(*uri, "image/vnd-ms.dds");
+            if(!decoded)
                 return false;
             bytes = std::move(*decoded);
         }
         else
         {
             auto resolved = ResolveUri(path, *uri);
-            if(!resolved || !utils::ReadFile(resolved->c_str(), bytes))
+            if(!resolved)
                 return false;
+            if(!utils::ReadFile(resolved->c_str(), bytes))
+            {
+                bool loadedFallback = false;
+                if(allowDdsFallback)
+                {
+                    const auto slash  = resolved->rfind('/');
+                    const auto dot    = resolved->rfind('.');
+                    const bool hasExt = dot != std::string::npos && (slash == std::string::npos || dot > slash);
+                    if(hasExt && resolved->substr(dot) != ".dds")
+                    {
+                        std::string ddsPath = resolved->substr(0, dot) + ".dds";
+                        loadedFallback      = utils::ReadFile(ddsPath.c_str(), bytes);
+                    }
+                }
+                if(!loadedFallback)
+                    return false;
+            }
         }
         encoded = bytes.data();
         size    = bytes.size();
     }
-    if(!size || size > INT_MAX)
+    if(!size)
         return false;
-    int                                                  w = 0, h = 0;
-    std::unique_ptr<stbi_uc, decltype(&stbi_image_free)> pixels(
-        stbi_load_from_memory(encoded, int(size), &w, &h, nullptr, STBI_rgb_alpha), stbi_image_free);
-    if(!pixels || w <= 0 || h <= 0 || size_t(w) > SIZE_MAX / 4 / h)
-        return false;
-    out.width  = uint32_t(w);
-    out.height = uint32_t(h);
-    out.pixels.assign(pixels.get(), pixels.get() + size_t(w) * h * 4);
+    if(IsDDS({encoded, size}))
+    {
+        if(!DecodeDDS({encoded, size}, out))
+            return false;
+    }
+    else
+    {
+        if(size > INT_MAX)
+            return false;
+        int                                                  w = 0, h = 0;
+        std::unique_ptr<stbi_uc, decltype(&stbi_image_free)> pixels(
+            stbi_load_from_memory(encoded, int(size), &w, &h, nullptr, STBI_rgb_alpha), stbi_image_free);
+        if(!pixels || w <= 0 || h <= 0 || size_t(w) > SIZE_MAX / 4 / h)
+            return false;
+        out.width     = uint32_t(w);
+        out.height    = uint32_t(h);
+        out.mipLevels = 1;
+        out.format    = scene::TextureFormat::RGBA8;
+        out.pixels.assign(pixels.get(), pixels.get() + size_t(w) * h * 4);
+    }
     if(image.name)
         out.name = image.name;
     return true;
+}
+
+// Parses {"source": <uint>} from a MSFT_texture_dds extension JSON blob.
+bool ParseDdsExtensionSource(std::string_view json, size_t& outIndex)
+{
+    auto skipWs = [&](size_t& pos) {
+        while(pos < json.size() && (json[pos] == ' ' || json[pos] == '\t' || json[pos] == '\r' || json[pos] == '\n'))
+            ++pos;
+    };
+    const auto keyPos = json.find("\"source\"");
+    if(keyPos == std::string_view::npos)
+        return false;
+    size_t pos = keyPos + 8;
+    skipWs(pos);
+    if(pos >= json.size() || json[pos] != ':')
+        return false;
+    ++pos;
+    skipWs(pos);
+    if(pos >= json.size() || json[pos] < '0' || json[pos] > '9')
+        return false;
+    size_t value = 0;
+    while(pos < json.size() && json[pos] >= '0' && json[pos] <= '9')
+    {
+        const size_t digit = static_cast<size_t>(json[pos] - '0');
+        if(value > (SIZE_MAX - digit) / 10)
+            return false;
+        value = value * 10 + digit;
+        ++pos;
+    }
+    skipWs(pos);
+    if(pos < json.size() && json[pos] != '}' && json[pos] != ',')
+        return false;
+    outIndex = value;
+    return true;
+}
+
+const cgltf_image* ResolveTextureImage(const cgltf_data& gltf, const cgltf_texture& texture, bool& outValid, bool& outUsedDdsExt)
+{
+    outValid      = true;
+    outUsedDdsExt = false;
+    for(size_t i = 0; i < texture.extensions_count; ++i)
+    {
+        const auto& ext = texture.extensions[i];
+        if(ext.name && std::strcmp(ext.name, "MSFT_texture_dds") == 0)
+        {
+            size_t sourceIndex = 0;
+            if(!ext.data || !ParseDdsExtensionSource(ext.data, sourceIndex) || sourceIndex >= gltf.images_count)
+            {
+                outValid = false;
+                return nullptr;
+            }
+            outUsedDdsExt = true;
+            return &gltf.images[sourceIndex];
+        }
+    }
+    return texture.image;
 }
 
 bool ReadSampler(const cgltf_sampler& src, scene::SamplerData& out)
@@ -741,11 +833,15 @@ struct ImportData
     std::unordered_map<const cgltf_material*, scene::MaterialID>            mappedMaterials;
 
 
-    bool ReadMaterialData(const char* path, const cgltf_material& src, scene::MaterialData& material)
+    bool ReadMaterialData(const char* path, const cgltf_data& gltf, const cgltf_material& src, scene::MaterialData& material)
     {
         if(src.name)
             material.name = src.name;
-        const auto& pbr = src.pbr_metallic_roughness;
+        const auto&               pbr = src.pbr_metallic_roughness;
+        const cgltf_texture_view  emptyView{};
+        const cgltf_texture_view* baseColorView         = &pbr.base_color_texture;
+        const cgltf_texture_view* metallicRoughnessView = &pbr.metallic_roughness_texture;
+
         if(src.has_pbr_metallic_roughness)
         {
             for(int i = 0; i < 4; ++i)
@@ -753,20 +849,31 @@ struct ImportData
             material.metallicFactor  = pbr.metallic_factor;
             material.roughnessFactor = pbr.roughness_factor;
         }
+        else if(src.has_pbr_specular_glossiness)
+        {
+            const auto& sg = src.pbr_specular_glossiness;
+            for(int i = 0; i < 4; ++i)
+                material.baseColorFactor[i] = sg.diffuse_factor[i];
+            material.metallicFactor  = 0.F;
+            material.roughnessFactor = 1.F - sg.glossiness_factor;
+            baseColorView            = &sg.diffuse_texture;
+            metallicRoughnessView    = &emptyView;
+        }
         for(int i = 0; i < 3; ++i)
             material.emissiveFactor[i] = src.emissive_factor[i];
         material.normalScale       = src.normal_texture.texture ? src.normal_texture.scale : 1.F;
         material.occlusionStrength = src.occlusion_texture.texture ? src.occlusion_texture.scale : 1.F;
 
-        const std::array views{&pbr.base_color_texture, &pbr.metallic_roughness_texture, &src.normal_texture,
-                               &src.occlusion_texture, &src.emissive_texture};
+        const std::array views{baseColorView, metallicRoughnessView, &src.normal_texture, &src.occlusion_texture, &src.emissive_texture};
         for(size_t i = 0; i < views.size(); ++i)
         {
             const auto& view = *views[i];
             if(!view.texture)
                 continue;
-            const auto* image = view.texture->image;
-            if(!image || view.texcoord != 0 || view.has_transform || textures.size() >= scene::InvalidIndex)
+            bool        imageValid = true;
+            bool        usedDdsExt = false;
+            const auto* image      = ResolveTextureImage(gltf, *view.texture, imageValid, usedDdsExt);
+            if(!imageValid || !image || view.texcoord != 0 || view.has_transform || textures.size() >= scene::InvalidIndex)
                 return false;
             const auto space          = scene::MaterialData::textureColorSpaces[i];
             auto&      cache          = images[size_t(space)];
@@ -774,9 +881,11 @@ struct ImportData
             if(fresh)
             {
                 auto& texture = textures.emplace_back();
-                if(!ReadImage(path, *image, texture))
+                if(!ReadImage(path, *image, usedDdsExt, texture))
                     return false;
                 texture.colorSpace = space;
+                if(!texture.IsValid())
+                    return false;
             }
             material.*scene::MaterialData::textures[i] = entry->second;
 
@@ -794,13 +903,13 @@ struct ImportData
         return true;
     }
 
-    bool ReadMaterial(const char* path, const cgltf_material* src, scene::MaterialID& id)
+    bool ReadMaterial(const char* path, const cgltf_data& gltf, const cgltf_material* src, scene::MaterialID& id)
     {
         if(src)
         {
             auto [it, added] = mappedMaterials.try_emplace(src, scene::MaterialID{uint32_t(materials.size())});
             id               = it->second;
-            if(added && !ReadMaterialData(path, *src, materials.emplace_back()))
+            if(added && !ReadMaterialData(path, gltf, *src, materials.emplace_back()))
                 return false;
         }
         return true;
@@ -1027,7 +1136,7 @@ bool LoadGLTF(const char* path, const GLTFImportOptions& options, ImportData& re
                     range.geometry = {mapped};
                     range.name     = dest.data.name;
                     if(!AppendPrimitive(mesh.primitives[i], dest.data, range)
-                       || !result.ReadMaterial(path, mesh.primitives[i].material, binding.material))
+                       || !result.ReadMaterial(path, *data, mesh.primitives[i].material, binding.material))
                     {
                         SPARK_LOG_ERROR("glTF '{}': invalid node {}, mesh {}, primitive {}", path, index, id, i);
                         return false;

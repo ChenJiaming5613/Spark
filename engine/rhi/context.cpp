@@ -428,6 +428,8 @@ bool Context::CreateDevice(const char* const* deviceExtensions, uint32_t deviceE
     }
     vkGetPhysicalDeviceFeatures2(m_physicalDevice, &features2);
 
+    m_deviceFeatures.features.textureCompressionBC = features2.features.textureCompressionBC;
+
     const bool canUsePresentWait = hasPresentIdExtension && hasPresentWaitExtension
                                    && presentIdFeatures.presentId == VK_TRUE && presentWaitFeatures.presentWait == VK_TRUE;
     if(canUsePresentWait)

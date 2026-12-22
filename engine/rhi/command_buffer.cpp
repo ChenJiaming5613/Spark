@@ -641,12 +641,42 @@ void CommandBuffer::CopyBufferToImage(const Buffer& src, const Image& dst, VkIma
 {
     if(m_hasError)
         return;
-    const VkFormat format = dst.GetFormat();
+    const VkFormat format     = dst.GetFormat();
+    uint32_t       blockW     = 0U;
+    uint32_t       blockH     = 0U;
+    uint32_t       blockBytes = 0U;
+    switch(format)
+    {
+        case VK_FORMAT_R8G8B8A8_UNORM:
+        case VK_FORMAT_R8G8B8A8_SRGB:
+            blockW     = 1U;
+            blockH     = 1U;
+            blockBytes = 4U;
+            break;
+        case VK_FORMAT_BC1_RGBA_UNORM_BLOCK:
+        case VK_FORMAT_BC1_RGBA_SRGB_BLOCK:
+        case VK_FORMAT_BC4_UNORM_BLOCK:
+            blockW     = 4U;
+            blockH     = 4U;
+            blockBytes = 8U;
+            break;
+        case VK_FORMAT_BC3_UNORM_BLOCK:
+        case VK_FORMAT_BC3_SRGB_BLOCK:
+        case VK_FORMAT_BC5_UNORM_BLOCK:
+        case VK_FORMAT_BC7_UNORM_BLOCK:
+        case VK_FORMAT_BC7_SRGB_BLOCK:
+            blockW     = 4U;
+            blockH     = 4U;
+            blockBytes = 16U;
+            break;
+        default:
+            break;
+    }
+
     if(!m_recording || m_renderPassOpen || !src.IsValid() || !dst.IsValid() || src.GetDevice() != m_device
        || dst.GetDevice() != m_device || (src.GetUsage() & VK_BUFFER_USAGE_TRANSFER_SRC_BIT) == 0
-       || (dst.GetUsage() & VK_IMAGE_USAGE_TRANSFER_DST_BIT) == 0
-       || (format != VK_FORMAT_R8G8B8A8_UNORM && format != VK_FORMAT_R8G8B8A8_SRGB) || dstLayout != VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL
-       || region.bufferRowLength != 0 || region.bufferImageHeight != 0 || region.bufferOffset % 4 != 0
+       || (dst.GetUsage() & VK_IMAGE_USAGE_TRANSFER_DST_BIT) == 0 || blockBytes == 0U || dstLayout != VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL
+       || region.bufferRowLength != 0 || region.bufferImageHeight != 0 || region.bufferOffset % blockBytes != 0
        || region.bufferOffset > src.GetSize() || region.imageSubresource.aspectMask != VK_IMAGE_ASPECT_COLOR_BIT
        || region.imageSubresource.mipLevel >= dst.GetMipLevels() || region.imageSubresource.baseArrayLayer != 0
        || region.imageSubresource.layerCount != 1 || region.imageOffset.x < 0 || region.imageOffset.y < 0
@@ -667,8 +697,25 @@ void CommandBuffer::CopyBufferToImage(const Buffer& src, const Image& dst, VkIma
         return;
     }
 
-    const uint64_t rowBytes  = static_cast<uint64_t>(region.imageExtent.width) * 4U;
-    const uint64_t copyBytes = rowBytes * region.imageExtent.height;
+    if(blockW > 1U)
+    {
+        const bool offsetAligned = (region.imageOffset.x % static_cast<int32_t>(blockW) == 0)
+                                   && (region.imageOffset.y % static_cast<int32_t>(blockH) == 0);
+        const bool widthValid = (region.imageExtent.width % blockW == 0U)
+                                || (static_cast<uint64_t>(region.imageOffset.x) + region.imageExtent.width == extent.width);
+        const bool heightValid = (region.imageExtent.height % blockH == 0U)
+                                 || (static_cast<uint64_t>(region.imageOffset.y) + region.imageExtent.height == extent.height);
+        if(!offsetAligned || !widthValid || !heightValid)
+        {
+            SPARK_LOG_ERROR("Compressed image copy region must align to block boundaries.");
+            Fail();
+            return;
+        }
+    }
+
+    const uint64_t blocksX   = (static_cast<uint64_t>(region.imageExtent.width) + blockW - 1U) / blockW;
+    const uint64_t blocksY   = (static_cast<uint64_t>(region.imageExtent.height) + blockH - 1U) / blockH;
+    const uint64_t copyBytes = blocksX * blocksY * blockBytes;
     const uint64_t available = static_cast<uint64_t>(src.GetSize() - region.bufferOffset);
     if(copyBytes > available)
     {

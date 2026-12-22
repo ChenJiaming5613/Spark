@@ -363,10 +363,13 @@ TEST_CASE("glTF rebuilds a primitive with a tangent parallel to its normal", "[a
         source[25] = source[29] = 1.F;
         source[24] = source[28] = 0.F;
     }
-    SECTION("invalid handedness remains an error")
+    SECTION("invalid handedness regenerates tangents when UVs are present")
     {
-        source[35]   = 0.F;
-        shouldImport = false;
+        source[35] = 0.F;
+    }
+    SECTION("non-finite source tangent regenerates tangents when UVs are present")
+    {
+        source[32] = std::numeric_limits<float>::quiet_NaN();
     }
     files.bytes["models/parallel.gltf"] = {json.begin(), json.end()};
     auto& binary                        = files.bytes["models/parallel.bin"];
@@ -476,4 +479,272 @@ TEST_CASE("glTF samplers map to SamplerData without duplicating TextureData", "[
     CHECK_FALSE(asset::ImportGLTF(world, "models/bad_sampler.gltf"));
     CHECK(storage.GetTextureCount() == 1);
     CHECK(storage.GetSamplerCount() == 1);
+}
+
+namespace {
+std::vector<uint8_t> MakeTestDdsDx10(uint32_t width,
+                                     uint32_t height,
+                                     uint32_t mipLevels,
+                                     uint32_t dxgiFormat,
+                                     size_t   payloadBytes,
+                                     uint32_t arraySize         = 1U,
+                                     uint32_t resourceDimension = 3U,
+                                     uint32_t caps2             = 0U)
+{
+    std::vector<uint8_t> out(4U + 124U + 20U + payloadBytes, 0U);
+    auto                 writeU32 = [&](size_t offset, uint32_t v) { std::memcpy(out.data() + offset, &v, 4U); };
+    // Magic "DDS "
+    out[0] = 'D';
+    out[1] = 'D';
+    out[2] = 'S';
+    out[3] = ' ';
+    // DDS_HEADER
+    writeU32(4U + 0U, 124U);         // dwSize
+    writeU32(4U + 4U, 0x00021007U);  // dwFlags (CAPS|HEIGHT|WIDTH|PIXELFORMAT|MIPMAPCOUNT)
+    writeU32(4U + 8U, height);       // dwHeight
+    writeU32(4U + 12U, width);       // dwWidth
+    writeU32(4U + 24U, mipLevels);   // dwMipMapCount
+    writeU32(4U + 72U, 32U);         // ddspf.dwSize
+    writeU32(4U + 76U, 0x4U);        // ddspf.dwFlags = DDPF_FOURCC
+    out[4U + 80U] = 'D';
+    out[4U + 81U] = 'X';
+    out[4U + 82U] = '1';
+    out[4U + 83U] = '0';
+    writeU32(4U + 104U, 0x1000U);  // dwCaps = DDSCAPS_TEXTURE
+    writeU32(4U + 108U, caps2);    // dwCaps2
+    // DDS_HEADER_DXT10
+    writeU32(128U + 0U, dxgiFormat);
+    writeU32(128U + 4U, resourceDimension);
+    writeU32(128U + 12U, arraySize);
+    for(size_t i = 0; i < payloadBytes; ++i)
+        out[148U + i] = static_cast<uint8_t>((i * 13U + 7U) & 0xFFU);
+    return out;
+}
+
+std::vector<uint8_t> MakeTestDdsLegacyFourCC(uint32_t width, uint32_t height, uint32_t mipLevels, const char fourCC[4], size_t payloadBytes)
+{
+    std::vector<uint8_t> out(4U + 124U + payloadBytes, 0U);
+    auto                 writeU32 = [&](size_t offset, uint32_t v) { std::memcpy(out.data() + offset, &v, 4U); };
+    out[0]                        = 'D';
+    out[1]                        = 'D';
+    out[2]                        = 'S';
+    out[3]                        = ' ';
+    writeU32(4U + 0U, 124U);
+    writeU32(4U + 4U, 0x00021007U);
+    writeU32(4U + 8U, height);
+    writeU32(4U + 12U, width);
+    writeU32(4U + 24U, mipLevels);
+    writeU32(4U + 72U, 32U);
+    writeU32(4U + 76U, 0x4U);
+    std::memcpy(out.data() + 4U + 80U, fourCC, 4U);
+    writeU32(4U + 104U, 0x1000U);
+    return out;
+}
+}  // namespace
+
+TEST_CASE("glTF imports DDS textures via MSFT_texture_dds and direct URI", "[asset]")
+{
+    Files            files;
+    ScopedFileSystem scope(&files);
+    files.AddPair();
+
+    // 8x8 BC7 with 4 mips: 64 + 16 + 16 + 16 = 112 bytes.
+    const size_t bc7Bytes = scene::CalcTextureTotalByteSize(8U, 8U, 4U, scene::TextureFormat::BC7);
+    REQUIRE(bc7Bytes == 112U);
+    files.bytes["models/albedo.dds"] = MakeTestDdsDx10(8U, 8U, 4U, 99U /* DXGI_FORMAT_BC7_UNORM_SRGB */, bc7Bytes);
+
+    // 4x4 legacy DXT1 (BC1) with 1 mip: 8 bytes.
+    files.bytes["models/rough.dds"] = MakeTestDdsLegacyFourCC(4U, 4U, 1U, "DXT1", 8U);
+
+    // 3 positions (36B) + 3 UVs (24B) + 3 uint32 indices (12B) = 72B.
+    std::vector<uint8_t> triBin(72U, 0U);
+    const float          pos[9] = {0.F, 0.F, 0.F, 1.F, 0.F, 0.F, 0.F, 1.F, 0.F};
+    const float          uv[6]  = {0.F, 0.F, 1.F, 0.F, 0.F, 1.F};
+    const uint32_t       idx[3] = {0U, 1U, 2U};
+    std::memcpy(triBin.data() + 0U, pos, sizeof(pos));
+    std::memcpy(triBin.data() + 36U, uv, sizeof(uv));
+    std::memcpy(triBin.data() + 60U, idx, sizeof(idx));
+    files.bytes["models/dds.bin"] = std::move(triBin);
+
+    // Note: fallback.png intentionally does not exist; MSFT_texture_dds must select albedo.dds.
+    const std::string json         = R"({
+      "asset":{"version":"2.0"},
+      "extensionsUsed":["MSFT_texture_dds"],
+      "scenes":[{"nodes":[0]}],
+      "nodes":[{"mesh":0}],
+      "meshes":[{"primitives":[{"attributes":{"POSITION":0,"TEXCOORD_0":1},"indices":2,"material":0}]}],
+      "materials":[{"pbrMetallicRoughness":{"baseColorTexture":{"index":0},"metallicRoughnessTexture":{"index":1}}}],
+      "textures":[
+        {"source":0,"extensions":{"MSFT_texture_dds":{"source":1}}},
+        {"source":2}
+      ],
+      "images":[
+        {"uri":"fallback.png"},
+        {"uri":"albedo.dds"},
+        {"uri":"rough.dds"}
+      ],
+      "buffers":[{"uri":"dds.bin","byteLength":72}],
+      "bufferViews":[
+        {"buffer":0,"byteOffset":0,"byteLength":36},
+        {"buffer":0,"byteOffset":36,"byteLength":24},
+        {"buffer":0,"byteOffset":60,"byteLength":12}
+      ],
+      "accessors":[
+        {"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","min":[0,0,0],"max":[1,1,0]},
+        {"bufferView":1,"componentType":5126,"count":3,"type":"VEC2"},
+        {"bufferView":2,"componentType":5125,"count":3,"type":"SCALAR"}
+      ]
+    })";
+    files.bytes["models/dds.gltf"] = {json.begin(), json.end()};
+
+    scene::Scene world;
+    REQUIRE(asset::ImportGLTF(world, "models/dds.gltf"));
+    const auto& storage = world.GetResourceStorage();
+    REQUIRE(storage.GetTextureCount() == 2U);
+
+    const auto* albedo = storage.GetTexture({0U});
+    const auto* rough  = storage.GetTexture({1U});
+    REQUIRE(albedo);
+    REQUIRE(rough);
+    CHECK(albedo->width == 8U);
+    CHECK(albedo->height == 8U);
+    CHECK(albedo->mipLevels == 4U);
+    CHECK(albedo->format == scene::TextureFormat::BC7);
+    CHECK(albedo->colorSpace == scene::TextureColorSpace::SRGB);
+    CHECK(albedo->pixels.size() == 112U);
+
+    CHECK(rough->width == 4U);
+    CHECK(rough->height == 4U);
+    CHECK(rough->mipLevels == 1U);
+    CHECK(rough->format == scene::TextureFormat::BC1);
+    CHECK(rough->colorSpace == scene::TextureColorSpace::Linear);
+    CHECK(rough->pixels.size() == 8U);
+
+    SECTION("decodes DX10 RGBA8 and legacy 32-bit RGBA8 bitmask DDS with exact pixel bytes")
+    {
+        // 2x2 DX10 RGBA8 with 2 mips: 16 + 4 = 20 bytes.
+        auto dx10Rgba                    = MakeTestDdsDx10(2U, 2U, 2U, 29U /* DXGI_FORMAT_R8G8B8A8_UNORM_SRGB */, 20U);
+        files.bytes["models/albedo.dds"] = dx10Rgba;
+
+        // 2x2 legacy 32-bit RGBA8 bitmask (1 mip = 16 bytes).
+        std::vector<uint8_t> legacyRgba(4U + 124U + 16U, 0U);
+        auto                 writeU32 = [&](size_t off, uint32_t v) { std::memcpy(legacyRgba.data() + off, &v, 4U); };
+        legacyRgba[0]                 = 'D';
+        legacyRgba[1]                 = 'D';
+        legacyRgba[2]                 = 'S';
+        legacyRgba[3]                 = ' ';
+        writeU32(4U + 0U, 124U);
+        writeU32(4U + 4U, 0x00001007U);
+        writeU32(4U + 8U, 2U);
+        writeU32(4U + 12U, 2U);
+        writeU32(4U + 72U, 32U);
+        writeU32(4U + 76U, 0x41U);  // DDPF_RGB | DDPF_ALPHAPIXELS
+        writeU32(4U + 84U, 32U);
+        writeU32(4U + 88U, 0x000000FFU);
+        writeU32(4U + 92U, 0x0000FF00U);
+        writeU32(4U + 96U, 0x00FF0000U);
+        writeU32(4U + 100U, 0xFF000000U);
+        writeU32(4U + 104U, 0x1000U);
+        for(size_t i = 0; i < 16U; ++i)
+            legacyRgba[128U + i] = static_cast<uint8_t>(0xA0U + i);
+        files.bytes["models/rough.dds"] = legacyRgba;
+
+        scene::Scene rgbaWorld;
+        REQUIRE(asset::ImportGLTF(rgbaWorld, "models/dds.gltf"));
+        const auto& s = rgbaWorld.GetResourceStorage();
+        REQUIRE(s.GetTextureCount() == 2U);
+        const auto* t0 = s.GetTexture({0U});
+        const auto* t1 = s.GetTexture({1U});
+        REQUIRE(t0);
+        REQUIRE(t1);
+        CHECK(t0->format == scene::TextureFormat::RGBA8);
+        CHECK(t0->mipLevels == 2U);
+        CHECK(t0->pixels == std::vector<uint8_t>(dx10Rgba.begin() + 148U, dx10Rgba.end()));
+        CHECK(t1->format == scene::TextureFormat::RGBA8);
+        CHECK(t1->mipLevels == 1U);
+        CHECK(t1->pixels == std::vector<uint8_t>(legacyRgba.begin() + 128U, legacyRgba.end()));
+    }
+
+    SECTION("rejects invalid DDS files and bad MSFT_texture_dds extension without mutating Scene")
+    {
+        SECTION("truncated DDS payload")
+        {
+            files.bytes["models/albedo.dds"].pop_back();
+        }
+        SECTION("array DDS texture")
+        {
+            files.bytes["models/albedo.dds"] = MakeTestDdsDx10(8U, 8U, 4U, 99U, bc7Bytes, 2U);
+        }
+        SECTION("cubemap DDS texture")
+        {
+            files.bytes["models/albedo.dds"] = MakeTestDdsDx10(8U, 8U, 4U, 99U, bc7Bytes, 1U, 3U, 0x200U);
+        }
+        SECTION("BC5 linear-only format bound to sRGB baseColor slot")
+        {
+            files.bytes["models/albedo.dds"] = MakeTestDdsDx10(8U, 8U, 4U, 83U /* DXGI_FORMAT_BC5_UNORM */, bc7Bytes);
+        }
+        SECTION("out-of-range MSFT_texture_dds source index")
+        {
+            std::string bad = json;
+            const auto  p   = bad.find(R"("source":1)");
+            REQUIRE(p != std::string::npos);
+            bad.replace(p, 10U, R"("source":99)");
+            files.bytes["models/dds.gltf"] = {bad.begin(), bad.end()};
+        }
+        CHECK_FALSE(asset::ImportGLTF(world, "models/dds.gltf"));
+        CHECK(storage.GetTextureCount() == 2U);
+    }
+
+    SECTION("maps KHR_materials_pbrSpecularGlossiness and falls back to sibling .dds when MSFT_texture_dds names .png")
+    {
+        const std::string sgJson      = R"({
+          "asset":{"version":"2.0"},
+          "extensionsUsed":["KHR_materials_pbrSpecularGlossiness","MSFT_texture_dds"],
+          "scenes":[{"nodes":[0]}],
+          "nodes":[{"mesh":0}],
+          "meshes":[{"primitives":[{"attributes":{"POSITION":0,"TEXCOORD_0":1},"indices":2,"material":0}]}],
+          "materials":[{
+            "name":"SGMat",
+            "extensions":{
+              "KHR_materials_pbrSpecularGlossiness":{
+                "diffuseFactor":[0.25,0.5,0.75,1.0],
+                "specularFactor":[1.0,1.0,1.0],
+                "glossinessFactor":0.25,
+                "diffuseTexture":{"index":0}
+              }
+            }
+          }],
+          "textures":[{"source":0,"extensions":{"MSFT_texture_dds":{"source":0}}}],
+          "images":[{"uri":"albedo.png"}],
+          "buffers":[{"uri":"dds.bin","byteLength":72}],
+          "bufferViews":[
+            {"buffer":0,"byteOffset":0,"byteLength":36},
+            {"buffer":0,"byteOffset":36,"byteLength":24},
+            {"buffer":0,"byteOffset":60,"byteLength":12}
+          ],
+          "accessors":[
+            {"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","min":[0,0,0],"max":[1,1,0]},
+            {"bufferView":1,"componentType":5126,"count":3,"type":"VEC2"},
+            {"bufferView":2,"componentType":5125,"count":3,"type":"SCALAR"}
+          ]
+        })";
+        files.bytes["models/sg.gltf"] = {sgJson.begin(), sgJson.end()};
+
+        scene::Scene sgWorld;
+        REQUIRE(asset::ImportGLTF(sgWorld, "models/sg.gltf"));
+        const auto& s = sgWorld.GetResourceStorage();
+        REQUIRE(s.GetMaterialCount() == 1U);
+        REQUIRE(s.GetTextureCount() == 1U);
+        const auto* mat = s.GetMaterial({0U});
+        REQUIRE(mat);
+        CHECK(mat->baseColorFactor == math::vec4(0.25F, 0.5F, 0.75F, 1.F));
+        CHECK(mat->metallicFactor == 0.F);
+        CHECK(mat->roughnessFactor == 0.75F);
+        CHECK(mat->baseColorTexture == scene::TextureID{0U});
+        CHECK_FALSE(mat->metallicRoughnessTexture.IsValid());
+        const auto* tex = s.GetTexture({0U});
+        REQUIRE(tex);
+        CHECK(tex->format == scene::TextureFormat::BC7);
+        CHECK(tex->colorSpace == scene::TextureColorSpace::SRGB);
+    }
 }

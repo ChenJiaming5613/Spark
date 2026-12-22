@@ -1,5 +1,6 @@
 #include "resource_storage.h"
 
+#include <algorithm>
 #include <cmath>
 #include "math/math.h"
 #include <utility>
@@ -109,9 +110,10 @@ uint32_t ResourceStorage::GetMeshCount() const
 
 bool MaterialData::IsValid() const
 {
-    const auto unit = [](float v) { return v >= 0.F && v <= 1.F; };
+    const auto unit        = [](float v) { return v >= 0.F && v <= 1.F; };
+    const auto nonNegative = [](float v) { return std::isfinite(v) && v >= 0.F; };
     for(int i = 0; i < 4; ++i)
-        if(!unit(baseColorFactor[i]) || (i < 3 && !unit(emissiveFactor[i])))
+        if(!unit(baseColorFactor[i]) || (i < 3 && !nonNegative(emissiveFactor[i])))
             return false;
     return unit(metallicFactor) && unit(roughnessFactor) && unit(occlusionStrength) && std::isfinite(normalScale);
 }
@@ -159,12 +161,101 @@ bool SamplerData::IsValid() const
     return validMag && validMin && validMip && validWrap(wrapU) && validWrap(wrapV);
 }
 
+bool IsCompressedTextureFormat(TextureFormat format)
+{
+    switch(format)
+    {
+        case TextureFormat::BC1:
+        case TextureFormat::BC3:
+        case TextureFormat::BC4:
+        case TextureFormat::BC5:
+        case TextureFormat::BC7:
+            return true;
+        case TextureFormat::RGBA8:
+        default:
+            return false;
+    }
+}
+
+namespace {
+struct TextureFormatLayout
+{
+    uint32_t blockWidth  = 0;
+    uint32_t blockHeight = 0;
+    uint32_t blockBytes  = 0;
+};
+
+TextureFormatLayout GetTextureFormatLayout(TextureFormat format)
+{
+    switch(format)
+    {
+        case TextureFormat::RGBA8:
+            return {1U, 1U, 4U};
+        case TextureFormat::BC1:
+        case TextureFormat::BC4:
+            return {4U, 4U, 8U};
+        case TextureFormat::BC3:
+        case TextureFormat::BC5:
+        case TextureFormat::BC7:
+            return {4U, 4U, 16U};
+        default:
+            return {};
+    }
+}
+}  // namespace
+
+uint32_t CalcMaxTextureMipLevels(uint32_t width, uint32_t height)
+{
+    if(width == 0U || height == 0U)
+        return 0U;
+    uint32_t levels = 1U;
+    uint32_t extent = width > height ? width : height;
+    while(extent > 1U)
+    {
+        extent >>= 1U;
+        ++levels;
+    }
+    return levels;
+}
+
+size_t CalcTextureMipByteSize(uint32_t width, uint32_t height, uint32_t mipLevel, TextureFormat format)
+{
+    const auto layout = GetTextureFormatLayout(format);
+    if(width == 0U || height == 0U || layout.blockBytes == 0U)
+        return 0U;
+    const uint32_t mipW    = mipLevel >= 32U ? 1U : std::max(1U, width >> mipLevel);
+    const uint32_t mipH    = mipLevel >= 32U ? 1U : std::max(1U, height >> mipLevel);
+    const uint64_t blocksX = (uint64_t(mipW) + layout.blockWidth - 1U) / layout.blockWidth;
+    const uint64_t blocksY = (uint64_t(mipH) + layout.blockHeight - 1U) / layout.blockHeight;
+    if(blocksX > SIZE_MAX / layout.blockBytes || blocksY > SIZE_MAX / (blocksX * layout.blockBytes))
+        return 0U;
+    return size_t(blocksX * blocksY * layout.blockBytes);
+}
+
+size_t CalcTextureTotalByteSize(uint32_t width, uint32_t height, uint32_t mipLevels, TextureFormat format)
+{
+    const uint32_t maxMips = CalcMaxTextureMipLevels(width, height);
+    if(mipLevels == 0U || mipLevels > maxMips)
+        return 0U;
+    size_t total = 0U;
+    for(uint32_t level = 0U; level < mipLevels; ++level)
+    {
+        const size_t levelBytes = CalcTextureMipByteSize(width, height, level, format);
+        if(levelBytes == 0U || levelBytes > SIZE_MAX - total)
+            return 0U;
+        total += levelBytes;
+    }
+    return total;
+}
+
 bool TextureData::IsValid() const
 {
-    if((colorSpace != TextureColorSpace::Linear && colorSpace != TextureColorSpace::SRGB) || !width || !height
-       || width > SIZE_MAX / 4 / height || pixels.size() != size_t(width) * height * 4)
+    if(colorSpace != TextureColorSpace::Linear && colorSpace != TextureColorSpace::SRGB)
         return false;
-    return true;
+    if((format == TextureFormat::BC4 || format == TextureFormat::BC5) && colorSpace == TextureColorSpace::SRGB)
+        return false;
+    const size_t expectedBytes = CalcTextureTotalByteSize(width, height, mipLevels, format);
+    return expectedBytes != 0U && pixels.size() == expectedBytes;
 }
 
 TextureID ResourceStorage::AddTexture(TextureData&& data)

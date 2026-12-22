@@ -279,6 +279,21 @@ bool Device::SupportsLinearBlit(VkFormat format) const
     return (formatProperties.optimalTilingFeatures & required) == required;
 }
 
+bool Device::SupportsSampledImageFormat(VkFormat format) const
+{
+    if(m_physicalDevice == VK_NULL_HANDLE || !m_context || format == VK_FORMAT_UNDEFINED)
+        return false;
+
+    const bool isBCFormat = format >= VK_FORMAT_BC1_RGB_UNORM_BLOCK && format <= VK_FORMAT_BC7_SRGB_BLOCK;
+    if(isBCFormat && m_context->GetDeviceFeatures().features.textureCompressionBC != VK_TRUE)
+        return false;
+
+    VkFormatProperties formatProperties{};
+    vkGetPhysicalDeviceFormatProperties(m_physicalDevice, format, &formatProperties);
+    constexpr VkFormatFeatureFlags required = VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | VK_FORMAT_FEATURE_TRANSFER_DST_BIT;
+    return (formatProperties.optimalTilingFeatures & required) == required;
+}
+
 ImageHandle Device::CreateImage(const ImageCreateInfo& imageCreateInfo)
 {
     if(m_device == VK_NULL_HANDLE || m_allocator == nullptr || imageCreateInfo.format == VK_FORMAT_UNDEFINED

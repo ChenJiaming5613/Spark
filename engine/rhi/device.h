@@ -87,6 +87,7 @@ public:
                                                                             std::span<const DescriptorBindingOverride> bindingOverrides = {});
     [[nodiscard]] const Sampler* RequestSampler(const SamplerCreateInfo& samplerCreateInfo);
     [[nodiscard]] bool           SupportsLinearBlit(VkFormat format) const;
+    [[nodiscard]] bool           SupportsSampledImageFormat(VkFormat format) const;
 
     CommandBufferHandle AllocateCommandBuffer(CommandBufferType commandBufferType = CommandBufferType::Generic) const;
     // Serialize allocation and final handle release on this Device. Keep the set

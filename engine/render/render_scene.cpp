@@ -129,9 +129,7 @@ bool RenderSystem::LoadScene(scene::Scene& source)
     for(uint32_t i = 0; i < storage.GetTextureCount(); ++i)
     {
         const auto& t = *storage.GetTexture({i});
-        if(!next->m_textures.emplace_back(UploadImage(t.width, t.height, t.pixels,
-                                                      t.colorSpace == scene::TextureColorSpace::SRGB ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM,
-                                                      needsMipmaps[i])))
+        if(!next->m_textures.emplace_back(UploadImage(t, needsMipmaps[i])))
             return false;
     }
     if((!next->m_meshes.empty() || storage.GetMaterialCount()) && !BuildMaterials(*next, storage))
@@ -146,15 +144,14 @@ bool RenderSystem::BuildMaterials(RenderScene& target, const scene::ResourceStor
         return false;
     if(!m_whiteTexture)
     {
-        constexpr uint8_t white[]{255, 255, 255, 255};
-        m_whiteTexture = UploadImage(1, 1, white, VK_FORMAT_R8G8B8A8_SRGB, false);
+        m_whiteTexture = UploadImage({"default_white", 1U, 1U, {255U, 255U, 255U, 255U}, scene::TextureColorSpace::SRGB}, false);
         if(!m_whiteTexture)
             return false;
     }
     if(!m_flatNormalTexture)
     {
-        constexpr uint8_t normal[]{128, 128, 255, 255};
-        m_flatNormalTexture = UploadImage(1, 1, normal, VK_FORMAT_R8G8B8A8_UNORM, false);
+        m_flatNormalTexture =
+            UploadImage({"default_normal", 1U, 1U, {128U, 128U, 255U, 255U}, scene::TextureColorSpace::Linear}, false);
         if(!m_flatNormalTexture)
             return false;
     }
@@ -239,26 +236,62 @@ bool RenderSystem::BuildMaterials(RenderScene& target, const scene::ResourceStor
     return true;
 }
 
-rhi::ImageHandle RenderSystem::UploadImage(uint32_t width, uint32_t height, std::span<const uint8_t> pixels, VkFormat format, bool generateMipmaps)
+namespace {
+VkFormat ToVkTextureFormat(scene::TextureFormat format, scene::TextureColorSpace colorSpace)
 {
-    auto staging = m_device->CreateBuffer({pixels.size(), VK_BUFFER_USAGE_TRANSFER_SRC_BIT, rhi::BufferMemoryType::HostVisible});
-    if(!staging || !staging->WriteHostData(0, std::as_bytes(pixels)))
+    const bool srgb = colorSpace == scene::TextureColorSpace::SRGB;
+    switch(format)
+    {
+        case scene::TextureFormat::RGBA8:
+            return srgb ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM;
+        case scene::TextureFormat::BC1:
+            return srgb ? VK_FORMAT_BC1_RGBA_SRGB_BLOCK : VK_FORMAT_BC1_RGBA_UNORM_BLOCK;
+        case scene::TextureFormat::BC3:
+            return srgb ? VK_FORMAT_BC3_SRGB_BLOCK : VK_FORMAT_BC3_UNORM_BLOCK;
+        case scene::TextureFormat::BC4:
+            return srgb ? VK_FORMAT_UNDEFINED : VK_FORMAT_BC4_UNORM_BLOCK;
+        case scene::TextureFormat::BC5:
+            return srgb ? VK_FORMAT_UNDEFINED : VK_FORMAT_BC5_UNORM_BLOCK;
+        case scene::TextureFormat::BC7:
+            return srgb ? VK_FORMAT_BC7_SRGB_BLOCK : VK_FORMAT_BC7_UNORM_BLOCK;
+        default:
+            return VK_FORMAT_UNDEFINED;
+    }
+}
+}  // namespace
+
+rhi::ImageHandle RenderSystem::UploadImage(const scene::TextureData& texture, bool generateMipmaps)
+{
+    if(!texture.IsValid())
         return {};
 
-    bool useMipmaps = generateMipmaps && (width > 1U || height > 1U);
-    if(useMipmaps && !m_device->SupportsLinearBlit(format))
+    const VkFormat vkFormat = ToVkTextureFormat(texture.format, texture.colorSpace);
+    if(vkFormat == VK_FORMAT_UNDEFINED || !m_device->SupportsSampledImageFormat(vkFormat))
     {
-        SPARK_LOG_WARN("Format {} does not support linear blit; falling back to single mip level.", static_cast<int>(format));
-        useMipmaps = false;
+        SPARK_LOG_ERROR("Texture '{}' uses unsupported Vulkan format ({}).", texture.name, static_cast<int>(vkFormat));
+        return {};
     }
 
-    const VkImageUsageFlags usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT
-                                    | (useMipmaps ? VK_IMAGE_USAGE_TRANSFER_SRC_BIT : 0U);
-    auto                    image = m_device->CreateImage({
-        .format    = format,
-        .extent    = {width, height},
+    auto staging =
+        m_device->CreateBuffer({texture.pixels.size(), VK_BUFFER_USAGE_TRANSFER_SRC_BIT, rhi::BufferMemoryType::HostVisible});
+    if(!staging || !staging->WriteHostData(0, std::as_bytes(std::span<const uint8_t>(texture.pixels))))
+        return {};
+
+    const bool isCompressed = scene::IsCompressedTextureFormat(texture.format);
+    bool genMips = generateMipmaps && texture.mipLevels == 1U && !isCompressed && (texture.width > 1U || texture.height > 1U);
+    if(genMips && !m_device->SupportsLinearBlit(vkFormat))
+    {
+        SPARK_LOG_WARN("Format {} does not support linear blit; falling back to single mip level.", static_cast<int>(vkFormat));
+        genMips = false;
+    }
+
+    const VkImageUsageFlags usage =
+        VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | (genMips ? VK_IMAGE_USAGE_TRANSFER_SRC_BIT : 0U);
+    auto image = m_device->CreateImage({
+        .format    = vkFormat,
+        .extent    = {texture.width, texture.height},
         .usage     = usage,
-        .mipLevels = useMipmaps ? 0U : 1U,
+        .mipLevels = genMips ? 0U : texture.mipLevels,
     });
     if(!image)
         return {};
@@ -266,18 +299,30 @@ rhi::ImageHandle RenderSystem::UploadImage(uint32_t width, uint32_t height, std:
     auto cmd = m_device->AllocateCommandBuffer();
     if(!cmd)
         return {};
-    constexpr VkImageSubresourceRange mip0Range{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-    const VkImageSubresourceRange     allMipsRange{VK_IMAGE_ASPECT_COLOR_BIT, 0, image->GetMipLevels(), 0, 1};
-    const VkBufferImageCopy copy{.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, .imageExtent = {width, height, 1}};
+
+    const VkImageSubresourceRange uploadRange{VK_IMAGE_ASPECT_COLOR_BIT, 0, texture.mipLevels, 0, 1};
+    const VkImageSubresourceRange allMipsRange{VK_IMAGE_ASPECT_COLOR_BIT, 0, image->GetMipLevels(), 0, 1};
     cmd->ImageBarrier(*image, {.srcStageMask     = VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
                                .dstStageMask     = VK_PIPELINE_STAGE_TRANSFER_BIT,
                                .dstAccessMask    = VK_ACCESS_TRANSFER_WRITE_BIT,
                                .oldLayout        = VK_IMAGE_LAYOUT_UNDEFINED,
                                .newLayout        = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                               .subresourceRange = mip0Range});
-    cmd->CopyBufferToImage(*staging, *image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, copy);
+                               .subresourceRange = uploadRange});
 
-    if(useMipmaps)
+    VkDeviceSize offset = 0;
+    for(uint32_t level = 0; level < texture.mipLevels; ++level)
+    {
+        const VkExtent2D        mipExtent = image->GetMipExtent(level);
+        const VkBufferImageCopy copy{
+            .bufferOffset     = offset,
+            .imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, level, 0, 1},
+            .imageExtent      = {mipExtent.width, mipExtent.height, 1},
+        };
+        cmd->CopyBufferToImage(*staging, *image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, copy);
+        offset += scene::CalcTextureMipByteSize(texture.width, texture.height, level, texture.format);
+    }
+
+    if(genMips)
     {
         cmd->GenerateMipmaps(*image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
         cmd->ImageBarrier(*image, {.srcStageMask     = VK_PIPELINE_STAGE_TRANSFER_BIT,
@@ -296,7 +341,7 @@ rhi::ImageHandle RenderSystem::UploadImage(uint32_t width, uint32_t height, std:
                                    .dstAccessMask    = VK_ACCESS_SHADER_READ_BIT,
                                    .oldLayout        = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
                                    .newLayout        = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                                   .subresourceRange = mip0Range});
+                                   .subresourceRange = allMipsRange});
     }
 
     rhi::FenceHandle done;

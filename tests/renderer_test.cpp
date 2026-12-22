@@ -834,3 +834,129 @@ TEST_CASE("ForwardLitPass draws mixed SoA geometries with dummy vertex streams",
     CHECK(trace.draws.size() == 2);
     f.Finish();
 }
+
+TEST_CASE("RenderSystem uploads pre-mipped BC7 compressed textures without blit mipgen", "[renderer][vulkan]")
+{
+    test::RenderFixture f;
+    REQUIRE(f.renderSystem.Init(f.device));
+    if(!f.device.SupportsSampledImageFormat(VK_FORMAT_BC7_SRGB_BLOCK))
+        SKIP("Physical device does not support BC7 compressed textures.");
+
+    const auto         mesh = f.AddTriangle();
+    scene::TextureData bc7Tex;
+    bc7Tex.name       = "bc7_mipped";
+    bc7Tex.width      = 8U;
+    bc7Tex.height     = 8U;
+    bc7Tex.mipLevels  = 4U;
+    bc7Tex.format     = scene::TextureFormat::BC7;
+    bc7Tex.colorSpace = scene::TextureColorSpace::SRGB;
+    bc7Tex.pixels.assign(scene::CalcTextureTotalByteSize(8U, 8U, 4U, scene::TextureFormat::BC7), 0U);
+    const auto texId = f.resourceStorage.AddTexture(std::move(bc7Tex));
+    REQUIRE(texId.IsValid());
+
+    scene::MaterialData mat;
+    mat.baseColorTexture = texId;
+    const auto matId     = f.resourceStorage.AddMaterial(std::move(mat));
+    REQUIRE(matId.IsValid());
+
+    f.scene.CreateEntity().set(scene::StaticMeshComponent{mesh, matId});
+    f.scene.UpdateTransforms();
+
+    f.BeginFrame();
+    REQUIRE(f.renderSystem.LoadScene(f.scene));
+    REQUIRE(f.renderSystem.Render({}));
+    f.Finish();
+}
+
+TEST_CASE("DDS BC1 compressed texture imports via glTF and renders expected sampled color", "[renderer][vulkan][asset]")
+{
+    test::RenderFixture f;
+    REQUIRE(f.renderSystem.Init(f.device));
+    if(!f.device.SupportsSampledImageFormat(VK_FORMAT_BC1_RGBA_SRGB_BLOCK))
+        SKIP("Physical device does not support BC1 compressed textures.");
+
+    // Build a 4x4 BC1 (DX10 sRGB) DDS with 3 mip levels (4x4, 2x2, 1x1 -> 3 * 8 = 24 bytes),
+    // each block encoding solid pure red: color0 = RGB565(31,0,0) = 0xF800, color1 = 0x0000, indices = 0.
+    std::vector<uint8_t> dds(4U + 124U + 20U + 24U, 0U);
+    auto                 writeU32 = [&](size_t off, uint32_t v) { std::memcpy(dds.data() + off, &v, 4U); };
+    dds[0]                        = 'D';
+    dds[1]                        = 'D';
+    dds[2]                        = 'S';
+    dds[3]                        = ' ';
+    writeU32(4U + 0U, 124U);
+    writeU32(4U + 4U, 0x00021007U);
+    writeU32(4U + 8U, 4U);
+    writeU32(4U + 12U, 4U);
+    writeU32(4U + 24U, 3U);
+    writeU32(4U + 72U, 32U);
+    writeU32(4U + 76U, 0x4U);
+    std::memcpy(dds.data() + 4U + 80U, "DX10", 4U);
+    writeU32(4U + 104U, 0x1000U);
+    writeU32(128U + 0U, 72U);  // DXGI_FORMAT_BC1_UNORM_SRGB
+    writeU32(128U + 4U, 3U);   // D3D10_RESOURCE_DIMENSION_TEXTURE2D
+    writeU32(128U + 12U, 1U);  // arraySize = 1
+    for(size_t mip = 0; mip < 3U; ++mip)
+    {
+        const size_t base = 148U + mip * 8U;
+        dds[base + 0U]    = 0x00U;  // color0 low byte  (0xF800)
+        dds[base + 1U]    = 0xF8U;  // color0 high byte
+        dds[base + 2U]    = 0x00U;  // color1 = 0x0000
+        dds[base + 3U]    = 0x00U;
+    }
+
+    // Full-screen-covering triangle with UVs and indices.
+    std::vector<uint8_t> bin(72U, 0U);
+    const float          pos[9] = {-1.F, -1.F, 0.F, 3.F, -1.F, 0.F, -1.F, 3.F, 0.F};
+    const float          uv[6]  = {0.F, 0.F, 2.F, 0.F, 0.F, 2.F};
+    const uint32_t       idx[3] = {0U, 1U, 2U};
+    std::memcpy(bin.data() + 0U, pos, sizeof(pos));
+    std::memcpy(bin.data() + 36U, uv, sizeof(uv));
+    std::memcpy(bin.data() + 60U, idx, sizeof(idx));
+
+    const std::string json = R"({
+      "asset":{"version":"2.0"},
+      "extensionsUsed":["MSFT_texture_dds"],
+      "scenes":[{"nodes":[0]}],
+      "nodes":[{"mesh":0}],
+      "meshes":[{"primitives":[{"attributes":{"POSITION":0,"TEXCOORD_0":1},"indices":2,"material":0}]}],
+      "materials":[{"emissiveTexture":{"index":0},"emissiveFactor":[1,1,1]}],
+      "textures":[{"source":0,"extensions":{"MSFT_texture_dds":{"source":1}}}],
+      "images":[{"uri":"missing.png"},{"uri":"red.dds"}],
+      "buffers":[{"uri":"tri.bin","byteLength":72}],
+      "bufferViews":[
+        {"buffer":0,"byteOffset":0,"byteLength":36},
+        {"buffer":0,"byteOffset":36,"byteLength":24},
+        {"buffer":0,"byteOffset":60,"byteLength":12}
+      ],
+      "accessors":[
+        {"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","min":[-1,-1,0],"max":[3,3,0]},
+        {"bufferView":1,"componentType":5126,"count":3,"type":"VEC2"},
+        {"bufferView":2,"componentType":5125,"count":3,"type":"SCALAR"}
+      ]
+    })";
+
+    {
+        asset::test::Files            files;
+        asset::test::ScopedFileSystem scope(&files);
+        files.bytes["models/red.gltf"] = {json.begin(), json.end()};
+        files.bytes["models/tri.bin"]  = std::move(bin);
+        files.bytes["models/red.dds"]  = std::move(dds);
+
+        REQUIRE(asset::ImportGLTF(f.scene, "models/red.gltf"));
+    }
+    f.scene.UpdateTransforms();
+
+    f.BeginFrame();
+    REQUIRE(f.renderSystem.LoadScene(f.scene));
+    REQUIRE(f.renderSystem.Render({}));
+    rhi::CapturedFrame frame;
+    REQUIRE(f.device.EndOffscreenFrame(&frame));
+
+    const size_t center = (frame.height / 2U) * frame.rowPitch + (frame.width / 2U) * 4U;
+    const int    r      = std::to_integer<int>(frame.bytes.at(center + 0U));
+    const int    g      = std::to_integer<int>(frame.bytes.at(center + 1U));
+    const int    b      = std::to_integer<int>(frame.bytes.at(center + 2U));
+    CHECK(r > 150);
+    CHECK(g == b);
+    CHECK(r > g * 4);
+}

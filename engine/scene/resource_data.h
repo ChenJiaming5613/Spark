@@ -86,6 +86,21 @@ enum class TextureColorSpace : uint8_t
     SRGB
 };
 
+enum class TextureFormat : uint8_t
+{
+    RGBA8,  // 1x1 block, 4 bytes
+    BC1,    // 4x4 block, 8 bytes
+    BC3,    // 4x4 block, 16 bytes
+    BC4,    // 4x4 block, 8 bytes (Linear only)
+    BC5,    // 4x4 block, 16 bytes (Linear only)
+    BC7,    // 4x4 block, 16 bytes
+};
+
+[[nodiscard]] bool     IsCompressedTextureFormat(TextureFormat format);
+[[nodiscard]] uint32_t CalcMaxTextureMipLevels(uint32_t width, uint32_t height);
+[[nodiscard]] size_t   CalcTextureMipByteSize(uint32_t width, uint32_t height, uint32_t mipLevel, TextureFormat format);
+[[nodiscard]] size_t CalcTextureTotalByteSize(uint32_t width, uint32_t height, uint32_t mipLevels, TextureFormat format);
+
 enum class TextureFilter : uint8_t
 {
     Nearest,
@@ -155,7 +170,7 @@ struct MaterialData
     [[nodiscard]] bool IsValid() const;
 };
 
-// Tightly packed RGBA8, in source row order. Pixels may be released after upload.
+// Tightly packed mip 0..mipLevels-1 in source row/block order. Pixels may be released after upload.
 struct TextureData
 {
     std::string          name;
@@ -163,6 +178,8 @@ struct TextureData
     uint32_t             height = 0;
     std::vector<uint8_t> pixels;
     TextureColorSpace    colorSpace = TextureColorSpace::SRGB;
+    uint32_t             mipLevels  = 1;
+    TextureFormat        format     = TextureFormat::RGBA8;
 
     // Checks the CPU payload. Cross-resource references are validated in context.
     [[nodiscard]] bool IsValid() const;

@@ -1,6 +1,7 @@
 set(deps "${CMAKE_CURRENT_SOURCE_DIR}/../../third_party")
 
 add_library(spark_asset STATIC
+    dds_loader.cpp
     gltf_importer.cpp
     "${deps}/mikktspace/mikktspace.c"
 )
