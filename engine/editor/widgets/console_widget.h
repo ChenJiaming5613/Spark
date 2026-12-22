@@ -8,9 +8,9 @@
 #include <vector>
 
 #include "base/log.h"
-#include "render/ui/widgets/widget.h"
+#include "editor/widgets/widget.h"
 
-namespace spark::ui {
+namespace spark::editor {
 
 // Captures SPARK_LOG_* messages via a thread-safe ring buffer sink and displays them in ImGui.
 // Automatically attaches to the default Spark logger on construction and detaches on destruction.
@@ -46,4 +46,4 @@ private:
     ImGuiTextFilter           m_filter;
 };
 
-}  // namespace spark::ui
+}  // namespace spark::editor

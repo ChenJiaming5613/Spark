@@ -40,19 +40,24 @@ endfunction()
 
 add_library(spark_application_gltf_viewer STATIC gltf_viewer_application.cpp)
 target_link_libraries(spark_application_gltf_viewer
-    PUBLIC spark_application spark_scene spark_camera_input spark_render
+    PUBLIC spark_application spark_scene spark_camera_input spark_render spark_editor
     PRIVATE spark_asset spark_application_imgui)
 
 function(add_spark_gltf_viewer target)
     add_spark_application(${target} ${ARGN})
     target_link_libraries(${target} PRIVATE spark_application_gltf_viewer)
     set(shader_dir "${PROJECT_SOURCE_DIR}/engine/render/shaders")
+    set(editor_shader_dir "${PROJECT_SOURCE_DIR}/engine/editor/shaders")
     add_spark_shaders(${target}
         CONFIG "${shader_dir}/scene.cfg"
         SOURCES "${shader_dir}/forward.slang" "${shader_dir}/common/transform.slang"
                 "${shader_dir}/material/surface.slang" "${shader_dir}/lighting/brdf.slang"
                 "${shader_dir}/lighting/lighting.slang" "${shader_dir}/postprocess/tonemapping.slang"
-                "${shader_dir}/imgui_srgb.slang"
-        OUTPUTS forward_VSMain.vert.spv forward_PSMain.frag.spv forward_PSMain.srgb.frag.spv
-                imgui_srgb.vert.spv imgui_srgb.frag.spv)
+        OUTPUTS forward_VSMain.vert.spv forward_PSMain.frag.spv forward_PSMain.srgb.frag.spv)
+    add_spark_shaders(${target}
+        SUFFIX editor
+        CONFIG "${editor_shader_dir}/imgui.cfg"
+        SOURCES "${editor_shader_dir}/imgui_srgb.slang"
+        OUTPUTS imgui_srgb.vert.spv imgui_srgb.frag.spv)
+    add_dependencies(${target}_shaders ${target}_editor_shaders)
 endfunction()

@@ -4,18 +4,19 @@
 #include <span>
 #include <vector>
 
-namespace spark::ui {
+namespace spark::editor {
 
 class Widget;
 
 enum class WidgetLayoutMode
 {
-    Standalone,  // Desktop: top toolbar menu + independent windows for windowed widgets.
+    Docked,      // Desktop editor: main menu bar + passthrough DockSpace + dockable panels.
+    Standalone,  // Desktop floating: main menu bar + independent floating windows.
     Tabbed,      // Compact/touch: windowed widgets grouped inside a collapsible Tools tab window.
 };
 
 // Lightweight non-owning registry that provides a single unified Draw() entry point
-// with a built-in toolbar/container widget.
+// with a built-in toolbar/DockSpace/tab container widget.
 // Callers own the registered Widget instances and must keep them alive until Unregister() or Clear().
 class WidgetManager
 {
@@ -37,7 +38,10 @@ public:
     void               SetToolbarVisible(bool visible);
     [[nodiscard]] bool IsToolbarVisible() const;
 
-    // Unified draw entry point: renders the built-in toolbar/tab container and all registered widgets.
+    // Requests rebuilding the default DockSpace split layout on the next Docked Draw().
+    void RequestResetLayout() { m_resetLayoutRequested = true; }
+
+    // Unified draw entry point: renders the built-in toolbar/DockSpace/tab container and all registered widgets.
     void Draw();
 
     void DrawVisibilityMenuItems();
@@ -48,7 +52,8 @@ private:
 
     std::vector<Widget*>           m_widgets;
     std::unique_ptr<ToolbarWidget> m_toolbar;
-    WidgetLayoutMode               m_layoutMode = WidgetLayoutMode::Standalone;
+    WidgetLayoutMode               m_layoutMode           = WidgetLayoutMode::Standalone;
+    bool                           m_resetLayoutRequested = false;
 };
 
-}  // namespace spark::ui
+}  // namespace spark::editor

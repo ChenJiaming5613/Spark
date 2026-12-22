@@ -9,12 +9,9 @@
 
 #include "base/log.h"
 #include "rhi/command_buffer.h"
-#include "rhi/context.h"
 #include "rhi/device.h"
 #include "rhi/graphics_pipeline.h"
 #include "rhi/render_pass.h"
-#include "render/ui/imgui_layer.h"
-#include "render/ui/imgui_platform.h"
 #include "scene/scene.h"
 #include "scene/scene_components.h"
 #include "utils/file.h"
@@ -48,114 +45,40 @@ bool ReadShader(const char* path, std::vector<uint32_t>& spirv)
 RenderSystem::RenderSystem() = default;
 RenderSystem::~RenderSystem()
 {
-    // Release borrowed pass references before tearing down the UI backend.
     m_renderGraph.Reset();
-    if(m_imguiLayer)
-    {
-        m_imguiLayer->Shutdown();
-        m_imguiLayer.reset();
-    }
 }
 
 bool RenderSystem::Init(rhi::Device& device)
 {
-    RenderSystemCreateInfo info{};
-    info.device = &device;
-    return Init(info);
-}
-
-bool RenderSystem::Init(const RenderSystemCreateInfo& info)
-{
-    if(!info.device || info.device->GetFrameContextCount() == 0)
+    if(device.GetFrameContextCount() == 0)
     {
         SPARK_LOG_ERROR("RenderSystem initialization requires a valid Device with frame contexts.");
         return false;
     }
-    const bool wantsImGui = info.imguiPlatform != nullptr;
-    const auto initialPass = wantsImGui ? info.device->GetBackbufferRenderPassInfo(rhi::BackbufferRenderPassType::ColorDepth) :
-                                          rhi::RenderPassInfo{};
-    if(wantsImGui
-       && (!info.context || !initialPass.depthStencilAttachment || initialPass.colorAttachmentCount == 0
-           || !initialPass.colorAttachments[0]))
-    {
-        SPARK_LOG_ERROR("ImGui requires a Context and an initial render pass with a color attachment.");
-        return false;
-    }
-    const Hash passHash = wantsImGui ? rhi::RenderPass::CalculateHash(initialPass) : 0;
     if(m_device)
     {
-        if(m_device != info.device || m_imguiEnabled != wantsImGui
-           || (wantsImGui && (m_imguiPlatform != info.imguiPlatform || m_imguiPassHash != passHash)))
+        if(m_device != &device)
         {
-            SPARK_LOG_ERROR("RenderSystem cannot change Device, ImGui platform or UI state after initialization.");
+            SPARK_LOG_ERROR("RenderSystem cannot change Device after initialization.");
             return false;
         }
         return true;
     }
-
-    if(!wantsImGui)
-    {
-        m_device = info.device;
-        return true;
-    }
-
-    auto layer = std::make_unique<ImGuiLayer>();
-    if(!layer->Init(*info.context, *info.device, *info.imguiPlatform, initialPass))
-        return false;
-
-    m_device        = info.device;
-    m_context       = info.context;
-    m_imguiLayer    = std::move(layer);
-    m_imguiPlatform = info.imguiPlatform;
-    m_imguiPassHash = passHash;
-    m_imguiFrameId  = std::numeric_limits<uint64_t>::max();
-    m_imguiEnabled  = true;
+    m_device = &device;
     return true;
 }
 
-bool RenderSystem::BeginFrame()
+void RenderSystem::SetPostSceneGraphBuilder(PostSceneGraphBuilder builder)
 {
-    if(!m_device)
-    {
-        SPARK_LOG_ERROR("RenderSystem must be initialized before BeginFrame.");
-        return false;
-    }
-    if(!m_imguiEnabled)
-        return true;
-
-    const auto frameId = m_device->GetFrameId();
-    if(m_imguiFrameOpen || m_imguiFrameId == frameId)
-    {
-        SPARK_LOG_ERROR("RenderSystem requires exactly one completed BeginFrame per frame.");
-        return false;
-    }
-    const auto info = m_device->GetBackbufferRenderPassInfo(rhi::BackbufferRenderPassType::ColorDepth);
-    if(!info.depthStencilAttachment)
-        return false;
-    const auto hash = rhi::RenderPass::CalculateHash(info);
-    if(hash != m_imguiPassHash)
-    {
-        m_device->WaitIdle();
-        m_renderGraph.Reset();
-        m_depthFormat = VK_FORMAT_UNDEFINED;
-        m_imguiLayer->Shutdown();
-        if(!m_imguiLayer->Init(*m_context, *m_device, *m_imguiPlatform, info))
-            return false;
-        m_imguiPassHash = hash;
-    }
-    m_imguiFrameId   = frameId;
-    m_imguiFrameOpen = true;
-    m_imguiLayer->NewFrame();
-    return true;
+    ResetGraph();
+    m_postSceneBuilder = std::move(builder);
 }
 
-void RenderSystem::AbandonImGuiFrame()
+void RenderSystem::ResetGraph()
 {
-    if(m_imguiEnabled && m_imguiFrameOpen)
-    {
-        m_imguiLayer->CancelFrame();
-        m_imguiFrameOpen = false;
-    }
+    m_renderGraph.Reset();
+    m_depthFormat = VK_FORMAT_UNDEFINED;
+    m_output      = {};
 }
 
 bool RenderSystem::InitForwardResources()
@@ -240,9 +163,14 @@ bool RenderSystem::PrepareGraph(const rhi::RenderPassInfo& pass)
     }
     m_depthFormat = depth;
     m_renderGraph.AddPass("ForwardLit", m_forwardLitPass);
-    if(m_imguiEnabled)
-        m_renderGraph.AddPass("ImGui", m_imguiLayer->GetPass());
-    m_renderGraph.SetBackbufferSource(m_imguiEnabled ? "FinalColor" : "SceneColor");
+    std::string_view backbufferSource = "SceneColor";
+    if(m_postSceneBuilder)
+    {
+        const std::string_view customOutput = m_postSceneBuilder(m_renderGraph, "SceneColor");
+        if(!customOutput.empty())
+            backbufferSource = customOutput;
+    }
+    m_renderGraph.SetBackbufferSource(backbufferSource);
     if(!m_renderGraph.Compile(output))
     {
         m_renderGraph.Reset();
@@ -256,30 +184,18 @@ bool RenderSystem::PrepareGraph(const rhi::RenderPassInfo& pass)
 bool RenderSystem::Render(const RenderView& view)
 {
     if(!m_device || m_failedStaging)
-    {
-        AbandonImGuiFrame();
         return false;
-    }
     const auto frame = m_device->GetFrameId();
-    if((m_hasRendered && m_lastFrameId == frame) || (m_imguiEnabled && (!m_imguiFrameOpen || m_imguiFrameId != frame)))
+    if(m_hasRendered && m_lastFrameId == frame)
     {
-        SPARK_LOG_ERROR("Render requires a fresh frame and an open UI frame when enabled.");
-        AbandonImGuiFrame();
+        SPARK_LOG_ERROR("Render requires a fresh frame.");
         return false;
     }
     m_hasRendered = true;
     m_lastFrameId = frame;
     m_view        = view;
     if(!PrepareGraph(m_device->GetBackbufferRenderPassInfo(rhi::BackbufferRenderPassType::ColorDepth)))
-    {
-        AbandonImGuiFrame();
         return false;
-    }
-    if(m_imguiEnabled)
-    {
-        m_imguiLayer->EndFrame();
-        m_imguiFrameOpen = false;
-    }
     return m_renderGraph.Execute(*m_device);
 }
 }  // namespace spark::render

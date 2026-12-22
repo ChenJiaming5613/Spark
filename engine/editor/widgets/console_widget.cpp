@@ -1,4 +1,4 @@
-#include "render/ui/widgets/console_widget.h"
+#include "editor/widgets/console_widget.h"
 
 #include <algorithm>
 #include <array>
@@ -7,7 +7,7 @@
 #include <spdlog/sinks/base_sink.h>
 #include <utility>
 
-namespace spark::ui {
+namespace spark::editor {
 namespace {
 
 constexpr std::array<const char*, 6> kLevelNames{"Trace", "Debug", "Info", "Warn", "Error", "Critical"};
@@ -176,4 +176,4 @@ void ConsoleWidget::DrawContent()
     ImGui::EndChild();
 }
 
-}  // namespace spark::ui
+}  // namespace spark::editor

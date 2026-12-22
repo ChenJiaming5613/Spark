@@ -12,7 +12,7 @@ struct ApplicationUiAccess
 };
 
 namespace {
-class ImGuiPlatformHeadless final : public render::ImGuiPlatform
+class ImGuiPlatformHeadless final : public editor::ImGuiPlatform
 {
 public:
     explicit ImGuiPlatformHeadless(ApplicationPlatform& platform)
@@ -46,7 +46,7 @@ private:
 };
 }  // namespace
 
-bool CreateImGuiPlatform(Application& app, std::unique_ptr<render::ImGuiPlatform>& out)
+bool CreateImGuiPlatform(Application& app, std::unique_ptr<editor::ImGuiPlatform>& out)
 {
     if(out)
         return false;

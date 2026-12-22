@@ -1,4 +1,4 @@
-#include "render/passes/imgui_pass.h"
+#include "editor/imgui_pass.h"
 
 #include <algorithm>
 
@@ -13,7 +13,7 @@
 #include "rhi/render_pass.h"
 #include "utils/file.h"
 
-namespace spark::render {
+namespace spark::editor {
 namespace {
 
 bool IsSrgbFormat(VkFormat format)
@@ -106,12 +106,12 @@ void ImGuiPass::NewFrame()
         ImGui_ImplVulkan_NewFrame();
 }
 
-void ImGuiPass::Setup(RenderGraphPass& pass)
+void ImGuiPass::Setup(render::RenderGraphPass& pass)
 {
     pass.AddColorOutput("FinalColor", {}, "SceneColor");
 }
 
-bool ImGuiPass::Execute(RenderGraphContext& context)
+bool ImGuiPass::Execute(render::RenderGraphContext& context)
 {
     if(!m_initialized || rhi::RenderPass::CalculateHash(context.GetRenderPassInfo()) != m_renderPassHash)
     {
@@ -135,4 +135,4 @@ void ImGuiPass::Shutdown()
     m_srgbFragSpirv.clear();
 }
 
-}  // namespace spark::render
+}  // namespace spark::editor

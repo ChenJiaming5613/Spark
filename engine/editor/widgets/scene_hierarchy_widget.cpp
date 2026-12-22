@@ -1,4 +1,4 @@
-#include "render/ui/widgets/scene_hierarchy_widget.h"
+#include "editor/widgets/scene_hierarchy_widget.h"
 
 #include <cstdint>
 #include <string>
@@ -8,7 +8,7 @@
 #include "scene/scene.h"
 #include "scene/scene_components.h"
 
-namespace spark::ui {
+namespace spark::editor {
 namespace {
 
 std::string FormatEntityLabel(flecs::entity entity)
@@ -136,4 +136,4 @@ void SceneHierarchyWidget::DrawContent()
     ImGui::EndChild();
 }
 
-}  // namespace spark::ui
+}  // namespace spark::editor

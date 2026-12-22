@@ -4,13 +4,13 @@
 #include <imgui.h>
 #include <string>
 
-#include "render/ui/widgets/widget.h"
+#include "editor/widgets/widget.h"
 
 namespace spark::scene {
 class Scene;
 }
 
-namespace spark::ui {
+namespace spark::editor {
 
 // Displays the scene's entity hierarchy as a Unity-like tree with filtering and single selection.
 // Borrows Scene*; callers must clear or outlive the bound scene.
@@ -36,4 +36,4 @@ private:
     ImGuiTextFilter m_filter;
 };
 
-}  // namespace spark::ui
+}  // namespace spark::editor

@@ -39,11 +39,12 @@
 | `engine/camera` · `spark_camera_input` | 可选输入映射，依赖 spark_camera 和 spark_input。FlyCameraControllerInput 订阅 InputStateEvent 并保存相机控制意图，平台负责执行鼠标锁定请求。 |
 | `engine/asset` · `spark_asset` | 读取文件并转换为 Scene 定义的 CPU 数据。解析器是私有实现。通过 Scene 接口创建实体，不创建 GPU 资源。 |
 | `engine/render/render_graph` · `spark_render_graph` | 依赖 spark_rhi。Compile 仅用输出描述编译资源和执行顺序，Execute 按帧槽绑定资源、处理同步和渲染范围、向 Device 提交一次主渲染命令。Pass 借用上下文，不能自行提交。 |
-| `engine/render` · `spark_render` | 从 Scene 读取逻辑数据，通过 RHI 管理 GPU 资源、准备绘制数据并由 RenderGraph 组织录制。不依赖 Asset 或具体文件格式。`RenderSystem` 可选持有 `ImGuiLayer` 统一管理 UI 生存期、BeginFrame 与帧内绘制顺序；`ImGuiPass` 使用官方 Vulkan backend，不认识 Application 或 SDL3。 |
-| `engine/render/ui` · `spark_imgui` | 核心 Dear ImGui 源与公开头，无平台或 Vulkan 后端依赖。`spark_render` 公开依赖它。 |
+| `engine/render` · `spark_render` | 从 Scene 读取逻辑数据，通过 RHI 管理 GPU 资源、准备绘制数据并由 RenderGraph 组织录制。不依赖 Asset、ImGui 或具体文件格式。`RenderSystem` 提供 `SetPostSceneGraphBuilder` 扩展回调，将外置 Pass（如 `editor::ImGuiPass`）纳入同一张 RenderGraph 统一调度。 |
+| `engine/editor` · `spark_editor` | 编辑器与调试 UI 模块，独占 ImGui 生态（`ImGuiPlatform` 契约、`ImGuiLayer`、`ImGuiPass`、Widgets 与桌面 `Docked` / 移动端 `Tabbed` 布局）。`ImGuiPass` 继承 `render::IPass` 并使用官方 Vulkan backend，不认识 Application 或 SDL3。 |
+| `third_party/imgui` · `spark_imgui` | 核心 Dear ImGui 源与公开头（`docking` 分支），无平台或 Vulkan 后端依赖。`spark_editor` 公开依赖它，`spark_render` 不依赖它。 |
 | `samples` | 组合模块并显式链接所需输入 target。公共能力放在对应引擎模块，不另设 common 层。 |
 
-- 引擎的 SDL3 直接依赖限于 engine/application，窗口入口统一由 SDL_main.h 适配。测试集中在根目录 tests/，通过公开接口验证行为，不直接依赖 SDL3。普通 Sample 使用 add_spark_application，Viewer 使用其封装 add_spark_gltf_viewer。render/ui/imgui_platform.h 定义唯一平台契约，application/imgui.h 公开工厂，具体类留在 cpp。spark_application_imgui 私有链接 spark_imgui，仅 Window 链接 SDL3，不链接 spark_render。初始触摸偏好通过 Application::PrefersTouchInput 获取。
+- 引擎的 SDL3 直接依赖限于 engine/application，窗口入口统一由 SDL_main.h 适配。测试集中在根目录 tests/，通过公开接口验证行为，不直接依赖 SDL3。普通 Sample 使用 add_spark_application，Viewer 使用其封装 add_spark_gltf_viewer。editor/imgui_platform.h 定义唯一平台契约，application/imgui.h 公开工厂，具体类留在 cpp。spark_application_imgui 私有链接 spark_imgui，仅 Window 链接 SDL3，不链接 spark_editor 或 spark_render。初始触摸偏好通过 Application::PrefersTouchInput 获取。
 - s00–s08 在 Windows、Linux、Android 两种模式下使用同一份 Sample C++ 和 CMake 源列表。禁止在 Sample 判断操作系统、SPARK_HEADLESS、Surface、窗口类型或 CLI 参数。透传 argc/argv 到 Application::Run，按 HasImGui()、输入状态及设备能力使用功能。资源部署由引擎 CMake 函数处理。
 - 使用同名 CMake 配置和构建预设。桌面 Window 输出到 build/<platform>/<debug|release>/，三平台 Headless 输出到 build/<platform>/headless_<debug|release>/。平台目录为 windows、linux、android。Android Window 只通过 android/ 下的 Gradle 工程构建。
 - SPARK_HEADLESS 在配置期决定模式。Headless 必须在没有 SDL 子模块时正常构建和运行，保留 ImGui Core 与 Vulkan backend。通过 --capture-frame 和 --output 截图，可选 --width、--height、--ui。运行目录为资源根。Android Window 构建 APK，Headless 生成独立原生可执行文件。

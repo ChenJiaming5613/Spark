@@ -76,7 +76,7 @@ class CaptureApp final : public Application
 public:
     uint32_t                                      frames  = 0;
     double                                        elapsed = 0;
-    std::unique_ptr<spark::render::ImGuiPlatform> ui;
+    std::unique_ptr<spark::editor::ImGuiPlatform> ui;
 
     bool PrepareFrame() override { return frames != 0 || CreateImGuiPlatform(*this, ui); }
 

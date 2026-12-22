@@ -78,7 +78,7 @@ add_test(NAME spark_render_tests COMMAND spark_render_tests)
 
 add_executable(spark_application_tests file_system_test.cpp imgui_platform_test.cpp)
 target_link_libraries(spark_application_tests PRIVATE
-        spark_application spark_application_imgui spark_render Catch2::Catch2WithMain)
+        spark_application spark_application_imgui spark_editor spark_render Catch2::Catch2WithMain)
 
 if (SPARK_HEADLESS)
     target_sources(spark_application_tests PRIVATE headless_test.cpp gltf_viewer_test.cpp)
@@ -102,7 +102,7 @@ target_link_libraries(spark_render_graph_tests PRIVATE spark_render_graph Catch2
 add_test(NAME spark_render_graph_tests COMMAND spark_render_graph_tests)
 
 add_executable(spark_ui_widgets_tests ui_widgets_test.cpp)
-target_link_libraries(spark_ui_widgets_tests PRIVATE spark_render Catch2::Catch2WithMain)
+target_link_libraries(spark_ui_widgets_tests PRIVATE spark_editor Catch2::Catch2WithMain)
 add_test(NAME spark_ui_widgets_tests COMMAND spark_ui_widgets_tests)
 
 add_executable(spark_render_graph_vulkan_tests render_graph_vulkan_test.cpp)

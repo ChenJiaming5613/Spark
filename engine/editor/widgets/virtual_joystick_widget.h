@@ -2,13 +2,13 @@
 
 #include <string>
 
-#include "render/ui/widgets/widget.h"
+#include "editor/widgets/widget.h"
 
 namespace spark::input {
 class VirtualJoystick;
 }
 
-namespace spark::ui {
+namespace spark::editor {
 
 // Overlay widget that renders a VirtualJoystick onto ImGui's background draw list
 // without creating an input-capturing window. Borrows VirtualJoystick*.
@@ -27,4 +27,4 @@ private:
     const input::VirtualJoystick* m_joystick = nullptr;
 };
 
-}  // namespace spark::ui
+}  // namespace spark::editor

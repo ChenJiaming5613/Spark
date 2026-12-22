@@ -1037,3 +1037,50 @@ TEST_CASE("DecodeBc7 decodes solid mode 6 blocks and handles reserved or short i
     for(uint8_t channel : shortOut)
         CHECK(channel == 0U);
 }
+
+TEST_CASE("RenderSystem schedules post-scene passes on the same RenderGraph", "[renderer][vulkan]")
+{
+    struct CountingPostPass final : render::IPass
+    {
+        int setupCount   = 0;
+        int executeCount = 0;
+
+        void Setup(render::RenderGraphPass& pass) override
+        {
+            ++setupCount;
+            pass.AddColorOutput("FinalColor", {}, "SceneColor");
+        }
+
+        bool Execute(render::RenderGraphContext&) override
+        {
+            ++executeCount;
+            return true;
+        }
+    };
+
+    test::RenderFixture f;
+    REQUIRE(f.renderSystem.Init(f.device));
+
+    CountingPostPass postPass;
+    f.renderSystem.SetPostSceneGraphBuilder([&](render::RenderGraph& graph, std::string_view sceneColor) -> std::string_view {
+        CHECK(sceneColor == "SceneColor");
+        graph.AddPass("PostOverlay", postPass);
+        return "FinalColor";
+    });
+
+    f.BeginFrame();
+    REQUIRE(f.renderSystem.Render({}));
+    rhi::CapturedFrame frame;
+    REQUIRE(f.device.EndOffscreenFrame(&frame));
+    CHECK(postPass.setupCount == 1);
+    CHECK(postPass.executeCount == 1);
+
+    // Clearing the builder resets the graph and falls back to presenting SceneColor directly.
+    f.device.WaitIdle();
+    f.renderSystem.SetPostSceneGraphBuilder(nullptr);
+
+    f.BeginFrame();
+    REQUIRE(f.renderSystem.Render({}));
+    REQUIRE(f.device.EndOffscreenFrame(&frame));
+    CHECK(postPass.executeCount == 1);
+}

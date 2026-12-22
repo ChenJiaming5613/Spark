@@ -1,8 +1,8 @@
 #include "application/gltf_viewer_application.h"
-#include "render/ui/widgets/camera_inspector_widget.h"
-#include "render/ui/widgets/console_widget.h"
-#include "render/ui/widgets/light_inspector_widget.h"
-#include "render/ui/widgets/scene_hierarchy_widget.h"
+#include "editor/widgets/camera_inspector_widget.h"
+#include "editor/widgets/console_widget.h"
+#include "editor/widgets/light_inspector_widget.h"
+#include "editor/widgets/scene_hierarchy_widget.h"
 
 namespace {
 
@@ -53,10 +53,10 @@ protected:
     }
 
 private:
-    ui::SceneHierarchyWidget  m_hierarchy;
-    ui::CameraInspectorWidget m_cameraInspector;
-    ui::LightInspectorWidget  m_lightInspector;
-    ui::ConsoleWidget         m_console;
+    editor::SceneHierarchyWidget  m_hierarchy;
+    editor::CameraInspectorWidget m_cameraInspector;
+    editor::LightInspectorWidget  m_lightInspector;
+    editor::ConsoleWidget         m_console;
 };
 
 int SparkMain(int argc, char** argv)

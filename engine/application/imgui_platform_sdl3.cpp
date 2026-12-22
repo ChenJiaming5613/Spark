@@ -19,7 +19,7 @@ namespace {
 
 // Owns the upstream ImGui SDL3 backend and the input wiring. Borrows the
 // Application for event/filter registration. Addresses must stay stable.
-class ImGuiPlatformSDL3 final : public render::ImGuiPlatform
+class ImGuiPlatformSDL3 final : public editor::ImGuiPlatform
 {
 public:
     ImGuiPlatformSDL3(Application& app);
@@ -123,7 +123,7 @@ void ImGuiPlatformSDL3::Shutdown()
 
 }  // namespace
 
-bool CreateImGuiPlatform(Application& app, std::unique_ptr<render::ImGuiPlatform>& out)
+bool CreateImGuiPlatform(Application& app, std::unique_ptr<editor::ImGuiPlatform>& out)
 {
     if(out)
         return false;

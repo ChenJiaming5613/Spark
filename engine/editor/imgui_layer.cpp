@@ -1,11 +1,12 @@
-#include "render/ui/imgui_layer.h"
+#include "editor/imgui_layer.h"
 
 #include <imgui.h>
 #include <imgui_internal.h>
 
-#include "render/ui/imgui_platform.h"
+#include "editor/imgui_platform.h"
+#include "rhi/render_pass.h"
 
-namespace spark::render {
+namespace spark::editor {
 namespace {
 
 bool HitWindow(math::vec2 p)
@@ -21,7 +22,13 @@ bool HitWindow(math::vec2 p)
 
     for(const ImGuiWindow* window : ctx->Windows)
     {
-        if(!window->Active || window->Hidden || (window->Flags & ImGuiWindowFlags_NoMouseInputs) != 0)
+        if(!window->Active || window->Hidden || window->IsFallbackWindow || (window->Flags & ImGuiWindowFlags_NoMouseInputs) != 0)
+            continue;
+        // Passthrough DockSpace host windows (both outer viewport wrapper and inner DockNodeHost)
+        // are transparent and must not block input to the central 3D scene.
+        constexpr ImGuiWindowFlags kViewportHostFlags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoDocking;
+        if((window->Flags & ImGuiWindowFlags_NoBackground) != 0
+           && ((window->Flags & ImGuiWindowFlags_DockNodeHost) != 0 || (window->Flags & kViewportHostFlags) == kViewportHostFlags))
             continue;
 
         const ImVec2 padding = (window->Flags & (ImGuiWindowFlags_NoResize | ImGuiWindowFlags_AlwaysAutoResize)) != 0 ?
@@ -51,14 +58,17 @@ ImGuiLayer::~ImGuiLayer()
     Shutdown();
 }
 
-bool ImGuiLayer::Init(rhi::Context& context, rhi::Device& device, ImGuiPlatform& platform, const rhi::RenderPassInfo& pass)
+bool ImGuiLayer::Init(rhi::Context& context, rhi::Device& device, ImGuiPlatform& platform, const rhi::RenderPassInfo& pass, const ImGuiLayerConfig& config)
 {
     if(m_platform || ImGui::GetCurrentContext())
         return false;
 
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
-    ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+    auto& io = ImGui::GetIO();
+    io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+    if(config.enableDocking)
+        io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
 
     if(!platform.Init() || !m_pass.Init(context, device, pass))
     {
@@ -68,9 +78,31 @@ bool ImGuiLayer::Init(rhi::Context& context, rhi::Device& device, ImGuiPlatform&
         return false;
     }
 
-    m_platform = &platform;
+    m_platform       = &platform;
+    m_config         = config;
+    m_renderPassHash = rhi::RenderPass::CalculateHash(pass);
     m_platform->AttachInput(*this);
     return true;
+}
+
+bool ImGuiLayer::EnsureRenderPass(rhi::Context&                context,
+                                  rhi::Device&                 device,
+                                  const rhi::RenderPassInfo&   pass,
+                                  const std::function<void()>& onBeforeRecreate)
+{
+    if(!m_platform)
+        return false;
+
+    const Hash hash = rhi::RenderPass::CalculateHash(pass);
+    if(hash == m_renderPassHash)
+        return true;
+
+    ImGuiPlatform*         platform = m_platform;
+    const ImGuiLayerConfig config   = m_config;
+    if(onBeforeRecreate)
+        onBeforeRecreate();
+    Shutdown();
+    return Init(context, device, *platform, pass, config);
 }
 
 void ImGuiLayer::Shutdown()
@@ -81,7 +113,8 @@ void ImGuiLayer::Shutdown()
     CancelFrame();
     m_pass.Shutdown();
     m_platform->Shutdown();
-    m_platform = nullptr;
+    m_platform       = nullptr;
+    m_renderPassHash = 0;
     ImGui::DestroyContext();
 }
 
@@ -103,7 +136,7 @@ void ImGuiLayer::EndFrame()
     ImGui::Render();
 }
 
-IPass& ImGuiLayer::GetPass()
+render::IPass& ImGuiLayer::GetPass()
 {
     return m_pass;
 }
@@ -144,4 +177,4 @@ bool ImGuiLayer::CaptureTouch(uint64_t, math::vec2 position) const
     return m_platform && (HitWindow(position) || ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup));
 }
 
-}  // namespace spark::render
+}  // namespace spark::editor

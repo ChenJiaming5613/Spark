@@ -1,4 +1,4 @@
-#include "render/ui/widgets/virtual_joystick_widget.h"
+#include "editor/widgets/virtual_joystick_widget.h"
 
 #include <algorithm>
 #include <imgui.h>
@@ -6,7 +6,7 @@
 
 #include "input/virtual_joystick.h"
 
-namespace spark::ui {
+namespace spark::editor {
 
 VirtualJoystickWidget::VirtualJoystickWidget(const input::VirtualJoystick* joystick, std::string title)
     : Widget(std::move(title))
@@ -36,4 +36,4 @@ void VirtualJoystickWidget::DrawContent()
     }
 }
 
-}  // namespace spark::ui
+}  // namespace spark::editor

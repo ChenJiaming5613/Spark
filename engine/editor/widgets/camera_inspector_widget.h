@@ -2,14 +2,14 @@
 
 #include <string>
 
-#include "render/ui/widgets/widget.h"
+#include "editor/widgets/widget.h"
 
 namespace spark::camera {
 class FlyCameraController;
 class PerspectiveCamera;
 }  // namespace spark::camera
 
-namespace spark::ui {
+namespace spark::editor {
 
 // Inspects and edits a PerspectiveCamera and optional FlyCameraController.
 // Borrows camera/controller pointers; callers must outlive or rebind before destruction.
@@ -31,4 +31,4 @@ private:
     camera::FlyCameraController* m_controller = nullptr;
 };
 
-}  // namespace spark::ui
+}  // namespace spark::editor

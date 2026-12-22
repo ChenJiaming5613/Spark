@@ -1,6 +1,8 @@
 #pragma once
 
+#include <functional>
 #include <memory>
+#include <string_view>
 #include <vector>
 #include "geometry_gpu.h"
 #include "render_graph/render_graph.h"
@@ -9,7 +11,6 @@
 #include "rhi/sampler.h"
 #include "render_view.h"
 #include "rhi/descriptor_set.h"
-#include "base/hash.h"
 
 namespace spark::scene {
 class Scene;
@@ -27,16 +28,12 @@ struct RenderPassInfo;
 
 namespace spark::render {
 
-class ImGuiLayer;
-class ImGuiPlatform;
 class RenderScene;
 
-struct RenderSystemCreateInfo
-{
-    rhi::Device*   device        = nullptr;
-    rhi::Context*  context       = nullptr;
-    ImGuiPlatform* imguiPlatform = nullptr;
-};
+// Invoked after ForwardLitPass is added to RenderGraph so external modules (e.g. spark_editor)
+// can schedule additional passes on the same RenderGraph. Returns the resource name to present
+// to the backbuffer, or empty to present sceneColor directly.
+using PostSceneGraphBuilder = std::function<std::string_view(RenderGraph& graph, std::string_view sceneColor)>;
 
 // Single-threaded and single-view. The caller owns the frame. The graph records and enqueues rendering.
 class RenderSystem
@@ -48,12 +45,15 @@ public:
     RenderSystem& operator=(const RenderSystem&) = delete;
 
     [[nodiscard]] bool Init(rhi::Device& device);
-    [[nodiscard]] bool Init(const RenderSystemCreateInfo& info);
 
-    [[nodiscard]] bool HasImGui() const { return m_imguiLayer != nullptr; }
+    // Registers or clears an optional post-scene RenderGraph builder hook.
+    // Resets the compiled RenderGraph immediately; caller must ensure no in-flight GPU work
+    // references previously borrowed passes.
+    void SetPostSceneGraphBuilder(PostSceneGraphBuilder builder);
 
-    // Call from PrepareFrame to open the UI frame. No-op when UI is disabled.
-    [[nodiscard]] bool BeginFrame();
+    // Releases the compiled RenderGraph and drops all borrowed external pass references.
+    // Caller must ensure GPU work has finished before calling.
+    void ResetGraph();
 
     // Call before recording backbuffer work. An upload submission failure requires frame-loop exit.
     [[nodiscard]] GeometryGpuHandle CreateGeometry(const GeometryCreateInfo& createInfo);
@@ -73,19 +73,18 @@ private:
     bool InitForwardResources();
     bool BuildMaterials(RenderScene& target, const scene::ResourceStorage& storage);
     friend class ForwardLitPass;
-    bool                PrepareGraph(const rhi::RenderPassInfo& pass);
-    ForwardLitPass      m_forwardLitPass{*this};
-    RenderGraph         m_renderGraph;
-    BackbufferInfo      m_output{};
-    VkFormat            m_depthFormat = VK_FORMAT_UNDEFINED;
-    RenderView          m_view{};
-    rhi::Context*       m_context = nullptr;
-    void                AbandonImGuiFrame();
-    rhi::ImageHandle    UploadImage(const scene::TextureData& texture, bool generateMipmaps);
-    rhi::ImageHandle    m_whiteTexture, m_flatNormalTexture, m_failedImage;
-    rhi::BufferHandle   m_failedMaterialBuffer;
-    rhi::BufferHandle   m_dummyVertexBuffer;
-    const rhi::Sampler* m_defaultSampler = nullptr;
+    bool                  PrepareGraph(const rhi::RenderPassInfo& pass);
+    ForwardLitPass        m_forwardLitPass{*this};
+    RenderGraph           m_renderGraph;
+    PostSceneGraphBuilder m_postSceneBuilder;
+    BackbufferInfo        m_output{};
+    VkFormat              m_depthFormat = VK_FORMAT_UNDEFINED;
+    RenderView            m_view{};
+    rhi::ImageHandle      UploadImage(const scene::TextureData& texture, bool generateMipmaps);
+    rhi::ImageHandle      m_whiteTexture, m_flatNormalTexture, m_failedImage;
+    rhi::BufferHandle     m_failedMaterialBuffer;
+    rhi::BufferHandle     m_dummyVertexBuffer;
+    const rhi::Sampler*   m_defaultSampler = nullptr;
 
     struct FrameResources
     {
@@ -100,13 +99,6 @@ private:
     std::unique_ptr<RenderScene> m_renderScene;
     uint64_t                     m_lastFrameId = 0;
     bool                         m_hasRendered = false;
-
-    std::unique_ptr<ImGuiLayer> m_imguiLayer;
-    ImGuiPlatform*              m_imguiPlatform  = nullptr;
-    Hash                        m_imguiPassHash  = 0;
-    uint64_t                    m_imguiFrameId   = 0;
-    bool                        m_imguiFrameOpen = false;
-    bool                        m_imguiEnabled   = false;
 
     // Retain buffers referenced by queued or submitted commands until caller teardown.
     rhi::BufferHandle              m_failedStaging;

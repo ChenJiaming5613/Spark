@@ -1,11 +1,13 @@
-#include "render/ui/widgets/widget_manager.h"
+#include "editor/widgets/widget_manager.h"
 
 #include <algorithm>
 #include <imgui.h>
+#include <imgui_internal.h>
+#include <string_view>
 
-#include "render/ui/widgets/widget.h"
+#include "editor/widgets/widget.h"
 
-namespace spark::ui {
+namespace spark::editor {
 
 class WidgetManager::ToolbarWidget final : public Widget
 {
@@ -65,13 +67,71 @@ public:
             if(ImGui::BeginMenu("Widgets"))
             {
                 m_manager.DrawVisibilityMenuItems();
+                if(m_manager.m_layoutMode == WidgetLayoutMode::Docked
+                   && (ImGui::GetIO().ConfigFlags & ImGuiConfigFlags_DockingEnable) != 0)
+                {
+                    ImGui::Separator();
+                    if(ImGui::MenuItem("Reset Layout"))
+                        m_manager.RequestResetLayout();
+                }
                 ImGui::EndMenu();
             }
             ImGui::EndMainMenuBar();
         }
+
+        if(m_manager.m_layoutMode == WidgetLayoutMode::Docked && (ImGui::GetIO().ConfigFlags & ImGuiConfigFlags_DockingEnable) != 0)
+        {
+            DrawDockSpace();
+        }
     }
 
 private:
+    void DrawDockSpace()
+    {
+        const ImGuiViewport* viewport    = ImGui::GetMainViewport();
+        const ImGuiID        dockspaceId = ImGui::GetID("SparkEditorDockSpace");
+        const bool needsLayout = m_manager.m_resetLayoutRequested || (ImGui::DockBuilderGetNode(dockspaceId) == nullptr);
+
+        if(needsLayout)
+        {
+            BuildDefaultDockLayout(dockspaceId, viewport->WorkSize);
+            m_manager.m_resetLayoutRequested = false;
+        }
+
+        constexpr ImGuiDockNodeFlags dockFlags = ImGuiDockNodeFlags_PassthruCentralNode;
+        ImGui::DockSpaceOverViewport(dockspaceId, viewport, dockFlags);
+    }
+
+    void BuildDefaultDockLayout(ImGuiID dockspaceId, ImVec2 size)
+    {
+        ImGui::DockBuilderRemoveNode(dockspaceId);
+        ImGui::DockBuilderAddNode(dockspaceId, ImGuiDockNodeFlags_DockSpace | ImGuiDockNodeFlags_PassthruCentralNode);
+        ImGui::DockBuilderSetNodeSize(dockspaceId, size);
+
+        ImGuiID dockMain        = dockspaceId;
+        ImGuiID dockLeft        = ImGui::DockBuilderSplitNode(dockMain, ImGuiDir_Left, 0.20F, nullptr, &dockMain);
+        ImGuiID dockRight       = ImGui::DockBuilderSplitNode(dockMain, ImGuiDir_Right, 0.24F, nullptr, &dockMain);
+        ImGuiID dockBottom      = ImGui::DockBuilderSplitNode(dockMain, ImGuiDir_Down, 0.25F, nullptr, &dockMain);
+        ImGuiID dockRightBottom = ImGui::DockBuilderSplitNode(dockRight, ImGuiDir_Down, 0.50F, nullptr, &dockRight);
+
+        for(Widget* widget : m_manager.m_widgets)
+        {
+            if(!widget || !widget->UsesWindow())
+                continue;
+            const std::string_view title = widget->GetTitle();
+            if(title == "Scene Hierarchy")
+                ImGui::DockBuilderDockWindow(title.data(), dockLeft);
+            else if(title == "Camera Inspector")
+                ImGui::DockBuilderDockWindow(title.data(), dockRight);
+            else if(title == "Light Inspector")
+                ImGui::DockBuilderDockWindow(title.data(), dockRightBottom);
+            else if(title == "Console")
+                ImGui::DockBuilderDockWindow(title.data(), dockBottom);
+        }
+
+        ImGui::DockBuilderFinish(dockspaceId);
+    }
+
     WidgetManager& m_manager;
 };
 
@@ -114,7 +174,7 @@ void WidgetManager::Draw()
     if(m_toolbar)
         m_toolbar->Draw();
 
-    if(m_layoutMode == WidgetLayoutMode::Standalone)
+    if(m_layoutMode == WidgetLayoutMode::Standalone || m_layoutMode == WidgetLayoutMode::Docked)
     {
         for(Widget* widget : m_widgets)
         {
@@ -159,4 +219,4 @@ void WidgetManager::DrawVisibilityCheckboxes()
     }
 }
 
-}  // namespace spark::ui
+}  // namespace spark::editor

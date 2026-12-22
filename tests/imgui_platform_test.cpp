@@ -4,7 +4,7 @@
 #include <imgui.h>
 
 #include "application/application.h"
-#include "render/ui/imgui_layer.h"
+#include "editor/imgui_layer.h"
 #include "rhi/context.h"
 #include "rhi/device.h"
 #include "rhi/image.h"
@@ -18,7 +18,7 @@ class TestApplication final : public application::Application
     bool RenderFrame(double, double) override { return true; }
 };
 
-class FailingPlatform final : public render::ImGuiPlatform
+class FailingPlatform final : public editor::ImGuiPlatform
 {
 public:
     bool Init() override
@@ -36,7 +36,7 @@ public:
     int  shutdowns   = 0;
 };
 
-class DummyPlatform final : public render::ImGuiPlatform
+class DummyPlatform final : public editor::ImGuiPlatform
 {
 public:
     bool Init() override
@@ -60,7 +60,7 @@ public:
 TEST_CASE("ImGui factory rejects an occupied output without replacing it", "[application][imgui]")
 {
     TestApplication                        app;
-    std::unique_ptr<render::ImGuiPlatform> platform = std::make_unique<FailingPlatform>();
+    std::unique_ptr<editor::ImGuiPlatform> platform = std::make_unique<FailingPlatform>();
     const auto*                            original = platform.get();
     CHECK_FALSE(application::CreateImGuiPlatform(app, platform));
     CHECK(platform.get() == original);
@@ -71,7 +71,7 @@ TEST_CASE("ImGui platform failure releases the context before GPU initialization
     rhi::Context       context;
     rhi::Device        device;
     FailingPlatform    platform;
-    render::ImGuiLayer layer;
+    editor::ImGuiLayer layer;
     REQUIRE(ImGui::GetCurrentContext() == nullptr);
     CHECK_FALSE(layer.Init(context, device, platform, rhi::RenderPassInfo{}));
     CHECK(platform.sawContext);
@@ -101,7 +101,7 @@ TEST_CASE("ImGuiLayer automatically captures touches on active interactive windo
     pass.colorAttachmentCount = 1;
 
     DummyPlatform      platform;
-    render::ImGuiLayer layer;
+    editor::ImGuiLayer layer;
     REQUIRE(layer.Init(context, device, platform, pass));
 
     // Expanded panel + NoMouseInputs overlay.
@@ -137,6 +137,22 @@ TEST_CASE("ImGuiLayer automatically captures touches on active interactive windo
     CHECK_FALSE(layer.CaptureTouch(1, {50.F, 85.F}));
     layer.CancelFrame();
 
+    layer.Shutdown();
+
+    // Docking with PassthruCentralNode: central viewport remains interactive while panels capture input.
+    REQUIRE(layer.Init(context, device, platform, pass, {.enableDocking = true}));
+    CHECK(layer.IsDockingEnabled());
+    layer.NewFrame();
+    ImGui::DockSpaceOverViewport(0, ImGui::GetMainViewport(), ImGuiDockNodeFlags_PassthruCentralNode);
+    ImGui::SetNextWindowPos(ImVec2(0.F, 0.F));
+    ImGui::SetNextWindowSize(ImVec2(80.F, 240.F));
+    if(ImGui::Begin("Docked Panel", nullptr, ImGuiWindowFlags_NoResize))
+        ImGui::TextUnformatted("Sidebar");
+    ImGui::End();
+    CHECK(layer.CaptureMouseAt({40.F, 120.F}));
+    CHECK_FALSE(layer.CaptureTouch(1, {200.F, 120.F}));
+    CHECK_FALSE(layer.CaptureMouseAt({200.F, 120.F}));
+    layer.CancelFrame();
     layer.Shutdown();
     device.WaitIdle();
 }

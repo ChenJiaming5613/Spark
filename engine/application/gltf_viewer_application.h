@@ -6,9 +6,11 @@
 #include "camera/fly_camera_controller.h"
 #include "camera/fly_camera_controller_input.h"
 #include "camera/perspective_camera.h"
+#include "editor/imgui_layer.h"
+#include "editor/imgui_platform.h"
+#include "editor/widgets/virtual_joystick_widget.h"
+#include "editor/widgets/widget_manager.h"
 #include "render/render_system.h"
-#include "render/ui/widgets/virtual_joystick_widget.h"
-#include "render/ui/widgets/widget_manager.h"
 #include "scene/scene_system.h"
 
 namespace spark::application {
@@ -37,7 +39,8 @@ protected:
     render::RenderSystem&        GetRenderSystem() { return m_renderSystem; }
     camera::PerspectiveCamera&   GetCamera() { return m_camera; }
     camera::FlyCameraController& GetCameraController() { return m_controller; }
-    ui::WidgetManager&           GetWidgetManager() { return m_widgetManager; }
+    editor::WidgetManager&       GetWidgetManager() { return m_widgetManager; }
+    [[nodiscard]] bool           HasImGui() const { return m_imguiLayer.IsInitialized(); }
 
     void SetCameraControllerEnabled(bool enabled) { m_enableController = enabled; }
 
@@ -48,15 +51,17 @@ protected:
 private:
     bool InitViewer();
 
-    // RenderSystem borrows both the scene and platform. Destroy it first.
+    // RenderSystem borrows Scene and ImGuiPass; ImGuiLayer borrows ImGuiPlatform.
+    // Destroy in reverse order: m_renderSystem -> m_imguiLayer -> m_imguiPlatform -> m_sceneSystem.
     scene::SceneSystem                     m_sceneSystem;
-    std::unique_ptr<render::ImGuiPlatform> m_imguiPlatform;
+    std::unique_ptr<editor::ImGuiPlatform> m_imguiPlatform;
+    editor::ImGuiLayer                     m_imguiLayer;
     render::RenderSystem                   m_renderSystem;
     camera::PerspectiveCamera              m_camera;
     camera::FlyCameraController            m_controller;
     camera::FlyCameraControllerInput       m_cameraInput{GetEventManager()};
-    ui::VirtualJoystickWidget              m_virtualJoystickWidget{&m_cameraInput.GetVirtualJoystick()};
-    ui::WidgetManager                      m_widgetManager;
+    editor::VirtualJoystickWidget          m_virtualJoystickWidget{&m_cameraInput.GetVirtualJoystick()};
+    editor::WidgetManager                  m_widgetManager;
     bool                                   m_initializing     = false;
     bool                                   m_enableController = true;
 };

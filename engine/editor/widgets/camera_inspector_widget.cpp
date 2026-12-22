@@ -1,4 +1,4 @@
-#include "render/ui/widgets/camera_inspector_widget.h"
+#include "editor/widgets/camera_inspector_widget.h"
 
 #include <cmath>
 #include <imgui.h>
@@ -6,29 +6,10 @@
 
 #include "camera/fly_camera_controller.h"
 #include "camera/perspective_camera.h"
+#include "editor/widgets/rotation_utils.h"
 #include "math/math.h"
 
-namespace spark::ui {
-namespace {
-
-void ExtractYawPitchDegrees(const math::quat& rotation, float& yawDeg, float& pitchDeg)
-{
-    const math::quat orientation = math::normalize(rotation);
-    const math::vec3 forward     = orientation * math::vec3{0.F, 0.F, -1.F};
-    const math::vec3 right       = orientation * math::vec3{1.F, 0.F, 0.F};
-    yawDeg                       = math::degrees(std::atan2(-right.z, right.x));
-    pitchDeg                     = math::degrees(std::asin(math::clamp(forward.y, -1.F, 1.F)));
-}
-
-math::quat BuildYawPitchRotation(float yawDeg, float pitchDeg)
-{
-    const float      clampedPitch = math::clamp(pitchDeg, -89.F, 89.F);
-    const math::quat yawRot       = math::angleAxis(math::radians(yawDeg), math::vec3{0.F, 1.F, 0.F});
-    const math::quat pitchRot     = math::angleAxis(math::radians(clampedPitch), math::vec3{1.F, 0.F, 0.F});
-    return math::normalize(yawRot * pitchRot);
-}
-
-}  // namespace
+namespace spark::editor {
 
 CameraInspectorWidget::CameraInspectorWidget(camera::PerspectiveCamera* camera, camera::FlyCameraController* controller, std::string title)
     : Widget(std::move(title))
@@ -60,12 +41,12 @@ void CameraInspectorWidget::DrawContent()
 
         float yawDeg   = 0.F;
         float pitchDeg = 0.F;
-        ExtractYawPitchDegrees(m_camera->GetRotation(), yawDeg, pitchDeg);
+        detail::ExtractYawPitchDegrees(m_camera->GetRotation(), yawDeg, pitchDeg);
         bool orientationChanged = false;
         orientationChanged |= ImGui::DragFloat("Yaw (deg)", &yawDeg, 0.5F, -180.F, 180.F, "%.1f");
         orientationChanged |= ImGui::DragFloat("Pitch (deg)", &pitchDeg, 0.5F, -89.F, 89.F, "%.1f");
         if(orientationChanged)
-            m_camera->SetRotation(BuildYawPitchRotation(yawDeg, pitchDeg));
+            m_camera->SetRotation(detail::BuildYawPitchRotation(yawDeg, pitchDeg));
     }
 
     if(ImGui::CollapsingHeader("Projection", ImGuiTreeNodeFlags_DefaultOpen))
@@ -99,4 +80,4 @@ void CameraInspectorWidget::DrawContent()
     }
 }
 
-}  // namespace spark::ui
+}  // namespace spark::editor

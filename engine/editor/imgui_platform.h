@@ -4,7 +4,7 @@ namespace spark::input {
 class InputFilter;
 }
 
-namespace spark::render {
+namespace spark::editor {
 
 // Platform bridge borrowed by ImGuiLayer. The owner keeps this object alive
 // and at a stable address for the whole UI lifetime; no copy or move.
@@ -25,10 +25,10 @@ public:
     virtual void AttachInput(const input::InputFilter& filter) = 0;
     virtual void DetachInput()                                 = 0;
 
-    virtual void               Shutdown()        = 0;
+    virtual void Shutdown() = 0;
 
 protected:
     ImGuiPlatform() = default;
 };
 
-}  // namespace spark::render
+}  // namespace spark::editor

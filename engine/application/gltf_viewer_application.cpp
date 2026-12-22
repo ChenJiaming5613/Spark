@@ -30,14 +30,27 @@ bool GltfViewerApplication::InitViewer()
     auto& device = GetWSI().GetDevice();
     if(!CreateImGuiPlatform(*this, m_imguiPlatform))
         return false;
-    if(!m_renderSystem.Init({.device = &device, .context = &GetWSI().GetContext(), .imguiPlatform = m_imguiPlatform.get()}))
+    if(!m_renderSystem.Init(device))
         return false;
+    if(m_imguiPlatform)
+    {
+        const auto initialPass = device.GetBackbufferRenderPassInfo(rhi::BackbufferRenderPassType::ColorDepth);
+        if(!initialPass.depthStencilAttachment || initialPass.colorAttachmentCount == 0 || !initialPass.colorAttachments[0])
+            return false;
+        const editor::ImGuiLayerConfig uiConfig{.enableDocking = !PrefersTouchInput()};
+        if(!m_imguiLayer.Init(GetWSI().GetContext(), device, *m_imguiPlatform, initialPass, uiConfig))
+            return false;
+        m_renderSystem.SetPostSceneGraphBuilder([this](render::RenderGraph& graph, std::string_view) -> std::string_view {
+            graph.AddPass("ImGui", m_imguiLayer.GetPass());
+            return "FinalColor";
+        });
+    }
 
     auto* scene = m_sceneSystem.CreateScene();
     if(scene == nullptr)
         return false;
     m_cameraInput.SetUsesTouch(PrefersTouchInput());
-    m_widgetManager.SetLayoutMode(PrefersTouchInput() ? ui::WidgetLayoutMode::Tabbed : ui::WidgetLayoutMode::Standalone);
+    m_widgetManager.SetLayoutMode(PrefersTouchInput() ? editor::WidgetLayoutMode::Tabbed : editor::WidgetLayoutMode::Docked);
     m_widgetManager.Register(m_virtualJoystickWidget);
     m_initializing   = true;
     const bool ready = OnInit();
@@ -73,11 +86,19 @@ bool GltfViewerApplication::PrepareFrame()
 {
     if((m_sceneSystem.GetActiveScene() == nullptr) && !InitViewer())
         return false;
-    if(!m_renderSystem.BeginFrame())
-        return false;
     m_virtualJoystickWidget.SetVisible(m_enableController && m_cameraInput.UsesTouch());
-    if(m_renderSystem.HasImGui())
+    if(m_imguiLayer.IsInitialized())
     {
+        auto&      device   = GetWSI().GetDevice();
+        const auto passInfo = device.GetBackbufferRenderPassInfo(rhi::BackbufferRenderPassType::ColorDepth);
+        if(!passInfo.depthStencilAttachment)
+            return false;
+        if(!m_imguiLayer.EnsureRenderPass(GetWSI().GetContext(), device, passInfo, [&] {
+               device.WaitIdle();
+               m_renderSystem.ResetGraph();
+           }))
+            return false;
+        m_imguiLayer.NewFrame();
         m_widgetManager.Draw();
         OnUI();
     }
@@ -97,13 +118,19 @@ bool GltfViewerApplication::RenderFrame(double deltaTime, double elapsedTime)
     auto&      device = GetWSI().GetDevice();
     const auto extent = device.GetBackbufferImageView().GetImage().GetExtent();
     if(extent.width == 0U || extent.height == 0U)
+    {
+        m_imguiLayer.CancelFrame();
         return false;
+    }
     const float              aspect = static_cast<float>(extent.width) / static_cast<float>(extent.height);
     const render::RenderView view{
         .viewProjection = m_camera.GetProjectionMatrix(aspect) * m_camera.GetViewMatrix(),
         .cameraPosition = m_camera.GetPosition(),
     };
-    return OnRender(view);
+    const bool rendered = OnRender(view);
+    if(m_imguiLayer.IsFrameOpen())
+        m_imguiLayer.CancelFrame();
+    return rendered;
 }
 
 bool GltfViewerApplication::OnRender(const render::RenderView& view)
@@ -113,6 +140,8 @@ bool GltfViewerApplication::OnRender(const render::RenderView& view)
 
 bool GltfViewerApplication::RenderScene(const render::RenderView& view)
 {
+    if(m_imguiLayer.IsFrameOpen())
+        m_imguiLayer.EndFrame();
     return m_renderSystem.Render(view);
 }
 
@@ -124,6 +153,8 @@ void GltfViewerApplication::FinishRun()
         OnShutdown();
     }
     m_widgetManager.Clear();
+    m_renderSystem.SetPostSceneGraphBuilder(nullptr);
+    m_imguiLayer.Shutdown();
 }
 
 }  // namespace spark::application

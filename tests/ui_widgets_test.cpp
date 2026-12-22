@@ -5,17 +5,17 @@
 #include "camera/fly_camera_controller.h"
 #include "camera/perspective_camera.h"
 #include "input/virtual_joystick.h"
-#include "render/ui/widgets/camera_inspector_widget.h"
-#include "render/ui/widgets/console_widget.h"
-#include "render/ui/widgets/light_inspector_widget.h"
-#include "render/ui/widgets/scene_hierarchy_widget.h"
-#include "render/ui/widgets/virtual_joystick_widget.h"
-#include "render/ui/widgets/widget.h"
-#include "render/ui/widgets/widget_manager.h"
+#include "editor/widgets/camera_inspector_widget.h"
+#include "editor/widgets/console_widget.h"
+#include "editor/widgets/light_inspector_widget.h"
+#include "editor/widgets/scene_hierarchy_widget.h"
+#include "editor/widgets/virtual_joystick_widget.h"
+#include "editor/widgets/widget.h"
+#include "editor/widgets/widget_manager.h"
 #include "scene/scene.h"
 
 using namespace spark;
-using namespace spark::ui;
+using namespace spark::editor;
 
 namespace {
 
@@ -227,4 +227,44 @@ TEST_CASE("VirtualJoystickWidget renders as a windowless overlay", "[ui][widgets
         widget.Draw();
         CHECK(ImGui::GetBackgroundDrawList()->VtxBuffer.Size > 0);
     });
+}
+
+TEST_CASE("WidgetManager builds passthrough DockSpace layout and supports Reset Layout", "[ui][widgets][docking]")
+{
+    HeadlessImGuiContext imgui;
+    ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_DockingEnable;
+    ImGui::GetIO().IniFilename = nullptr;
+
+    WidgetManager          manager;
+    CountingWidget         hierarchy("Scene Hierarchy", true);
+    CountingWidget         camera("Camera Inspector", true);
+    CountingWidget         light("Light Inspector", true);
+    CountingWidget         console("Console", true);
+    input::VirtualJoystick joystick;
+    joystick.Update(nullptr, {1280.F, 720.F});
+    VirtualJoystickWidget overlay(&joystick);
+
+    manager.SetLayoutMode(WidgetLayoutMode::Docked);
+    CHECK(manager.GetLayoutMode() == WidgetLayoutMode::Docked);
+    manager.Register(hierarchy);
+    manager.Register(camera);
+    manager.Register(light);
+    manager.Register(console);
+    manager.Register(overlay);
+
+    imgui.RunFrame([&] {
+        manager.Draw();
+        CHECK(ImGui::GetBackgroundDrawList()->VtxBuffer.Size > 0);
+    });
+    CHECK(hierarchy.drawCount == 1);
+    CHECK(camera.drawCount == 1);
+    CHECK(light.drawCount == 1);
+    CHECK(console.drawCount == 1);
+
+    manager.RequestResetLayout();
+    imgui.RunFrame([&] { manager.Draw(); });
+    CHECK(hierarchy.drawCount == 2);
+    CHECK(camera.drawCount == 2);
+    CHECK(light.drawCount == 2);
+    CHECK(console.drawCount == 2);
 }

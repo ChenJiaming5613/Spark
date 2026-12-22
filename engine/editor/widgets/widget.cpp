@@ -1,8 +1,8 @@
-#include "render/ui/widgets/widget.h"
+#include "editor/widgets/widget.h"
 
 #include <utility>
 
-namespace spark::ui {
+namespace spark::editor {
 
 Widget::Widget(std::string title, bool visible)
     : m_title(title.empty() ? "Widget" : std::move(title))
@@ -42,4 +42,4 @@ void Widget::Draw()
     ImGui::End();
 }
 
-}  // namespace spark::ui
+}  // namespace spark::editor

@@ -6,7 +6,7 @@
 
 #include "math/math.h"
 
-namespace spark::ui {
+namespace spark::editor {
 
 struct WidgetWindowConfig
 {
@@ -16,8 +16,8 @@ struct WidgetWindowConfig
     bool             closable = true;
 };
 
-// Base class for reusable engine ImGui panels/widgets.
-// Subclasses implement DrawContent() once; callers choose standalone window mode via Draw()
+// Base class for reusable editor ImGui panels/widgets.
+// Subclasses implement DrawContent() once; callers choose standalone/docked window mode via Draw()
 // or embedded mode via DrawContent() inside a TabBar, Child, or custom container.
 class Widget
 {
@@ -38,7 +38,7 @@ public:
     void SetWindowConfig(const WidgetWindowConfig& config) { m_windowConfig = config; }
     [[nodiscard]] const WidgetWindowConfig& GetWindowConfig() const { return m_windowConfig; }
 
-    // Standalone window mode: handles visibility, window config, and ImGui::Begin/End.
+    // Window mode: handles visibility, window config, and ImGui::Begin/End.
     void Draw();
 
     // Embedded mode: draws only the widget's inner controls without ImGui::Begin/End.
@@ -56,4 +56,4 @@ private:
     WidgetWindowConfig m_windowConfig{};
 };
 
-}  // namespace spark::ui
+}  // namespace spark::editor

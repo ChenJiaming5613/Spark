@@ -1,39 +1,19 @@
-#include "render/ui/widgets/light_inspector_widget.h"
+#include "editor/widgets/light_inspector_widget.h"
 
 #include <algorithm>
-#include <cmath>
 #include <cstdint>
 #include <imgui.h>
 #include <string>
 #include <utility>
 #include <vector>
 
+#include "editor/widgets/rotation_utils.h"
 #include "math/math.h"
 #include "render/render_scene.h"
 #include "scene/scene.h"
 #include "scene/scene_components.h"
 
-namespace spark::ui {
-namespace {
-
-void ExtractYawPitchDegrees(const math::quat& rotation, float& yawDeg, float& pitchDeg)
-{
-    const math::quat orientation = math::normalize(rotation);
-    const math::vec3 forward     = orientation * math::vec3{0.F, 0.F, -1.F};
-    const math::vec3 right       = orientation * math::vec3{1.F, 0.F, 0.F};
-    yawDeg                       = math::degrees(std::atan2(-right.z, right.x));
-    pitchDeg                     = math::degrees(std::asin(math::clamp(forward.y, -1.F, 1.F)));
-}
-
-math::quat BuildYawPitchRotation(float yawDeg, float pitchDeg)
-{
-    const float      clampedPitch = math::clamp(pitchDeg, -89.F, 89.F);
-    const math::quat yawRot       = math::angleAxis(math::radians(yawDeg), math::vec3{0.F, 1.F, 0.F});
-    const math::quat pitchRot     = math::angleAxis(math::radians(clampedPitch), math::vec3{1.F, 0.F, 0.F});
-    return math::normalize(yawRot * pitchRot);
-}
-
-}  // namespace
+namespace spark::editor {
 
 LightInspectorWidget::LightInspectorWidget(scene::Scene* scene, std::string title)
     : Widget(std::move(title))
@@ -111,12 +91,12 @@ void LightInspectorWidget::DrawContent()
 
             float yawDeg   = 0.F;
             float pitchDeg = 0.F;
-            ExtractYawPitchDegrees(transform.rotation, yawDeg, pitchDeg);
+            detail::ExtractYawPitchDegrees(transform.rotation, yawDeg, pitchDeg);
             bool dirChanged = false;
             dirChanged |= ImGui::DragFloat("Yaw (deg)", &yawDeg, 0.5F, -180.F, 180.F, "%.1f");
             dirChanged |= ImGui::DragFloat("Pitch (deg)", &pitchDeg, 0.5F, -89.F, 89.F, "%.1f");
             if(dirChanged)
-                transform.rotation = BuildYawPitchRotation(yawDeg, pitchDeg);
+                transform.rotation = detail::BuildYawPitchRotation(yawDeg, pitchDeg);
 
             const math::vec3 dir = math::normalize(transform.rotation * math::vec3{0.F, 0.F, -1.F});
             ImGui::TextDisabled("Direction: (%.2f, %.2f, %.2f)", dir.x, dir.y, dir.z);
@@ -132,4 +112,4 @@ void LightInspectorWidget::DrawContent()
         (void)m_scene->DestroyEntity(pendingDelete);
 }
 
-}  // namespace spark::ui
+}  // namespace spark::editor

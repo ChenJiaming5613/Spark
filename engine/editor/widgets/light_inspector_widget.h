@@ -2,13 +2,13 @@
 
 #include <string>
 
-#include "render/ui/widgets/widget.h"
+#include "editor/widgets/widget.h"
 
 namespace spark::scene {
 class Scene;
 }
 
-namespace spark::ui {
+namespace spark::editor {
 
 // Inspects, edits, adds, and removes DirectionalLightComponent entities in a Scene.
 // Borrows Scene*; callers must outlive or clear the bound scene before destruction.
@@ -26,4 +26,4 @@ private:
     scene::Scene* m_scene = nullptr;
 };
 
-}  // namespace spark::ui
+}  // namespace spark::editor
