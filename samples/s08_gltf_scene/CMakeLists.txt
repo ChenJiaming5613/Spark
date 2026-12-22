@@ -1,2 +1,2 @@
 add_spark_gltf_viewer(spark_s08_gltf_scene main.cpp)
-add_spark_assets(spark_s08_gltf_scene Models/Bistro)
+add_spark_assets(spark_s08_gltf_scene RTXPT-Assets/Models/Bistro)

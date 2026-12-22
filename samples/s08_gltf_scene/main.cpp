@@ -36,7 +36,7 @@ protected:
         widgets.Register(m_lightInspector);
         widgets.Register(m_console);
 
-        return LoadGltf("Models/Bistro/bistro.gltf").is_valid();
+        return LoadGltf("RTXPT-Assets/Models/Bistro/bistro.gltf").is_valid();
     }
 
     void OnShutdown() override
