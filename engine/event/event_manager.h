@@ -67,9 +67,9 @@ private:
 
     struct DispatchScope
     {
-        explicit DispatchScope(EventManager& manager);
+        explicit DispatchScope(EventManager* manager);
         ~DispatchScope();
-        EventManager& manager;
+        EventManager* manager;
     };
 
     EventSubscription SubscribeInternal(EventType type, Callback callback);

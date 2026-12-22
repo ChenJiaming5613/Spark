@@ -43,7 +43,7 @@ EventSubscription& EventSubscription::operator=(EventSubscription&& other) noexc
 
 void EventSubscription::Unsubscribe()
 {
-    if(m_eventManager)
+    if(m_eventManager != nullptr)
     {
         m_eventManager->Unsubscribe(m_eventType, m_subscriptionId);
         m_eventManager   = nullptr;
@@ -57,17 +57,17 @@ bool EventSubscription::IsSubscribed() const
     return m_eventManager != nullptr;
 }
 
-EventManager::DispatchScope::DispatchScope(EventManager& manager)
+EventManager::DispatchScope::DispatchScope(EventManager* manager)
     : manager(manager)
 {
-    ++manager.m_dispatchDepth;
+    ++manager->m_dispatchDepth;
 }
 
 EventManager::DispatchScope::~DispatchScope()
 {
-    if(--manager.m_dispatchDepth == 0)
+    if(--manager->m_dispatchDepth == 0)
     {
-        manager.FlushAndCompact();
+        manager->FlushAndCompact();
     }
 }
 
@@ -75,9 +75,9 @@ EventSubscription EventManager::SubscribeInternal(EventType type, Callback callb
 {
     auto&      bucket = m_eventBuckets[type];
     const auto id     = m_nextId++;
-    if(m_dispatchDepth)
+    if(m_dispatchDepth > 0)
         MarkDirty(type, bucket);
-    auto& slots = m_dispatchDepth ? bucket.pending : bucket.handlers;
+    auto& slots = m_dispatchDepth > 0 ? bucket.pending : bucket.handlers;
     slots.push_back({id, std::move(callback)});
     return EventSubscription(this, type, id);
 }
@@ -89,7 +89,7 @@ void EventManager::Dispatch(const IEvent& event)
         return;
 
     // References to buckets survive rehash during a nested subscription.
-    DispatchScope scope(*this);
+    DispatchScope scope(this);
     for(auto& slot : it->second.handlers)
         if(slot.active)
             slot.callback(event);
@@ -108,7 +108,7 @@ void EventManager::Unsubscribe(EventType type, uint64_t id)
             continue;
         slot->active = false;
         MarkDirty(type, bucket);
-        if(!m_dispatchDepth)
+        if(m_dispatchDepth == 0)
             FlushAndCompact();
         return;
     }
@@ -153,9 +153,9 @@ void EventManager::DispatchQueued()
     m_draining = true;
     struct DrainScope
     {
-        bool& draining;
-        ~DrainScope() { draining = false; }
-    } scope{m_draining};
+        bool* draining;
+        ~DrainScope() { *draining = false; }
+    } scope{&m_draining};
     std::vector<std::unique_ptr<IEvent>> batch;
     batch.swap(m_queue);
     for(const auto& event : batch)
