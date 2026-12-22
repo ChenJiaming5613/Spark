@@ -7,6 +7,8 @@
 #include "camera/fly_camera_controller_input.h"
 #include "camera/perspective_camera.h"
 #include "render/render_system.h"
+#include "render/ui/widgets/virtual_joystick_widget.h"
+#include "render/ui/widgets/widget_manager.h"
 #include "scene/scene_system.h"
 
 namespace spark::application {
@@ -35,6 +37,7 @@ protected:
     render::RenderSystem&        GetRenderSystem() { return m_renderSystem; }
     camera::PerspectiveCamera&   GetCamera() { return m_camera; }
     camera::FlyCameraController& GetCameraController() { return m_controller; }
+    ui::WidgetManager&           GetWidgetManager() { return m_widgetManager; }
 
     void SetCameraControllerEnabled(bool enabled) { m_enableController = enabled; }
 
@@ -52,6 +55,8 @@ private:
     camera::PerspectiveCamera              m_camera;
     camera::FlyCameraController            m_controller;
     camera::FlyCameraControllerInput       m_cameraInput{GetEventManager()};
+    ui::VirtualJoystickWidget              m_virtualJoystickWidget{&m_cameraInput.GetVirtualJoystick()};
+    ui::WidgetManager                      m_widgetManager;
     bool                                   m_initializing     = false;
     bool                                   m_enableController = true;
 };

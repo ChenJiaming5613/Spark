@@ -1,6 +1,8 @@
 #pragma once
 
 #include <flecs.h>
+#include <string>
+#include <string_view>
 
 #include "resource_storage.h"
 #include "scene_components.h"
@@ -23,7 +25,10 @@ public:
     [[nodiscard]] flecs::entity CloneEntity(flecs::entity source, bool recursive = true);
     [[nodiscard]] bool          DestroyEntity(flecs::entity entity);
     [[nodiscard]] bool          SetParent(flecs::entity entity, flecs::entity parent);
-    void                        UpdateTransforms();
+    // Assigns a sibling-unique name under entity's parent, appending _<n> on collision.
+    // Pass an empty view to clear the entity name.
+    [[nodiscard]] bool SetEntityName(flecs::entity entity, std::string_view name);
+    void               UpdateTransforms();
 
     [[nodiscard]] flecs::world&          GetWorld() { return m_world; }
     [[nodiscard]] const flecs::world&    GetWorld() const { return m_world; }
@@ -32,8 +37,9 @@ public:
     void                                 ReleaseCpuData();
 
 private:
-    bool          IsNode(flecs::entity e) const;
-    bool          ValidPath(flecs::entity parent, flecs::entity_t excluded = 0) const;
+    bool IsNode(flecs::entity e) const;
+    bool ValidPath(flecs::entity parent, flecs::entity_t excluded = 0) const;
+    std::string MakeUniqueChildName(flecs::entity parent, std::string_view desiredName, flecs::entity_t excluded = 0) const;
     void          Attach(flecs::entity node, flecs::entity parent);
     flecs::entity Append(flecs::entity parent, const TransformComponent& local);
 

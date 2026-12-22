@@ -24,6 +24,8 @@ struct alignas(16) MaterialGpu
     float      normalScale;
     float      occlusionStrength;
     uint32_t   flags;
+    float      alphaCutoff;
+    uint32_t   padding[3]{};
 };
 
 struct alignas(16) ViewUniform
@@ -41,8 +43,8 @@ struct alignas(16) DirectionalLightGpu
     math::vec4 radiance;
 };
 
-static_assert(sizeof(MaterialGpu) == 48 && offsetof(MaterialGpu, emissiveFactor) == 16
-              && offsetof(MaterialGpu, metallicFactor) == 28 && offsetof(MaterialGpu, flags) == 44);
+static_assert(sizeof(MaterialGpu) == 64 && offsetof(MaterialGpu, emissiveFactor) == 16 && offsetof(MaterialGpu, metallicFactor) == 28
+              && offsetof(MaterialGpu, flags) == 44 && offsetof(MaterialGpu, alphaCutoff) == 48);
 static_assert(sizeof(ViewUniform) == 96 && offsetof(ViewUniform, cameraPosition) == 64
               && offsetof(ViewUniform, directionalLightCount) == 80 && offsetof(ViewUniform, exposure) == 84);
 static_assert(sizeof(DirectionalLightGpu) == 32 && offsetof(DirectionalLightGpu, radiance) == 16);

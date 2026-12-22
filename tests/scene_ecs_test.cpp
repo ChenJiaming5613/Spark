@@ -230,3 +230,48 @@ TEST_CASE("Cloning a light preserves its parameters and creates an independent c
     });
     CHECK(children == 1);
 }
+
+TEST_CASE("Scene enforces sibling-unique entity names with automatic numbering", "[scene]")
+{
+    Scene scene;
+    auto  parentA = scene.CreateEntity();
+    auto  parentB = scene.CreateEntity();
+    REQUIRE(scene.SetEntityName(parentA, "Group"));
+    REQUIRE(scene.SetEntityName(parentB, "Group"));
+    CHECK(std::string(parentA.name()) == "Group");
+    CHECK(std::string(parentB.name()) == "Group_1");
+
+    // Different parents may share identical child names, including names containing dots.
+    auto a1 = scene.CreateEntity(parentA);
+    auto a2 = scene.CreateEntity(parentA);
+    auto a3 = scene.CreateEntity(parentA);
+    auto b1 = scene.CreateEntity(parentB);
+    REQUIRE(scene.SetEntityName(a1, "Mesh.001"));
+    REQUIRE(scene.SetEntityName(a2, "Mesh.001"));
+    REQUIRE(scene.SetEntityName(a3, "Mesh.001"));
+    REQUIRE(scene.SetEntityName(b1, "Mesh.001"));
+    CHECK(std::string(a1.name()) == "Mesh.001");
+    CHECK(std::string(a2.name()) == "Mesh.001_1");
+    CHECK(std::string(a3.name()) == "Mesh.001_2");
+    CHECK(std::string(b1.name()) == "Mesh.001");
+
+    // Reparenting a named entity under a parent that already has the same name auto-numbers it.
+    REQUIRE(scene.SetParent(b1, parentA));
+    CHECK(std::string(b1.name()) == "Mesh.001_3");
+
+    // Cloning auto-numbers the cloned root under Scene root while preserving unique child names.
+    auto cloned = scene.CloneEntity(parentA);
+    REQUIRE(cloned);
+    CHECK(std::string(cloned.name()) == "Group_2");
+    uint32_t matchedChild = 0;
+    cloned.children([&](flecs::entity child) {
+        if(std::string(child.name()) == "Mesh.001")
+            ++matchedChild;
+    });
+    CHECK(matchedChild == 1U);
+
+    // Clearing name removes it; root cannot be renamed.
+    REQUIRE(scene.SetEntityName(a1, ""));
+    CHECK(a1.name().size() == 0);
+    CHECK_FALSE(scene.SetEntityName(scene.GetRootEntity(), "Root"));
+}

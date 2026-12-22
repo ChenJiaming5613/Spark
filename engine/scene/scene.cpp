@@ -1,8 +1,8 @@
 #include "scene.h"
-#include <optional>
-#include "scene_components.h"
-
 #include <cassert>
+#include <optional>
+#include <unordered_set>
+#include "scene_components.h"
 
 namespace spark::scene {
 
@@ -62,12 +62,70 @@ flecs::entity Scene::CreateEntity(flecs::entity parent)
     return Append(parent, {});
 }
 
+std::string Scene::MakeUniqueChildName(flecs::entity parent, std::string_view desiredName, flecs::entity_t excluded) const
+{
+    std::unordered_set<std::string> existing;
+    parent.children([&](flecs::entity child) {
+        if(child.id() == excluded)
+            return;
+        const auto childName = child.name();
+        if(childName.size() > 0)
+            existing.emplace(childName.c_str(), childName.size());
+    });
+
+    std::string candidate(desiredName);
+    if(!existing.contains(candidate))
+        return candidate;
+
+    for(uint64_t suffix = 1;; ++suffix)
+    {
+        candidate.assign(desiredName);
+        candidate.push_back('_');
+        candidate.append(std::to_string(suffix));
+        if(!existing.contains(candidate))
+            return candidate;
+    }
+}
+
+bool Scene::SetEntityName(flecs::entity entity, std::string_view name)
+{
+    if(!IsNode(entity) || entity == m_rootEntity)
+        return false;
+    if(name.empty())
+    {
+        entity.set_name(nullptr);
+        return true;
+    }
+    const auto parent = entity.parent();
+    if(!ValidPath(parent))
+        return false;
+    const std::string uniqueName = MakeUniqueChildName(parent, name, entity.id());
+    entity.set_name(uniqueName.c_str());
+    return true;
+}
+
 bool Scene::SetParent(flecs::entity node, flecs::entity parent)
 {
     if(!IsNode(node) || node == m_rootEntity || !ValidPath(parent, node.id()))
         return false;
     if(node.parent() != parent)
-        Attach(node, parent);
+    {
+        const auto        existingName = node.name();
+        const std::string desiredName(existingName.c_str(), existingName.size());
+        if(!desiredName.empty())
+        {
+            const std::string uniqueName = MakeUniqueChildName(parent, desiredName, node.id());
+            if(uniqueName != desiredName)
+                node.set_name(nullptr);
+            Attach(node, parent);
+            if(uniqueName != desiredName)
+                node.set_name(uniqueName.c_str());
+        }
+        else
+        {
+            Attach(node, parent);
+        }
+    }
     return true;
 }
 
@@ -88,6 +146,7 @@ flecs::entity Scene::CloneEntity(flecs::entity source, bool recursive)
     {
         flecs::entity                            original;
         size_t                                   parent;
+        std::string                              name;
         TransformComponent                       local;
         StaticMeshComponent                      mesh;
         bool                                     hasMesh;
@@ -99,8 +158,9 @@ flecs::entity Scene::CloneEntity(flecs::entity source, bool recursive)
             return false;
         auto*       mesh  = e.try_get<StaticMeshComponent>();
         const auto* light = e.try_get<DirectionalLightComponent>();
-        snapshot.push_back({e, parent, e.get<TransformComponent>(), mesh ? *mesh : StaticMeshComponent{},
-                            mesh != nullptr, light ? std::optional{*light} : std::nullopt});
+        const auto  name  = e.name();
+        snapshot.push_back({e, parent, std::string(name.c_str(), name.size()), e.get<TransformComponent>(),
+                            mesh ? *mesh : StaticMeshComponent{}, mesh != nullptr, light ? std::optional{*light} : std::nullopt});
         return true;
     };
     if(!collect(source, 0))
@@ -131,6 +191,8 @@ flecs::entity Scene::CloneEntity(flecs::entity source, bool recursive)
             e.set(item.mesh);
         if(item.light)
             e.set(*item.light);
+        if(!item.name.empty())
+            (void)SetEntityName(e, item.name);
         copies.push_back(e);
     }
     return copies.front();

@@ -7,6 +7,8 @@ struct MaterialGpu
     float normalScale;
     float occlusionStrength;
     uint flags;
+    float alphaCutoff;
+    uint3 padding;
 };
 
 [[vk::binding(2, 0)]] StructuredBuffer<MaterialGpu> currentMaterial;
@@ -43,6 +45,12 @@ SurfaceData EvaluateMaterial(SurfaceInput input)
     // glTF Metallic-Roughness Material. RGB decoded by the sRGB image format.
     // https://github.com/KhronosGroup/glTF/blob/5fee79829eb718a9a62c5913de82ef0b02f81f05/specification/2.0/Specification.adoc#L2665-L2779
     s.baseColor = baseColorTex.Sample(input.uv) * m.baseColorFactor * input.color;
+
+    // glTF Alpha Coverage (MASK mode).
+    // https://github.com/KhronosGroup/glTF/blob/5fee79829eb718a9a62c5913de82ef0b02f81f05/specification/2.0/Specification.adoc#L2899-L2936
+    if ((m.flags & 2u) != 0 && s.baseColor.a < m.alphaCutoff)
+        discard;
+
     float4 mr = metallicRoughnessTex.Sample(input.uv);
     s.roughness = mr.g * m.roughnessFactor;
     s.metallic = mr.b * m.metallicFactor;

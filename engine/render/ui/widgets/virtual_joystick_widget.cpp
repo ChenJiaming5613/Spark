@@ -1,13 +1,26 @@
-#include "virtual_joystick.h"
+#include "render/ui/widgets/virtual_joystick_widget.h"
 
 #include <algorithm>
 #include <imgui.h>
+#include <utility>
+
 #include "input/virtual_joystick.h"
 
 namespace spark::ui {
-void DrawVirtualJoystick(const input::JoystickState& stick)
+
+VirtualJoystickWidget::VirtualJoystickWidget(const input::VirtualJoystick* joystick, std::string title)
+    : Widget(std::move(title))
+    , m_joystick(joystick)
 {
-    ImDrawList*  draw = ImGui::GetBackgroundDrawList();
+}
+
+void VirtualJoystickWidget::DrawContent()
+{
+    if(!m_joystick)
+        return;
+
+    const auto&  stick = m_joystick->GetState();
+    ImDrawList*  draw  = ImGui::GetBackgroundDrawList();
     const ImVec2 center(stick.center.x, stick.center.y);
     const float  thickness = std::max(2.F, stick.radius * 0.04F);
     if(!stick.active)

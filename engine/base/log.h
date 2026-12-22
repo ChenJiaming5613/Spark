@@ -6,6 +6,8 @@ namespace spark {
 
 void InitializeLog();
 void ShutdownLog();
+void AddLogSink(const spdlog::sink_ptr& sink);
+void RemoveLogSink(const spdlog::sink_ptr& sink);
 
 }  // namespace spark
 

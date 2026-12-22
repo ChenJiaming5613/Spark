@@ -108,3 +108,13 @@ TEST_CASE("Aspect ratio changes only the horizontal projection scale", "[camera]
     CHECK(narrow[1][1] == Approx(wide[1][1]).margin(1e-6F));
     CHECK(narrow[2][2] == Approx(wide[2][2]).margin(1e-6F));
 }
+
+TEST_CASE("PerspectiveCamera exposes its current projection parameters", "[camera]")
+{
+    const PerspectiveCameraDesc desc{.fovY = math::radians(45.F), .near = 0.25F, .far = 250.F};
+    PerspectiveCamera           camera;
+    camera.SetPerspective(desc);
+    CHECK(camera.GetPerspective().fovY == Approx(desc.fovY));
+    CHECK(camera.GetPerspective().near == Approx(desc.near));
+    CHECK(camera.GetPerspective().far == Approx(desc.far));
+}

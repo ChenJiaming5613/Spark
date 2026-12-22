@@ -1,5 +1,8 @@
-#include <imgui.h>
 #include "application/gltf_viewer_application.h"
+#include "render/ui/widgets/camera_inspector_widget.h"
+#include "render/ui/widgets/console_widget.h"
+#include "render/ui/widgets/light_inspector_widget.h"
+#include "render/ui/widgets/scene_hierarchy_widget.h"
 
 namespace {
 
@@ -17,17 +20,43 @@ protected:
     {
         GetCamera().LookAt({1.12F, -1.08F, 2.85F}, {0.14F, -0.10F, 0.F});
         GetCamera().SetPerspective({math::radians(39.F), 0.1F, 100.F});
+
+        m_hierarchy.SetScene(&GetScene());
+        m_cameraInspector.Bind(&GetCamera(), &GetCameraController());
+        m_lightInspector.SetScene(&GetScene());
+
+        m_hierarchy.SetWindowConfig({.defaultSize = {220.F, 260.F}, .defaultPosition = {10.F, 30.F}});
+        m_cameraInspector.SetWindowConfig({.defaultSize = {240.F, 210.F}, .defaultPosition = {390.F, 30.F}});
+        m_lightInspector.SetWindowConfig({.defaultSize = {240.F, 220.F}, .defaultPosition = {390.F, 250.F}});
+        m_console.SetWindowConfig({.defaultSize = {370.F, 170.F}, .defaultPosition = {10.F, 300.F}});
+
+        auto& widgets = GetWidgetManager();
+        widgets.Register(m_hierarchy);
+        widgets.Register(m_cameraInspector);
+        widgets.Register(m_lightInspector);
+        widgets.Register(m_console);
+
         return LoadGltf("Models/Bistro/bistro.gltf").is_valid();
     }
 
-    void OnUI() override
+    void OnShutdown() override
     {
-        if(ImGui::Begin("My Panel"))
-        {
-            ImGui::Text("Hello Sponza");
-        }
-        ImGui::End();
+        auto& widgets = GetWidgetManager();
+        widgets.Unregister(m_console);
+        widgets.Unregister(m_lightInspector);
+        widgets.Unregister(m_cameraInspector);
+        widgets.Unregister(m_hierarchy);
+
+        m_hierarchy.SetScene(nullptr);
+        m_lightInspector.SetScene(nullptr);
+        m_cameraInspector.Bind(nullptr, nullptr);
     }
+
+private:
+    ui::SceneHierarchyWidget  m_hierarchy;
+    ui::CameraInspectorWidget m_cameraInspector;
+    ui::LightInspectorWidget  m_lightInspector;
+    ui::ConsoleWidget         m_console;
 };
 
 int SparkMain(int argc, char** argv)

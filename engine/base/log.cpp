@@ -1,6 +1,8 @@
 #include "log.h"
 
+#include <algorithm>
 #include <memory>
+#include <mutex>
 
 #if defined(SPARK_LOG_ANDROID)
 #include <android/log.h>
@@ -12,6 +14,8 @@
 
 namespace spark {
 namespace {
+
+std::mutex g_logSinkMutex;
 
 #if defined(SPARK_LOG_ANDROID)
 class AndroidLogSink final : public spdlog::sinks::sink
@@ -57,6 +61,7 @@ private:
 
 void InitializeLog()
 {
+    std::scoped_lock lock(g_logSinkMutex);
     spdlog::drop_all();
 
 #if defined(SPARK_LOG_ANDROID)
@@ -74,7 +79,33 @@ void InitializeLog()
 
 void ShutdownLog()
 {
+    std::scoped_lock lock(g_logSinkMutex);
     spdlog::shutdown();
+}
+
+void AddLogSink(const spdlog::sink_ptr& sink)
+{
+    if(!sink)
+        return;
+    std::scoped_lock lock(g_logSinkMutex);
+    auto             logger = spdlog::default_logger();
+    if(!logger)
+        return;
+    auto& sinks = logger->sinks();
+    if(std::find(sinks.begin(), sinks.end(), sink) == sinks.end())
+        sinks.push_back(sink);
+}
+
+void RemoveLogSink(const spdlog::sink_ptr& sink)
+{
+    if(!sink)
+        return;
+    std::scoped_lock lock(g_logSinkMutex);
+    auto             logger = spdlog::default_logger();
+    if(!logger)
+        return;
+    auto& sinks = logger->sinks();
+    sinks.erase(std::remove(sinks.begin(), sinks.end(), sink), sinks.end());
 }
 
 }  // namespace spark

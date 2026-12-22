@@ -121,6 +121,13 @@ enum class TextureWrapMode : uint8_t
     ClampToEdge
 };
 
+enum class AlphaMode : uint8_t
+{
+    Opaque,
+    Mask,
+    Blend
+};
+
 struct SamplerData
 {
     std::string       name;
@@ -156,6 +163,9 @@ struct MaterialData
     SamplerID normalSampler;
     SamplerID occlusionSampler;
     SamplerID emissiveSampler;
+
+    AlphaMode alphaMode   = AlphaMode::Opaque;
+    float     alphaCutoff = 0.5F;
 
     static constexpr std::array textures{&MaterialData::baseColorTexture, &MaterialData::metallicRoughnessTexture,
                                          &MaterialData::normalTexture, &MaterialData::occlusionTexture,

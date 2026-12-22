@@ -598,6 +598,7 @@ bool ReadTransform(const cgltf_node& node, scene::TransformComponent& local)
 
 struct ImportedNode
 {
+    std::string               name;
     scene::TransformComponent local{};
     uint32_t                  parent   = scene::InvalidIndex;
     uint32_t                  geometry = scene::InvalidIndex;
@@ -822,6 +823,7 @@ struct ImportData
         scene::GeometryData                     data;
         std::vector<scene::StaticMeshComponent> primitives;
     };
+    std::string                                                             sceneName;
     std::vector<ImportedGeometry>                                           geometries;
     std::vector<ImportedNode>                                               nodes;
     std::vector<scene::MeshData>                                            meshes;
@@ -863,6 +865,20 @@ struct ImportData
             material.emissiveFactor[i] = src.emissive_factor[i];
         material.normalScale       = src.normal_texture.texture ? src.normal_texture.scale : 1.F;
         material.occlusionStrength = src.occlusion_texture.texture ? src.occlusion_texture.scale : 1.F;
+        switch(src.alpha_mode)
+        {
+            case cgltf_alpha_mode_mask:
+                material.alphaMode = scene::AlphaMode::Mask;
+                break;
+            case cgltf_alpha_mode_blend:
+                material.alphaMode = scene::AlphaMode::Blend;
+                break;
+            case cgltf_alpha_mode_opaque:
+            default:
+                material.alphaMode = scene::AlphaMode::Opaque;
+                break;
+        }
+        material.alphaCutoff = src.alpha_cutoff;
 
         const std::array views{baseColorView, metallicRoughnessView, &src.normal_texture, &src.occlusion_texture, &src.emissive_texture};
         for(size_t i = 0; i < views.size(); ++i)
@@ -1002,6 +1018,8 @@ struct ImportData
         auto root = dest.CreateEntity();
         if(!root)
             return {};
+        if(!sceneName.empty())
+            (void)dest.SetEntityName(root, sceneName);
 
         for(auto& geometry : geometries)
         {
@@ -1046,17 +1064,26 @@ struct ImportData
             auto e = dest.CreateEntity(node.parent == scene::InvalidIndex ? root : entities[node.parent]);
             assert(e);
             e.set(node.local);
+            if(!node.name.empty())
+                (void)dest.SetEntityName(e, node.name);
             if(node.geometry != scene::InvalidIndex)
             {
                 const auto& primitives = geometries[node.geometry].primitives;
-                for(auto binding : primitives)
+                for(size_t primIndex = 0; primIndex < primitives.size(); ++primIndex)
                 {
+                    auto binding = primitives[primIndex];
                     binding.mesh = meshIDs[binding.mesh.index];
                     if(binding.material.IsValid())
                         binding.material = materialIDs[binding.material.index];
                     auto target = primitives.size() == 1 ? e : dest.CreateEntity(e);
                     assert(target);
                     target.set(binding);
+                    if(primitives.size() > 1)
+                    {
+                        const auto* meshData = storage.GetMesh(binding.mesh);
+                        const std::string base = (meshData && !meshData->name.empty()) ? meshData->name : std::string("Primitive");
+                        (void)dest.SetEntityName(target, base + "_" + std::to_string(primIndex));
+                    }
                 }
             }
             entities.push_back(e);
@@ -1090,6 +1117,18 @@ bool LoadGLTF(const char* path, const GLTFImportOptions& options, ImportData& re
         return fail("invalid scene index");
     const auto& selected = options.sceneIndex != scene::InvalidIndex ? data->scenes[options.sceneIndex] :
                                                                        (data->scene ? *data->scene : data->scenes[0]);
+    if(selected.name && *selected.name)
+    {
+        result.sceneName = selected.name;
+    }
+    else
+    {
+        const std::string_view fullPath(path);
+        const size_t           slash    = fullPath.find_last_of("/\\");
+        const std::string_view fileName = slash == std::string_view::npos ? fullPath : fullPath.substr(slash + 1);
+        const size_t           dot      = fileName.find_last_of('.');
+        result.sceneName = std::string(dot == std::string_view::npos ? fileName : fileName.substr(0, dot));
+    }
 
     if(data->nodes_count > scene::InvalidIndex || data->meshes_count > scene::InvalidIndex
        || data->materials_count > scene::InvalidIndex || data->images_count > scene::InvalidIndex)
@@ -1112,6 +1151,8 @@ bool LoadGLTF(const char* path, const GLTFImportOptions& options, ImportData& re
         }
         seen[index] = true;
         desc.parent = parent;
+        if(node->name && *node->name)
+            desc.name = node->name;
 
         if(node->mesh)
         {

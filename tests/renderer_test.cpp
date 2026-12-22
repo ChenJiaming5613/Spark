@@ -4,6 +4,7 @@
 #include <utility>
 
 #include "render_test_fixture.h"
+#include "render/bc7_decoder.h"
 #include "math/math.h"
 #include "rhi/graphics_pipeline.h"
 #include "asset/gltf_importer.h"
@@ -611,9 +612,9 @@ TEST_CASE("Dynamic material ranges select per-draw emissive factors before displ
     REQUIRE(selectedRange != trace.materialRanges.end());
     CHECK(selectedRange->binding == 2);
     CHECK(selectedRange->buffer.offset == 0);
-    CHECK(selectedRange->buffer.range == 48);
+    CHECK(selectedRange->buffer.range == 64);
     const auto alignment = f.device.GetMinStorageBufferOffsetAlignment();
-    const auto stride    = (48 + alignment - 1) / alignment * alignment;
+    const auto stride    = (64 + alignment - 1) / alignment * alignment;
     for(size_t i = 0; i < trace.draws.size(); ++i)
     {
         CHECK(trace.cameraSets[i] == selectedSet);
@@ -959,4 +960,80 @@ TEST_CASE("DDS BC1 compressed texture imports via glTF and renders expected samp
     CHECK(r > 150);
     CHECK(g == b);
     CHECK(r > g * 4);
+}
+
+TEST_CASE("ForwardLitPass discards fragments below alphaCutoff in AlphaMode::Mask", "[renderer][vulkan]")
+{
+    test::RenderFixture f;
+    REQUIRE(f.renderSystem.Init(f.device));
+
+    scene::GeometryData geo;
+    geo.name         = "mask_tri";
+    geo.positions    = {{-1.F, -1.F, 0.F}, {3.F, -1.F, 0.F}, {-1.F, 3.F, 0.F}};
+    geo.texCoords    = {{0.F, 0.F}, {2.F, 0.F}, {0.F, 2.F}};
+    geo.indices      = {0U, 1U, 2U};
+    const auto geoId = f.resourceStorage.AddGeometry(std::move(geo));
+    const auto mesh  = f.resourceStorage.AddMesh({"mask_tri", geoId, 0U, 3U});
+    REQUIRE(mesh.IsValid());
+
+    auto captureCenterR = [&](float alpha, float cutoff, scene::AlphaMode mode) {
+        scene::MaterialData mat;
+        mat.baseColorFactor = {1.F, 1.F, 1.F, alpha};
+        mat.emissiveFactor  = {1.F, 0.F, 0.F};
+        mat.alphaMode       = mode;
+        mat.alphaCutoff     = cutoff;
+        const auto matId    = f.resourceStorage.AddMaterial(std::move(mat));
+        REQUIRE(matId.IsValid());
+
+        auto entity = f.scene.CreateEntity();
+        entity.set(scene::StaticMeshComponent{mesh, matId});
+        f.scene.UpdateTransforms();
+
+        f.BeginFrame();
+        REQUIRE(f.renderSystem.UnloadScene());
+        REQUIRE(f.renderSystem.LoadScene(f.scene));
+        REQUIRE(f.renderSystem.Render({}));
+        rhi::CapturedFrame frame;
+        REQUIRE(f.device.EndOffscreenFrame(&frame));
+        REQUIRE(f.renderSystem.UnloadScene());
+        REQUIRE(f.scene.DestroyEntity(entity));
+
+        const size_t center = (frame.height / 2U) * frame.rowPitch + (frame.width / 2U) * 4U;
+        return std::to_integer<int>(frame.bytes.at(center + 0U));
+    };
+
+    const int discarded = captureCenterR(0.2F, 0.5F, scene::AlphaMode::Mask);
+    const int kept      = captureCenterR(0.8F, 0.5F, scene::AlphaMode::Mask);
+    const int opaque    = captureCenterR(0.2F, 0.5F, scene::AlphaMode::Opaque);
+
+    CHECK(discarded < 20);
+    CHECK(kept > 150);
+    CHECK(opaque > 150);
+}
+
+TEST_CASE("DecodeBc7 decodes solid mode 6 blocks and handles reserved or short inputs", "[render][bc7]")
+{
+    // Mode 6: bit 6 set (0x40), all remaining endpoint/p-bit/index bits set -> solid white RGBA(255,255,255,255).
+    std::array<uint8_t, 16> whiteBlock{};
+    whiteBlock.fill(0xFFU);
+    whiteBlock[0] = 0xC0U;  // bits 0..5 = 0, bit 6 = 1 (mode 6), bit 7 = 1
+
+    const auto rgba = render::DecodeBc7(whiteBlock, 3U, 2U);
+    REQUIRE(rgba.size() == 3U * 2U * 4U);
+    for(uint8_t channel : rgba)
+        CHECK(channel == 255U);
+
+    // Reserved mode (all zero low byte) yields transparent black.
+    const std::array<uint8_t, 16> reservedBlock{};
+    const auto                    black = render::DecodeBc7(reservedBlock, 4U, 4U);
+    REQUIRE(black.size() == 4U * 4U * 4U);
+    for(uint8_t channel : black)
+        CHECK(channel == 0U);
+
+    // Short input safely yields zeroed output.
+    const std::array<uint8_t, 8> shortInput{};
+    const auto                   shortOut = render::DecodeBc7(shortInput, 4U, 4U);
+    REQUIRE(shortOut.size() == 4U * 4U * 4U);
+    for(uint8_t channel : shortOut)
+        CHECK(channel == 0U);
 }

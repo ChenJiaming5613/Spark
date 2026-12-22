@@ -747,4 +747,89 @@ TEST_CASE("glTF imports DDS textures via MSFT_texture_dds and direct URI", "[ass
         CHECK(tex->format == scene::TextureFormat::BC7);
         CHECK(tex->colorSpace == scene::TextureColorSpace::SRGB);
     }
+
+    SECTION("parses glTF alphaMode and alphaCutoff and rejects invalid cutoff")
+    {
+        const std::string alphaJson      = R"({
+          "asset":{"version":"2.0"},
+          "scenes":[{"nodes":[0]}],
+          "nodes":[{"mesh":0}],
+          "meshes":[{"primitives":[
+            {"attributes":{"POSITION":0,"TEXCOORD_0":1},"indices":2,"material":0},
+            {"attributes":{"POSITION":0,"TEXCOORD_0":1},"indices":2,"material":1},
+            {"attributes":{"POSITION":0,"TEXCOORD_0":1},"indices":2,"material":2}
+          ]}],
+          "materials":[
+            {"alphaMode":"OPAQUE"},
+            {"alphaMode":"MASK","alphaCutoff":0.35},
+            {"alphaMode":"BLEND"}
+          ],
+          "buffers":[{"uri":"dds.bin","byteLength":72}],
+          "bufferViews":[
+            {"buffer":0,"byteOffset":0,"byteLength":36},
+            {"buffer":0,"byteOffset":36,"byteLength":24},
+            {"buffer":0,"byteOffset":60,"byteLength":12}
+          ],
+          "accessors":[
+            {"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","min":[0,0,0],"max":[1,1,0]},
+            {"bufferView":1,"componentType":5126,"count":3,"type":"VEC2"},
+            {"bufferView":2,"componentType":5125,"count":3,"type":"SCALAR"}
+          ]
+        })";
+        files.bytes["models/alpha.gltf"] = {alphaJson.begin(), alphaJson.end()};
+
+        scene::Scene alphaWorld;
+        REQUIRE(asset::ImportGLTF(alphaWorld, "models/alpha.gltf"));
+        const auto& s = alphaWorld.GetResourceStorage();
+        REQUIRE(s.GetMaterialCount() == 3U);
+        CHECK(s.GetMaterial({0U})->alphaMode == scene::AlphaMode::Opaque);
+        CHECK(s.GetMaterial({0U})->alphaCutoff == 0.5F);
+        CHECK(s.GetMaterial({1U})->alphaMode == scene::AlphaMode::Mask);
+        CHECK(s.GetMaterial({1U})->alphaCutoff == 0.35F);
+        CHECK(s.GetMaterial({2U})->alphaMode == scene::AlphaMode::Blend);
+
+        std::string badAlpha = alphaJson;
+        const auto  p        = badAlpha.find("0.35");
+        REQUIRE(p != std::string::npos);
+        badAlpha.replace(p, 4U, "1.5");
+        files.bytes["models/bad_alpha.gltf"] = {badAlpha.begin(), badAlpha.end()};
+        CHECK_FALSE(asset::ImportGLTF(alphaWorld, "models/bad_alpha.gltf"));
+        CHECK(s.GetMaterialCount() == 3U);
+    }
+
+    SECTION("glTF scene and duplicate sibling node names are imported with auto-numbering")
+    {
+        const std::string dupNamesJson       = R"({
+          "asset":{"version":"2.0"},
+          "scene":0,
+          "scenes":[{"name":"TestScene","nodes":[0,1,2]}],
+          "nodes":[
+            {"name":"Prop.001","children":[3,4]},
+            {"name":"Prop.001"},
+            {"name":"Prop.001"},
+            {"name":"Leaf"},
+            {"name":"Leaf"}
+          ]
+        })";
+        files.bytes["models/dup_names.gltf"] = {dupNamesJson.begin(), dupNamesJson.end()};
+
+        scene::Scene world;
+        auto         root = asset::ImportGLTF(world, "models/dup_names.gltf");
+        REQUIRE(root);
+        CHECK(std::string(root.name()) == "TestScene");
+
+        std::vector<std::string> topNames;
+        std::vector<std::string> leafNames;
+        root.children([&](flecs::entity child) {
+            topNames.emplace_back(child.name().c_str());
+            child.children([&](flecs::entity leaf) { leafNames.emplace_back(leaf.name().c_str()); });
+        });
+        REQUIRE(topNames.size() == 3U);
+        CHECK(topNames[0] == "Prop.001");
+        CHECK(topNames[1] == "Prop.001_1");
+        CHECK(topNames[2] == "Prop.001_2");
+        REQUIRE(leafNames.size() == 2U);
+        CHECK(leafNames[0] == "Leaf");
+        CHECK(leafNames[1] == "Leaf_1");
+    }
 }

@@ -1,6 +1,8 @@
+#include <algorithm>
 #include <cstring>
 #include <limits>
 
+#include "bc7_decoder.h"
 #include "render_scene.h"
 #include "render_system.h"
 #include "base/log.h"
@@ -126,12 +128,21 @@ bool RenderSystem::LoadScene(scene::Scene& source)
         }
     }
 
+    uint32_t decodedBc7Count = 0;
     for(uint32_t i = 0; i < storage.GetTextureCount(); ++i)
     {
         const auto& t = *storage.GetTexture({i});
+        if(t.format == scene::TextureFormat::BC7
+           && !m_device->SupportsSampledImageFormat(
+               t.colorSpace == scene::TextureColorSpace::SRGB ? VK_FORMAT_BC7_SRGB_BLOCK : VK_FORMAT_BC7_UNORM_BLOCK))
+        {
+            ++decodedBc7Count;
+        }
         if(!next->m_textures.emplace_back(UploadImage(t, needsMipmaps[i])))
             return false;
     }
+    if(decodedBc7Count > 0U)
+        SPARK_LOG_INFO("Device lacks BC7 support; software-decoded {} BC7 textures to RGBA8 (at most 512x512).", decodedBc7Count);
     if((!next->m_meshes.empty() || storage.GetMaterialCount()) && !BuildMaterials(*next, storage))
         return false;
     m_renderScene = std::move(next);
@@ -168,15 +179,18 @@ bool RenderSystem::BuildMaterials(RenderScene& target, const scene::ResourceStor
     target.m_materials.reserve(size_t(count));
     for(uint64_t i = 0; i < count; ++i)
     {
-        const auto&       material = i == count - 1 ? defaultMaterial : *storage.GetMaterial({uint32_t(i)});
-        const auto        offset   = uint32_t(i * stride);
+        const auto&    material = i == count - 1 ? defaultMaterial : *storage.GetMaterial({uint32_t(i)});
+        const auto     offset   = uint32_t(i * stride);
+        const uint32_t flags =
+            (material.normalTexture.IsValid() ? 1u : 0u) | (material.alphaMode == scene::AlphaMode::Mask ? 2u : 0u);
         const MaterialGpu gpu{material.baseColorFactor,
                               material.emissiveFactor,
                               material.metallicFactor,
                               material.roughnessFactor,
                               material.normalScale,
                               material.occlusionStrength,
-                              material.normalTexture.IsValid() ? 1u : 0u};
+                              flags,
+                              material.alphaCutoff};
         std::memcpy(bytes.data() + offset, &gpu, sizeof(gpu));
         const auto* textureLayout = m_pipelineLayout->GetDescriptorSetLayout(1);
         auto        set           = m_device->AllocateDescriptorSet(*textureLayout);
@@ -268,6 +282,36 @@ rhi::ImageHandle RenderSystem::UploadImage(const scene::TextureData& texture, bo
     const VkFormat vkFormat = ToVkTextureFormat(texture.format, texture.colorSpace);
     if(vkFormat == VK_FORMAT_UNDEFINED || !m_device->SupportsSampledImageFormat(vkFormat))
     {
+        if(texture.format == scene::TextureFormat::BC7)
+        {
+            constexpr uint32_t kMaxDecodedBcExtent = 512U;
+            uint32_t           level               = 0U;
+            size_t             offset              = 0U;
+            while(level + 1U < texture.mipLevels)
+            {
+                const uint32_t mipW = std::max(1U, texture.width >> level);
+                const uint32_t mipH = std::max(1U, texture.height >> level);
+                if(std::max(mipW, mipH) <= kMaxDecodedBcExtent)
+                    break;
+                offset += scene::CalcTextureMipByteSize(texture.width, texture.height, level, texture.format);
+                ++level;
+            }
+            const uint32_t mipW   = std::max(1U, texture.width >> level);
+            const uint32_t mipH   = std::max(1U, texture.height >> level);
+            const size_t mipBytes = scene::CalcTextureMipByteSize(texture.width, texture.height, level, texture.format);
+            if(offset + mipBytes <= texture.pixels.size())
+            {
+                scene::TextureData decoded{};
+                decoded.name       = texture.name;
+                decoded.width      = mipW;
+                decoded.height     = mipH;
+                decoded.mipLevels  = 1U;
+                decoded.format     = scene::TextureFormat::RGBA8;
+                decoded.colorSpace = texture.colorSpace;
+                decoded.pixels = DecodeBc7(std::span<const uint8_t>(texture.pixels.data() + offset, mipBytes), mipW, mipH);
+                return UploadImage(decoded, generateMipmaps || texture.mipLevels > 1U);
+            }
+        }
         SPARK_LOG_ERROR("Texture '{}' uses unsupported Vulkan format ({}).", texture.name, static_cast<int>(vkFormat));
         return {};
     }

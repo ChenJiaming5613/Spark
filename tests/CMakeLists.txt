@@ -101,6 +101,10 @@ add_executable(spark_render_graph_tests render_graph_test.cpp)
 target_link_libraries(spark_render_graph_tests PRIVATE spark_render_graph Catch2::Catch2WithMain)
 add_test(NAME spark_render_graph_tests COMMAND spark_render_graph_tests)
 
+add_executable(spark_ui_widgets_tests ui_widgets_test.cpp)
+target_link_libraries(spark_ui_widgets_tests PRIVATE spark_render Catch2::Catch2WithMain)
+add_test(NAME spark_ui_widgets_tests COMMAND spark_ui_widgets_tests)
+
 add_executable(spark_render_graph_vulkan_tests render_graph_vulkan_test.cpp)
 target_link_libraries(spark_render_graph_vulkan_tests PRIVATE spark_render_graph Catch2::Catch2WithMain)
 target_compile_definitions(spark_render_graph_vulkan_tests PRIVATE

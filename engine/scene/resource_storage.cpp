@@ -112,6 +112,9 @@ bool MaterialData::IsValid() const
 {
     const auto unit        = [](float v) { return v >= 0.F && v <= 1.F; };
     const auto nonNegative = [](float v) { return std::isfinite(v) && v >= 0.F; };
+    const bool validAlpha = alphaMode == AlphaMode::Opaque || alphaMode == AlphaMode::Mask || alphaMode == AlphaMode::Blend;
+    if(!validAlpha || !unit(alphaCutoff))
+        return false;
     for(int i = 0; i < 4; ++i)
         if(!unit(baseColorFactor[i]) || (i < 3 && !nonNegative(emissiveFactor[i])))
             return false;

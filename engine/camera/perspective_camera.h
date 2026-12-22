@@ -17,8 +17,9 @@ class PerspectiveCamera final : public Camera
 public:
     explicit PerspectiveCamera(const PerspectiveCameraDesc& desc = {});
 
-    void                     SetPerspective(const PerspectiveCameraDesc& desc);
-    [[nodiscard]] math::mat4 GetProjectionMatrix(float aspectRatio) const override;
+    void                                       SetPerspective(const PerspectiveCameraDesc& desc);
+    [[nodiscard]] const PerspectiveCameraDesc& GetPerspective() const { return m_desc; }
+    [[nodiscard]] math::mat4                   GetProjectionMatrix(float aspectRatio) const override;
 
 private:
     PerspectiveCameraDesc m_desc{};

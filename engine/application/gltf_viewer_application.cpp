@@ -4,7 +4,6 @@
 
 #include "application/imgui.h"
 #include "asset/gltf_importer.h"
-#include "render/ui/widgets/virtual_joystick.h"
 #include "rhi/device.h"
 
 namespace spark::application {
@@ -38,6 +37,8 @@ bool GltfViewerApplication::InitViewer()
     if(scene == nullptr)
         return false;
     m_cameraInput.SetUsesTouch(PrefersTouchInput());
+    m_widgetManager.SetLayoutMode(PrefersTouchInput() ? ui::WidgetLayoutMode::Tabbed : ui::WidgetLayoutMode::Standalone);
+    m_widgetManager.Register(m_virtualJoystickWidget);
     m_initializing   = true;
     const bool ready = OnInit();
     m_initializing   = false;
@@ -54,7 +55,9 @@ bool GltfViewerApplication::InitViewer()
             auto light = scene->CreateEntity();
             if(!light)
                 return false;
-            light.set(scene::DirectionalLightComponent{.color = {1.F, 1.F, 1.F}, .intensity = direction.x < 0 ? 4.F : 1.5F});
+            const bool isKey = direction.x < 0.F;
+            (void)scene->SetEntityName(light, isKey ? "Key Light" : "Fill Light");
+            light.set(scene::DirectionalLightComponent{.color = {1.F, 1.F, 1.F}, .intensity = isKey ? 4.F : 1.5F});
             light.get_mut<scene::TransformComponent>().rotation =
                 math::quatLookAtRH(math::normalize(direction), math::vec3(0, 1, 0));
         }
@@ -72,8 +75,12 @@ bool GltfViewerApplication::PrepareFrame()
         return false;
     if(!m_renderSystem.BeginFrame())
         return false;
+    m_virtualJoystickWidget.SetVisible(m_enableController && m_cameraInput.UsesTouch());
     if(m_renderSystem.HasImGui())
+    {
+        m_widgetManager.Draw();
         OnUI();
+    }
     return true;
 }
 
@@ -86,9 +93,6 @@ bool GltfViewerApplication::RenderFrame(double deltaTime, double elapsedTime)
         m_controller.Update(m_camera, m_cameraInput.GetControlInput(), static_cast<float>(std::min(deltaTime, 0.1)));
     OnUpdate(static_cast<float>(deltaTime), elapsedTime);
     GetScene().UpdateTransforms();
-
-    if(m_enableController && m_renderSystem.HasImGui() && m_cameraInput.UsesTouch())
-        ui::DrawVirtualJoystick(m_cameraInput.GetVirtualJoystick().GetState());
 
     auto&      device = GetWSI().GetDevice();
     const auto extent = device.GetBackbufferImageView().GetImage().GetExtent();
@@ -119,6 +123,7 @@ void GltfViewerApplication::FinishRun()
         GetWSI().GetDevice().WaitIdle();
         OnShutdown();
     }
+    m_widgetManager.Clear();
 }
 
 }  // namespace spark::application
