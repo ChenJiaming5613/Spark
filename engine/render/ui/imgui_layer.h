@@ -1,8 +1,7 @@
 #pragma once
 
-#include <memory>
-
 #include "input/input_filter.h"
+#include "render/passes/imgui_pass.h"
 
 namespace spark::rhi {
 class Context;
@@ -15,13 +14,12 @@ namespace spark::render {
 class ImGuiPlatform;
 class IPass;
 
-// Owns exactly one ImGui context, the panel hit regions and an ImGuiPass.
-// Borrows ImGuiPlatform, which must outlive this layer. The context is owned;
-// ImGuiIO::UserData is reserved for panel registration. No copy or move.
+// Owns exactly one ImGui context and an ImGuiPass. Borrows ImGuiPlatform,
+// which must outlive this layer. No copy or move.
 class ImGuiLayer final : public input::InputFilter
 {
 public:
-    ImGuiLayer();
+    ImGuiLayer() = default;
     ~ImGuiLayer() override;
     ImGuiLayer(const ImGuiLayer&)            = delete;
     ImGuiLayer& operator=(const ImGuiLayer&) = delete;
@@ -36,18 +34,15 @@ public:
     // Abandons an open frame without generating draw data. Used on error paths.
     void CancelFrame();
 
-
-    // Call between Begin and End for each interactive panel, before input dispatch.
-    static void RegisterCurrentWindow();
-
     [[nodiscard]] bool CaptureKeyboard() const override;
     [[nodiscard]] bool CaptureMouse() const override;
     [[nodiscard]] bool CaptureMouseAt(math::vec2 position) const override;
     [[nodiscard]] bool CaptureTouch(uint64_t id, math::vec2 position) const override;
 
 private:
-    struct Backend;
-    std::unique_ptr<Backend> m_backend;
+    ImGuiPlatform* m_platform = nullptr;
+    ImGuiPass      m_pass;
+    bool           m_frameOpen = false;
 };
 
 }  // namespace spark::render

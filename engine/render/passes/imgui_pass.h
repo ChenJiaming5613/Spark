@@ -33,6 +33,7 @@ public:
     [[nodiscard]] bool IsInitialized() const { return m_initialized; }
 
 private:
+    std::vector<uint32_t> m_srgbVertSpirv;
     std::vector<uint32_t> m_srgbFragSpirv;
     Hash                  m_renderPassHash = 0;
     bool                  m_initialized    = false;

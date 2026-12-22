@@ -69,12 +69,20 @@ bool ImGuiPass::Init(rhi::Context& context, rhi::Device& device, const rhi::Rend
     initInfo.MinAllocationSize           = 1024U * 1024U;
     initInfo.CheckVkResultFn             = CheckVkResult;
 
+    m_srgbVertSpirv.clear();
     m_srgbFragSpirv.clear();
     if(pass.colorAttachmentCount > 0 && pass.colorAttachments[0] != nullptr
        && IsSrgbFormat(pass.colorAttachments[0]->GetImage().GetFormat()))
     {
-        if(!ReadShader("shaders/imgui_srgb.frag.spv", m_srgbFragSpirv))
+        if(!ReadShader("shaders/imgui_srgb.vert.spv", m_srgbVertSpirv) || !ReadShader("shaders/imgui_srgb.frag.spv", m_srgbFragSpirv))
+        {
+            m_srgbVertSpirv.clear();
+            m_srgbFragSpirv.clear();
             return false;
+        }
+        initInfo.CustomShaderVertCreateInfo.sType    = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
+        initInfo.CustomShaderVertCreateInfo.codeSize = m_srgbVertSpirv.size() * sizeof(uint32_t);
+        initInfo.CustomShaderVertCreateInfo.pCode    = m_srgbVertSpirv.data();
         initInfo.CustomShaderFragCreateInfo.sType    = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
         initInfo.CustomShaderFragCreateInfo.codeSize = m_srgbFragSpirv.size() * sizeof(uint32_t);
         initInfo.CustomShaderFragCreateInfo.pCode    = m_srgbFragSpirv.data();
@@ -82,6 +90,7 @@ bool ImGuiPass::Init(rhi::Context& context, rhi::Device& device, const rhi::Rend
 
     if(initInfo.PipelineInfoMain.RenderPass == VK_NULL_HANDLE || !ImGui_ImplVulkan_Init(&initInfo))
     {
+        m_srgbVertSpirv.clear();
         m_srgbFragSpirv.clear();
         SPARK_LOG_ERROR("Failed to initialize ImGui Vulkan backend.");
         return false;
@@ -122,6 +131,7 @@ void ImGuiPass::Shutdown()
         ImGui_ImplVulkan_Shutdown();
         m_initialized = false;
     }
+    m_srgbVertSpirv.clear();
     m_srgbFragSpirv.clear();
 }
 

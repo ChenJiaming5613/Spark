@@ -33,7 +33,7 @@ public:
 
 protected:
     // Called after PollEvents but before input dispatch. UI samples override
-    // this to run ImGui NewFrame and register hit regions.
+    // this to run ImGui NewFrame and build UI.
     virtual bool PrepareFrame() { return true; }
 
     virtual bool RenderFrame(double deltaTime, double elapsedTime) = 0;

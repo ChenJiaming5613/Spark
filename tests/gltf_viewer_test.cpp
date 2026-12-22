@@ -1,5 +1,4 @@
 #include "application/gltf_viewer_application.h"
-#include "render/ui/imgui_layer.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <filesystem>
@@ -42,7 +41,6 @@ struct Viewer final : application::GltfViewerApplication
     {
         calls += 'U';
         ImGui::Begin("Custom panel");
-        render::ImGuiLayer::RegisterCurrentWindow();
         ImGui::TextUnformatted("Viewer test");
         ImGui::End();
     }

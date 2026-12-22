@@ -54,5 +54,5 @@ function(add_spark_gltf_viewer target)
                 "${shader_dir}/lighting/lighting.slang" "${shader_dir}/postprocess/tonemapping.slang"
                 "${shader_dir}/imgui_srgb.slang"
         OUTPUTS forward_VSMain.vert.spv forward_PSMain.frag.spv forward_PSMain.srgb.frag.spv
-                imgui_srgb.frag.spv)
+                imgui_srgb.vert.spv imgui_srgb.frag.spv)
 endfunction()
