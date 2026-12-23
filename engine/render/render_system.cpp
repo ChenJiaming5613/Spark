@@ -8,6 +8,7 @@
 #include <utility>
 
 #include "base/log.h"
+#include "profiler/profiler.h"
 #include "rhi/command_buffer.h"
 #include "rhi/device.h"
 #include "rhi/graphics_pipeline.h"
@@ -155,6 +156,7 @@ bool RenderSystem::InitForwardResources()
 
 bool RenderSystem::PrepareGraph(const rhi::RenderPassInfo& pass)
 {
+    SPARK_PROFILE_SCOPE("RenderSystem::PrepareGraph");
     if(!pass.colorAttachments[0] || !pass.depthStencilAttachment)
         return false;
     const auto           depth        = pass.depthStencilAttachment->GetImage().GetFormat();
@@ -192,6 +194,7 @@ bool RenderSystem::PrepareGraph(const rhi::RenderPassInfo& pass)
 
 bool RenderSystem::Render(const RenderView& view)
 {
+    SPARK_PROFILE_SCOPE("RenderSystem::Render");
     if(!m_device || m_failedStaging)
         return false;
     const auto frame = m_device->GetFrameId();

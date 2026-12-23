@@ -1,6 +1,6 @@
 add_library(spark_application STATIC application.cpp)
 target_include_directories(spark_application PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/..")
-target_link_libraries(spark_application PUBLIC spark_rhi spark_utils spark_math spark_event spark_input Vulkan::Headers)
+target_link_libraries(spark_application PUBLIC spark_rhi spark_utils spark_math spark_event spark_input spark_profiler Vulkan::Headers)
 target_compile_definitions(spark_application PRIVATE SPARK_HEADLESS=$<BOOL:${SPARK_HEADLESS}>)
 
 add_library(spark_application_imgui STATIC)

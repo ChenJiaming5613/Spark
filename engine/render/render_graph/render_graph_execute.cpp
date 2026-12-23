@@ -1,5 +1,6 @@
 #include "render_graph_internal.h"
 #include "base/log.h"
+#include "profiler/profiler.h"
 #include "rhi/device.h"
 #include "rhi/command_buffer.h"
 #include <algorithm>
@@ -37,6 +38,7 @@ bool RenderGraph::SetupAttachments(Frame& frame)
 
 bool RenderGraph::Record(Frame& frame, const rhi::ImageView& output, rhi::CommandBuffer& cmd)
 {
+    SPARK_PROFILE_SCOPE("RenderGraph::Record");
     using State = Frame::TextureState;
     using Op    = rhi::RenderPassDepthStencilOps;
     constexpr State sampled{VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT};
@@ -132,6 +134,7 @@ bool RenderGraph::Record(Frame& frame, const rhi::ImageView& output, rhi::Comman
         } scope{cmd};
         for(auto* node : pass.nodes)
         {
+            SPARK_PROFILE_SCOPE_DYN(node->m_name.c_str());
             RenderGraphContext context(*m_device, cmd, info, *node);
             if(!node->m_implementation->Execute(context) || cmd.HasError() || !cmd.IsRenderPassOpen() || m_invalid)
             {
@@ -146,6 +149,7 @@ bool RenderGraph::Record(Frame& frame, const rhi::ImageView& output, rhi::Comman
 
 bool RenderGraph::Execute(rhi::Device& device)
 {
+    SPARK_PROFILE_SCOPE("RenderGraph::Execute");
     if(!Valid() || m_executing || (m_device && m_device != &device) || device.GetFrameContextCount() == 0
        || m_lastFrame == device.GetFrameId())
         return false;

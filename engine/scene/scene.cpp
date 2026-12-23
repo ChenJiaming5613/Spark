@@ -1,4 +1,5 @@
 #include "scene.h"
+#include "profiler/profiler.h"
 #include <cassert>
 #include <optional>
 #include <unordered_set>
@@ -205,6 +206,7 @@ void Scene::ReleaseCpuData()
 
 void Scene::UpdateTransforms()
 {
+    SPARK_PROFILE_SCOPE("Scene::UpdateTransforms");
     m_transformQuery.each([this](flecs::entity e, const TransformComponent& local,
                                  const WorldTransformComponent* parent, WorldTransformComponent& world) {
         assert((e == m_rootEntity) == (parent == nullptr));

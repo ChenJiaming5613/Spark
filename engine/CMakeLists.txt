@@ -1,4 +1,5 @@
 add_subdirectory(base)
+add_subdirectory(profiler)
 add_subdirectory(rhi)
 
 add_subdirectory(math)
@@ -43,6 +44,7 @@ add_library(spark_engine INTERFACE)
 target_link_libraries(spark_engine INTERFACE
     spark_rhi
     spark_base
+    spark_profiler
 )
 
 if (SPARK_BUILD_APPLICATION)

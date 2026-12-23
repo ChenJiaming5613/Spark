@@ -3,6 +3,7 @@
 #include <cstdio>
 #include <string_view>
 #include "base/log.h"
+#include "profiler/profiler.h"
 #include "utils/frame_clock.h"
 
 #if SPARK_HEADLESS
@@ -31,6 +32,7 @@ bool Application::Run(int argc, char** argv)
         return false;
     }
     m_runStarted = true;
+    SPARK_PROFILE_THREAD("Main");
 
     auto width  = GetDefaultWidth();
     auto height = GetDefaultHeight();
@@ -122,8 +124,17 @@ bool Application::Run(int argc, char** argv)
         m_eventManager.DispatchQueued();
         m_inputTracker.BeginFrame();
 
-        const bool alive = m_platform.PollFrameEvents();
-        const bool ready = alive && m_wsi.BeginFrame();
+        bool alive = false;
+        {
+            SPARK_PROFILE_SCOPE("PollFrameEvents");
+            alive = m_platform.PollFrameEvents();
+        }
+        bool ready = false;
+        if(alive)
+        {
+            SPARK_PROFILE_SCOPE("WSI::BeginFrame");
+            ready = m_wsi.BeginFrame();
+        }
         if(!alive || m_platform.m_closeRequested)
         {
             // Also deliver close if the swapchain restore loop consumed it.
@@ -140,28 +151,41 @@ bool Application::Run(int argc, char** argv)
 
         const auto [deltaTime, elapsedTime] = clock.Next();
 
-        if(!PrepareFrame())
         {
-            SPARK_LOG_ERROR("Failed to prepare frame.");
-            return false;
+            SPARK_PROFILE_SCOPE("Application::PrepareFrame");
+            if(!PrepareFrame())
+            {
+                SPARK_LOG_ERROR("Failed to prepare frame.");
+                return false;
+            }
         }
 
-        m_inputTracker.DispatchCurrentState(static_cast<float>(deltaTime));
-
-        if(!RenderFrame(deltaTime, elapsedTime))
         {
-            SPARK_LOG_ERROR("Failed to render frame.");
-            return false;
+            SPARK_PROFILE_SCOPE("InputTracker::DispatchCurrentState");
+            m_inputTracker.DispatchCurrentState(static_cast<float>(deltaTime));
+        }
+
+        {
+            SPARK_PROFILE_SCOPE("Application::RenderFrame");
+            if(!RenderFrame(deltaTime, elapsedTime))
+            {
+                SPARK_LOG_ERROR("Failed to render frame.");
+                return false;
+            }
         }
 
 #if SPARK_HEADLESS
         const bool         capture = completedFrames + 1 == options.captureFrame;
         rhi::CapturedFrame pixels;
-        if(!m_wsi.EndFrame(capture ? &pixels : nullptr))
         {
-            SPARK_LOG_ERROR("Failed to end frame.");
-            return false;
+            SPARK_PROFILE_SCOPE("WSI::EndFrame");
+            if(!m_wsi.EndFrame(capture ? &pixels : nullptr))
+            {
+                SPARK_LOG_ERROR("Failed to end frame.");
+                return false;
+            }
         }
+        SPARK_PROFILE_FRAME();
 
         ++completedFrames;
         if(capture)
@@ -175,11 +199,15 @@ bool Application::Run(int argc, char** argv)
             return true;
         }
 #else
-        if(!m_wsi.EndFrame())
         {
-            SPARK_LOG_ERROR("Failed to end frame.");
-            return false;
+            SPARK_PROFILE_SCOPE("WSI::EndFrame");
+            if(!m_wsi.EndFrame())
+            {
+                SPARK_LOG_ERROR("Failed to end frame.");
+                return false;
+            }
         }
+        SPARK_PROFILE_FRAME();
 #endif
     }
 

@@ -21,6 +21,9 @@ option(SPARK_BUILD_APPLICATION "Build the application layer, samples and tests" 
 
 option(SPARK_HEADLESS "Build offscreen command-line applications without SDL3" OFF)
 
+option(SPARK_ENABLE_TRACY "Enable Tracy profiler instrumentation" OFF)
+option(SPARK_TRACY_ON_DEMAND "Collect Tracy data only while a profiler client is connected" OFF)
+
 if (SPARK_BUILD_APPLICATION)
     # ShaderMake is a host tool; Slang is fetched once at configure time and shared by all targets.
     set(SHADERMAKE_FIND_COMPILERS ON CACHE BOOL "")

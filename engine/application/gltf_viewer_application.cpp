@@ -4,6 +4,7 @@
 
 #include "application/imgui.h"
 #include "asset/gltf_importer.h"
+#include "profiler/profiler.h"
 #include "rhi/device.h"
 
 namespace spark::application {
@@ -17,6 +18,7 @@ GltfViewerApplication::~GltfViewerApplication() = default;
 
 flecs::entity GltfViewerApplication::LoadGltf(const std::string& path, uint32_t sceneIndex)
 {
+    SPARK_PROFILE_SCOPE("GltfViewer::LoadGltf");
     if(!m_initializing)
     {
         SPARK_LOG_ERROR("LoadGltf must be called during OnInit, before scene upload.");
@@ -27,6 +29,7 @@ flecs::entity GltfViewerApplication::LoadGltf(const std::string& path, uint32_t 
 
 bool GltfViewerApplication::InitViewer()
 {
+    SPARK_PROFILE_SCOPE("GltfViewer::InitViewer");
     auto& device = GetWSI().GetDevice();
     if(!CreateImGuiPlatform(*this, m_imguiPlatform))
         return false;
@@ -87,8 +90,11 @@ bool GltfViewerApplication::InitViewer()
         }
     }
     scene->UpdateTransforms();
-    if(!m_renderSystem.LoadScene(*scene))
-        return false;
+    {
+        SPARK_PROFILE_SCOPE("RenderSystem::LoadScene");
+        if(!m_renderSystem.LoadScene(*scene))
+            return false;
+    }
     scene->ReleaseCpuData();
     return true;
 }
@@ -142,9 +148,12 @@ bool GltfViewerApplication::PrepareFrame()
         m_virtualJoystickWidget.SetVisible(m_enableController && m_cameraInput.UsesTouch()
                                            && (!composite || m_virtualJoystickWidget.GetClipRect().has_value()));
 
-        m_imguiLayer.NewFrame();
-        m_widgetManager.Draw();
-        OnUI();
+        {
+            SPARK_PROFILE_SCOPE("ImGui::BuildUI");
+            m_imguiLayer.NewFrame();
+            m_widgetManager.Draw();
+            OnUI();
+        }
 
         const auto imageRect = composite ? m_viewportWidget.GetImageRect() : std::nullopt;
         m_imguiLayer.SetInputPassthroughRect(imageRect);
@@ -168,10 +177,13 @@ bool GltfViewerApplication::RenderFrame(double deltaTime, double elapsedTime)
     const bool lock = m_enableController && m_cameraInput.WantsRelativeMouseMode();
     if(lock != m_cameraInput.IsRelativeMouseEnabled())
         SetRelativeMouseMode(lock);
-    if(m_enableController)
-        m_controller.Update(m_camera, m_cameraInput.GetControlInput(), static_cast<float>(std::min(deltaTime, 0.1)));
-    OnUpdate(static_cast<float>(deltaTime), elapsedTime);
-    GetScene().UpdateTransforms();
+    {
+        SPARK_PROFILE_SCOPE("GltfViewer::Update");
+        if(m_enableController)
+            m_controller.Update(m_camera, m_cameraInput.GetControlInput(), static_cast<float>(std::min(deltaTime, 0.1)));
+        OnUpdate(static_cast<float>(deltaTime), elapsedTime);
+        GetScene().UpdateTransforms();
+    }
 
     auto&      device = GetWSI().GetDevice();
     const auto extent = device.GetBackbufferImageView().GetImage().GetExtent();
@@ -199,8 +211,12 @@ bool GltfViewerApplication::OnRender(const render::RenderView& view)
 
 bool GltfViewerApplication::RenderScene(const render::RenderView& view)
 {
+    SPARK_PROFILE_SCOPE("GltfViewer::RenderScene");
     if(m_imguiLayer.IsFrameOpen())
+    {
+        SPARK_PROFILE_SCOPE("ImGui::EndFrame");
         m_imguiLayer.EndFrame();
+    }
     return m_renderSystem.Render(view);
 }
 
