@@ -301,6 +301,34 @@ TEST_CASE("Graph: extents, formats and plan lifetime", "[graph]")
             CHECK(g.Get("out").extent.width == width);
         }
     }
+    SECTION("RenderRelative resolves against renderExtent with backbuffer fallback")
+    {
+        g.Color("scene", {.sizeMode = TextureSizeMode::RenderRelative});
+        g.Color("half", {.sizeMode = TextureSizeMode::RenderRelative, .width = .5f, .height = .5f});
+        root.AddTextureInput("scene");
+        root.AddTextureInput("half");
+
+        // Fallback to backbuffer extent when renderExtent is {0, 0}.
+        REQUIRE(g.Compile({{1920, 1080}, output.format}));
+        CHECK(g.Get("scene").extent.width == 1920);
+        CHECK(g.Get("scene").extent.height == 1080);
+        CHECK(g.Get("half").extent.width == 960);
+        CHECK(g.Get("half").extent.height == 540);
+        CHECK(g.Get("out").extent.width == 1920);
+
+        // Explicit renderExtent decouples scene textures from backbuffer extent.
+        REQUIRE(g.Compile({{1920, 1080}, output.format, {1280, 720}}));
+        CHECK(g.Get("scene").extent.width == 1280);
+        CHECK(g.Get("scene").extent.height == 720);
+        CHECK(g.Get("half").extent.width == 640);
+        CHECK(g.Get("half").extent.height == 360);
+        CHECK(g.Get("out").extent.width == 1920);
+        CHECK(g.Get("out").extent.height == 1080);
+
+        // Half-zero renderExtent is rejected.
+        CHECK_FALSE(g.Compile({{1920, 1080}, output.format, {1280, 0}}));
+        CHECK_FALSE(g.Compile({{1920, 1080}, output.format, {0, 720}}));
+    }
     SECTION("U13 invalid sizes and U14 invalid output")
     {
         for(float size : {0.f, -1.f, 1.5f, std::numeric_limits<float>::quiet_NaN(),

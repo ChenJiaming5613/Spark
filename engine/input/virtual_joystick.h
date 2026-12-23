@@ -24,6 +24,8 @@ public:
     // Rebuilds the value for this frame. touch == nullptr means idle:
     // clears active state, resets the center and zeroes the value.
     void Update(const TouchPoint* touch, math::vec2 windowSize);
+    // Overload scoped to a sub-viewport rectangle (e.g. docked Scene viewport).
+    void Update(const TouchPoint* touch, math::vec2 viewportOrigin, math::vec2 viewportSize);
 
     void Reset();
 

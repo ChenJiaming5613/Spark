@@ -60,13 +60,17 @@ void FlyCameraControllerInput::UpdateTouches(const input::InputState& state)
     const input::TouchPoint* look  = retained(m_lookFinger);
     m_usesTouch |= !touches.empty();
 
+    const math::vec2 regionOrigin = m_touchRegion ? m_touchRegion->min : math::vec2{0.F};
+    const math::vec2 regionSize   = m_touchRegion ? (m_touchRegion->max - m_touchRegion->min) : windowSize;
+    const float      splitX       = regionOrigin.x + 0.5F * regionSize.x;
+
     for(const input::TouchPoint& touch : touches)
     {
         if(touch.id == m_stickFinger || touch.id == m_lookFinger)
             continue;
-        if(windowSize.x <= 0.F)
+        if(regionSize.x <= 0.F || regionSize.y <= 0.F)
             break;
-        const bool leftHalf = touch.startPosition.x < 0.5F * windowSize.x;
+        const bool leftHalf = touch.startPosition.x < splitX;
         if(leftHalf && !m_stickFinger)
         {
             m_stickFinger = touch.id;
@@ -79,7 +83,7 @@ void FlyCameraControllerInput::UpdateTouches(const input::InputState& state)
         }
     }
 
-    m_joystick.Update(stick, windowSize);
+    m_joystick.Update(stick, regionOrigin, regionSize);
     const math::vec2 stickValue = m_joystick.GetValue();
     // x strafes right, y (screen-up remapped) moves forward.
     m_control.move.x += stickValue.x;

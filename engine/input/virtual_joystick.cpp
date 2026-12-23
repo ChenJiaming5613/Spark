@@ -23,13 +23,19 @@ void VirtualJoystick::Reset()
 
 void VirtualJoystick::Update(const TouchPoint* touch, math::vec2 windowSize)
 {
-    const float radius = math::clamp(RadiusFraction * std::min(windowSize.x, windowSize.y), MinRadius, MaxRadius);
+    Update(touch, math::vec2{0.F}, windowSize);
+}
+
+void VirtualJoystick::Update(const TouchPoint* touch, math::vec2 viewportOrigin, math::vec2 viewportSize)
+{
+    const float minDim = std::max(0.F, std::min(viewportSize.x, viewportSize.y));
+    const float radius = math::clamp(RadiusFraction * minDim, std::min(MinRadius, 0.25F * minDim), MaxRadius);
     m_state.radius     = radius;
 
-    if(!touch)
+    if(!touch || radius <= 0.F)
     {
         m_state.active = false;
-        m_state.center = {2.F * radius, windowSize.y - 2.F * radius};
+        m_state.center = {viewportOrigin.x + 2.F * radius, viewportOrigin.y + viewportSize.y - 2.F * radius};
         m_state.knob   = m_state.center;
         m_value        = math::vec2{0.F};
         return;

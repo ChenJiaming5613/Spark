@@ -32,25 +32,36 @@ bool GltfViewerApplication::InitViewer()
         return false;
     if(!m_renderSystem.Init(device))
         return false;
+    const auto initialLayout = PrefersTouchInput() ? editor::WidgetLayoutMode::Tabbed : editor::WidgetLayoutMode::Docked;
+    m_widgetManager.SetLayoutMode(initialLayout);
     if(m_imguiPlatform)
     {
-        const auto initialPass = device.GetBackbufferRenderPassInfo(rhi::BackbufferRenderPassType::ColorDepth);
-        if(!initialPass.depthStencilAttachment || initialPass.colorAttachmentCount == 0 || !initialPass.colorAttachments[0])
+        const bool composite = (initialLayout == editor::WidgetLayoutMode::Docked);
+        const auto passType = composite ? rhi::BackbufferRenderPassType::ColorOnly : rhi::BackbufferRenderPassType::ColorDepth;
+        const auto initialPass = device.GetBackbufferRenderPassInfo(passType);
+        if(initialPass.colorAttachmentCount == 0 || !initialPass.colorAttachments[0] || (!composite && !initialPass.depthStencilAttachment))
             return false;
-        const editor::ImGuiLayerConfig uiConfig{.enableDocking = !PrefersTouchInput()};
+        const editor::ImGuiLayerConfig uiConfig{
+            .enableDocking = true,
+            .passMode      = composite ? editor::ImGuiPassMode::Composite : editor::ImGuiPassMode::Overlay,
+        };
         if(!m_imguiLayer.Init(GetWSI().GetContext(), device, *m_imguiPlatform, initialPass, uiConfig))
             return false;
         m_renderSystem.SetPostSceneGraphBuilder([this](render::RenderGraph& graph, std::string_view) -> std::string_view {
             graph.AddPass("ImGui", m_imguiLayer.GetPass());
             return "FinalColor";
         });
+        if(composite)
+        {
+            m_renderSystem.SetSceneExtent(m_sceneExtent);
+            m_widgetManager.Register(m_viewportWidget);
+        }
     }
 
     auto* scene = m_sceneSystem.CreateScene();
     if(scene == nullptr)
         return false;
     m_cameraInput.SetUsesTouch(PrefersTouchInput());
-    m_widgetManager.SetLayoutMode(PrefersTouchInput() ? editor::WidgetLayoutMode::Tabbed : editor::WidgetLayoutMode::Docked);
     m_widgetManager.Register(m_virtualJoystickWidget);
     m_initializing   = true;
     const bool ready = OnInit();
@@ -86,21 +97,68 @@ bool GltfViewerApplication::PrepareFrame()
 {
     if((m_sceneSystem.GetActiveScene() == nullptr) && !InitViewer())
         return false;
-    m_virtualJoystickWidget.SetVisible(m_enableController && m_cameraInput.UsesTouch());
     if(m_imguiLayer.IsInitialized())
     {
-        auto&      device   = GetWSI().GetDevice();
-        const auto passInfo = device.GetBackbufferRenderPassInfo(rhi::BackbufferRenderPassType::ColorDepth);
-        if(!passInfo.depthStencilAttachment)
+        if(const auto requestedMode = m_widgetManager.ConsumeRequestedLayoutMode())
+        {
+            if(*requestedMode != m_widgetManager.GetLayoutMode())
+            {
+                m_widgetManager.SetLayoutMode(*requestedMode);
+                if(*requestedMode == editor::WidgetLayoutMode::Docked)
+                {
+                    m_widgetManager.Register(m_viewportWidget);
+                }
+                else
+                {
+                    m_widgetManager.Unregister(m_viewportWidget);
+                    m_imguiLayer.SetInputPassthroughRect(std::nullopt);
+                    m_imguiLayer.SetKeyboardPassthrough(false);
+                    m_virtualJoystickWidget.SetClipRect(std::nullopt);
+                    m_cameraInput.SetTouchRegion(std::nullopt);
+                }
+            }
+        }
+        if(const auto requestedExtent = m_viewportWidget.ConsumeRequestedExtent())
+            m_sceneExtent = *requestedExtent;
+
+        const bool composite = UsesCompositeViewport();
+        m_renderSystem.SetSceneExtent(composite ? std::optional{m_sceneExtent} : std::nullopt);
+
+        auto& device = GetWSI().GetDevice();
+        const auto passType = composite ? rhi::BackbufferRenderPassType::ColorOnly : rhi::BackbufferRenderPassType::ColorDepth;
+        const auto passInfo = device.GetBackbufferRenderPassInfo(passType);
+        if(passInfo.colorAttachmentCount == 0 || !passInfo.colorAttachments[0] || (!composite && !passInfo.depthStencilAttachment))
             return false;
-        if(!m_imguiLayer.EnsureRenderPass(GetWSI().GetContext(), device, passInfo, [&] {
+        const auto passMode = composite ? editor::ImGuiPassMode::Composite : editor::ImGuiPassMode::Overlay;
+        if(!m_imguiLayer.EnsureRenderPass(GetWSI().GetContext(), device, passInfo, passMode, [&] {
                device.WaitIdle();
                m_renderSystem.ResetGraph();
            }))
             return false;
+
+        m_viewportWidget.ResetFrameState();
+        if(composite)
+            m_viewportWidget.SetSceneTexture(m_imguiLayer.GetSceneTextureId(device.GetFrameContextIndex()), m_sceneExtent);
+        m_virtualJoystickWidget.SetVisible(m_enableController && m_cameraInput.UsesTouch()
+                                           && (!composite || m_virtualJoystickWidget.GetClipRect().has_value()));
+
         m_imguiLayer.NewFrame();
         m_widgetManager.Draw();
         OnUI();
+
+        const auto imageRect = composite ? m_viewportWidget.GetImageRect() : std::nullopt;
+        m_imguiLayer.SetInputPassthroughRect(imageRect);
+        m_imguiLayer.SetKeyboardPassthrough(composite && m_viewportWidget.IsFocused());
+        m_virtualJoystickWidget.SetClipRect(imageRect);
+        if(imageRect)
+            m_cameraInput.SetTouchRegion(camera::TouchRegion{.min = imageRect->min, .max = imageRect->max});
+        else
+            m_cameraInput.SetTouchRegion(std::nullopt);
+    }
+    else
+    {
+        m_virtualJoystickWidget.SetVisible(false);
+        m_cameraInput.SetTouchRegion(std::nullopt);
     }
     return true;
 }
@@ -122,7 +180,8 @@ bool GltfViewerApplication::RenderFrame(double deltaTime, double elapsedTime)
         m_imguiLayer.CancelFrame();
         return false;
     }
-    const float              aspect = static_cast<float>(extent.width) / static_cast<float>(extent.height);
+    const auto               renderExtent = UsesCompositeViewport() ? m_sceneExtent : extent;
+    const float              aspect = static_cast<float>(renderExtent.width) / static_cast<float>(renderExtent.height);
     const render::RenderView view{
         .viewProjection = m_camera.GetProjectionMatrix(aspect) * m_camera.GetViewMatrix(),
         .cameraPosition = m_camera.GetPosition(),

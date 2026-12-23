@@ -19,10 +19,16 @@ void VirtualJoystickWidget::DrawContent()
     if(!m_joystick)
         return;
 
-    const auto&  stick = m_joystick->GetState();
-    ImDrawList*  draw  = ImGui::GetBackgroundDrawList();
+    const auto& stick = m_joystick->GetState();
+    if(stick.radius <= 0.F)
+        return;
+
+    ImDrawList* draw = m_clipRect ? ImGui::GetForegroundDrawList() : ImGui::GetBackgroundDrawList();
+    if(m_clipRect)
+        draw->PushClipRect(ImVec2(m_clipRect->min.x, m_clipRect->min.y), ImVec2(m_clipRect->max.x, m_clipRect->max.y), true);
+
     const ImVec2 center(stick.center.x, stick.center.y);
-    const float  thickness = std::max(2.F, stick.radius * 0.04F);
+    const float  thickness = std::max(1.5F, stick.radius * 0.04F);
     if(!stick.active)
     {
         draw->AddCircle(center, stick.radius, IM_COL32(255, 255, 255, 60), 48, thickness);
@@ -34,6 +40,9 @@ void VirtualJoystickWidget::DrawContent()
         draw->AddCircle(center, stick.radius, IM_COL32(255, 255, 255, 150), 48, thickness);
         draw->AddCircleFilled(ImVec2(stick.knob.x, stick.knob.y), stick.radius * 0.35F, IM_COL32(255, 255, 255, 140), 32);
     }
+
+    if(m_clipRect)
+        draw->PopClipRect();
 }
 
 }  // namespace spark::editor

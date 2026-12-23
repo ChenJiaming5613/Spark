@@ -7,6 +7,7 @@ add_library(spark_editor STATIC
         widgets/console_widget.cpp
         widgets/camera_inspector_widget.cpp
         widgets/light_inspector_widget.cpp
+        widgets/scene_viewport_widget.cpp
         widgets/virtual_joystick_widget.cpp
         "${IMGUI_BACKENDS_DIR}/imgui_impl_vulkan.cpp"
 )

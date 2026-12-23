@@ -36,11 +36,28 @@ public:
 
         if(m_manager.m_layoutMode == WidgetLayoutMode::Tabbed)
         {
+            if((ImGui::GetIO().ConfigFlags & ImGuiConfigFlags_DockingEnable) != 0)
+            {
+                const ImGuiID dockspaceId = ImGui::GetID("SparkEditorDockSpace");
+                if(ImGui::DockBuilderGetNode(dockspaceId) != nullptr)
+                {
+                    ImGui::DockBuilderRemoveNode(dockspaceId);
+                    m_manager.RequestResetLayout();
+                }
+                ImGui::SetNextWindowDockID(0, ImGuiCond_Always);
+            }
             ImGui::SetNextWindowPos(ImVec2(62.F, 62.F), ImGuiCond_FirstUseEver);
             ImGui::SetNextWindowSize(ImVec2(360.F, 320.F), ImGuiCond_FirstUseEver);
             ImGui::SetNextWindowCollapsed(true, ImGuiCond_FirstUseEver);
             if(ImGui::Begin(GetTitle().data()))
             {
+                if((ImGui::GetIO().ConfigFlags & ImGuiConfigFlags_DockingEnable) != 0)
+                {
+                    bool docking = false;
+                    if(ImGui::Checkbox("Docking Mode", &docking) && docking)
+                        m_manager.RequestLayoutMode(WidgetLayoutMode::Docked);
+                    ImGui::Separator();
+                }
                 if(ImGui::BeginTabBar("##WidgetManagerTabs"))
                 {
                     for(Widget* widget : m_manager.m_widgets)
@@ -67,12 +84,17 @@ public:
             if(ImGui::BeginMenu("Widgets"))
             {
                 m_manager.DrawVisibilityMenuItems();
-                if(m_manager.m_layoutMode == WidgetLayoutMode::Docked
-                   && (ImGui::GetIO().ConfigFlags & ImGuiConfigFlags_DockingEnable) != 0)
+                if((ImGui::GetIO().ConfigFlags & ImGuiConfigFlags_DockingEnable) != 0)
                 {
                     ImGui::Separator();
-                    if(ImGui::MenuItem("Reset Layout"))
-                        m_manager.RequestResetLayout();
+                    bool docking = (m_manager.m_layoutMode == WidgetLayoutMode::Docked);
+                    if(ImGui::MenuItem("Docking Mode", nullptr, &docking))
+                        m_manager.RequestLayoutMode(docking ? WidgetLayoutMode::Docked : WidgetLayoutMode::Tabbed);
+                    if(m_manager.m_layoutMode == WidgetLayoutMode::Docked)
+                    {
+                        if(ImGui::MenuItem("Reset Layout"))
+                            m_manager.RequestResetLayout();
+                    }
                 }
                 ImGui::EndMenu();
             }
@@ -82,6 +104,15 @@ public:
         if(m_manager.m_layoutMode == WidgetLayoutMode::Docked && (ImGui::GetIO().ConfigFlags & ImGuiConfigFlags_DockingEnable) != 0)
         {
             DrawDockSpace();
+        }
+        else if((ImGui::GetIO().ConfigFlags & ImGuiConfigFlags_DockingEnable) != 0)
+        {
+            const ImGuiID dockspaceId = ImGui::GetID("SparkEditorDockSpace");
+            if(ImGui::DockBuilderGetNode(dockspaceId) != nullptr)
+            {
+                ImGui::DockBuilderRemoveNode(dockspaceId);
+                m_manager.RequestResetLayout();
+            }
         }
     }
 
@@ -98,14 +129,13 @@ private:
             m_manager.m_resetLayoutRequested = false;
         }
 
-        constexpr ImGuiDockNodeFlags dockFlags = ImGuiDockNodeFlags_PassthruCentralNode;
-        ImGui::DockSpaceOverViewport(dockspaceId, viewport, dockFlags);
+        ImGui::DockSpaceOverViewport(dockspaceId, viewport, ImGuiDockNodeFlags_None);
     }
 
     void BuildDefaultDockLayout(ImGuiID dockspaceId, ImVec2 size)
     {
         ImGui::DockBuilderRemoveNode(dockspaceId);
-        ImGui::DockBuilderAddNode(dockspaceId, ImGuiDockNodeFlags_DockSpace | ImGuiDockNodeFlags_PassthruCentralNode);
+        ImGui::DockBuilderAddNode(dockspaceId, ImGuiDockNodeFlags_DockSpace);
         ImGui::DockBuilderSetNodeSize(dockspaceId, size);
 
         ImGuiID dockMain        = dockspaceId;
@@ -119,7 +149,9 @@ private:
             if(!widget || !widget->UsesWindow())
                 continue;
             const std::string_view title = widget->GetTitle();
-            if(title == "Scene Hierarchy")
+            if(title == "Scene")
+                ImGui::DockBuilderDockWindow(title.data(), dockMain);
+            else if(title == "Scene Hierarchy")
                 ImGui::DockBuilderDockWindow(title.data(), dockLeft);
             else if(title == "Camera Inspector")
                 ImGui::DockBuilderDockWindow(title.data(), dockRight);
@@ -158,6 +190,13 @@ void WidgetManager::Clear()
     m_widgets.clear();
 }
 
+std::optional<WidgetLayoutMode> WidgetManager::ConsumeRequestedLayoutMode()
+{
+    auto requested = m_requestedLayoutMode;
+    m_requestedLayoutMode.reset();
+    return requested;
+}
+
 void WidgetManager::SetToolbarVisible(bool visible)
 {
     if(m_toolbar)
@@ -179,7 +218,11 @@ void WidgetManager::Draw()
         for(Widget* widget : m_widgets)
         {
             if(widget && widget->UsesWindow())
+            {
+                if(m_layoutMode == WidgetLayoutMode::Standalone)
+                    ImGui::SetNextWindowDockID(0, ImGuiCond_Always);
                 widget->Draw();
+            }
         }
     }
 

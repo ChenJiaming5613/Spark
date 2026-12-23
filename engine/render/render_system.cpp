@@ -81,6 +81,13 @@ void RenderSystem::ResetGraph()
     m_output      = {};
 }
 
+void RenderSystem::SetSceneExtent(std::optional<VkExtent2D> extent)
+{
+    if(extent && (extent->width == 0U || extent->height == 0U))
+        extent.reset();
+    m_sceneExtent = extent;
+}
+
 bool RenderSystem::InitForwardResources()
 {
     if(m_pipelineLayout)
@@ -150,10 +157,12 @@ bool RenderSystem::PrepareGraph(const rhi::RenderPassInfo& pass)
 {
     if(!pass.colorAttachments[0] || !pass.depthStencilAttachment)
         return false;
-    const auto           depth = pass.depthStencilAttachment->GetImage().GetFormat();
-    const BackbufferInfo output{pass.renderArea.extent, pass.colorAttachments[0]->GetImage().GetFormat()};
+    const auto           depth        = pass.depthStencilAttachment->GetImage().GetFormat();
+    const VkExtent2D     renderExtent = m_sceneExtent.value_or(pass.renderArea.extent);
+    const BackbufferInfo output{pass.renderArea.extent, pass.colorAttachments[0]->GetImage().GetFormat(), renderExtent};
     if(m_depthFormat == depth && m_output.format == output.format && m_output.extent.width == output.extent.width
-       && m_output.extent.height == output.extent.height)
+       && m_output.extent.height == output.extent.height && m_output.renderExtent.width == output.renderExtent.width
+       && m_output.renderExtent.height == output.renderExtent.height)
         return true;
 
     if(m_depthFormat != VK_FORMAT_UNDEFINED)

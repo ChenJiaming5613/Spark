@@ -36,8 +36,8 @@ std::array<VkVertexInputBindingDescription, VertexAttributeCount> BuildVertexBin
 }  // namespace
 void ForwardLitPass::Setup(RenderGraphPass& pass)
 {
-    pass.AddColorOutput("SceneColor", {});
-    pass.SetDepthStencilOutput("SceneDepth", {.format = m_system.m_depthFormat});
+    pass.AddColorOutput("SceneColor", {.sizeMode = TextureSizeMode::RenderRelative});
+    pass.SetDepthStencilOutput("SceneDepth", {.sizeMode = TextureSizeMode::RenderRelative, .format = m_system.m_depthFormat});
     pass.SetClearColor(0, {.float32 = {0.04f, 0.04f, 0.04f, 1.f}});
     pass.SetClearDepthStencil({1.f, 0});
 }
@@ -82,8 +82,7 @@ bool ForwardLitPass::Execute(RenderGraphContext& context)
         return false;
 
     const auto format             = pass.colorAttachments[0]->GetImage().GetFormat();
-    const bool encode             = (format == VK_FORMAT_R8G8B8A8_UNORM || format == VK_FORMAT_B8G8R8A8_UNORM)
-                                    && pass.colorAttachments[0] == &m_system.m_device->GetBackbufferImageView();
+    const bool encode             = (format == VK_FORMAT_R8G8B8A8_UNORM || format == VK_FORMAT_B8G8R8A8_UNORM);
     uint32_t   boundAttributeMask = UINT32_MAX;
     bool       viewportConfigured = false;
 

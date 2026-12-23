@@ -1,6 +1,7 @@
 #pragma once
 
 #include <memory>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -35,6 +36,10 @@ public:
     void                           SetLayoutMode(WidgetLayoutMode mode) { m_layoutMode = mode; }
     [[nodiscard]] WidgetLayoutMode GetLayoutMode() const { return m_layoutMode; }
 
+    // Queues a layout mode change requested from UI (e.g. menu bar) to be applied at a safe frame boundary.
+    void RequestLayoutMode(WidgetLayoutMode mode) { m_requestedLayoutMode = mode; }
+    [[nodiscard]] std::optional<WidgetLayoutMode> ConsumeRequestedLayoutMode();
+
     void               SetToolbarVisible(bool visible);
     [[nodiscard]] bool IsToolbarVisible() const;
 
@@ -50,10 +55,11 @@ public:
 private:
     class ToolbarWidget;
 
-    std::vector<Widget*>           m_widgets;
-    std::unique_ptr<ToolbarWidget> m_toolbar;
-    WidgetLayoutMode               m_layoutMode           = WidgetLayoutMode::Standalone;
-    bool                           m_resetLayoutRequested = false;
+    std::vector<Widget*>            m_widgets;
+    std::unique_ptr<ToolbarWidget>  m_toolbar;
+    WidgetLayoutMode                m_layoutMode = WidgetLayoutMode::Standalone;
+    std::optional<WidgetLayoutMode> m_requestedLayoutMode;
+    bool                            m_resetLayoutRequested = false;
 };
 
 }  // namespace spark::editor

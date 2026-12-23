@@ -9,6 +9,7 @@
 #include "editor/widgets/console_widget.h"
 #include "editor/widgets/light_inspector_widget.h"
 #include "editor/widgets/scene_hierarchy_widget.h"
+#include "editor/widgets/scene_viewport_widget.h"
 #include "editor/widgets/virtual_joystick_widget.h"
 #include "editor/widgets/widget.h"
 #include "editor/widgets/widget_manager.h"
@@ -227,6 +228,18 @@ TEST_CASE("VirtualJoystickWidget renders as a windowless overlay", "[ui][widgets
         widget.Draw();
         CHECK(ImGui::GetBackgroundDrawList()->VtxBuffer.Size > 0);
     });
+
+    // Sub-viewport docking mode: scales proportionally and renders clipped on the foreground draw list.
+    joystick.Update(nullptr, {200.F, 100.F}, {160.F, 90.F});
+    CHECK(joystick.GetState().radius < 40.F);
+    CHECK(joystick.GetState().radius > 0.F);
+    CHECK(joystick.GetState().center.x > 200.F);
+    CHECK(joystick.GetState().center.y < 190.F);
+    widget.SetClipRect(InputPassthroughRect{.min = {200.F, 100.F}, .max = {360.F, 190.F}});
+    imgui.RunFrame([&] {
+        widget.Draw();
+        CHECK(ImGui::GetForegroundDrawList()->VtxBuffer.Size > 0);
+    });
 }
 
 TEST_CASE("WidgetManager builds passthrough DockSpace layout and supports Reset Layout", "[ui][widgets][docking]")
@@ -267,4 +280,29 @@ TEST_CASE("WidgetManager builds passthrough DockSpace layout and supports Reset 
     CHECK(camera.drawCount == 2);
     CHECK(light.drawCount == 2);
     CHECK(console.drawCount == 2);
+
+    manager.RequestLayoutMode(WidgetLayoutMode::Standalone);
+    const auto requested = manager.ConsumeRequestedLayoutMode();
+    REQUIRE(requested.has_value());
+    CHECK(*requested == WidgetLayoutMode::Standalone);
+    CHECK_FALSE(manager.ConsumeRequestedLayoutMode().has_value());
+}
+
+TEST_CASE("SceneViewportWidget renders aspect-fitted texture and supports standard closing", "[ui][widgets][viewport]")
+{
+    HeadlessImGuiContext imgui;
+    SceneViewportWidget  viewport;
+
+    CHECK(viewport.GetTitle() == "Scene");
+    CHECK(viewport.IsVisible());
+    CHECK(viewport.GetWindowConfig().closable);
+    CHECK_FALSE(viewport.ConsumeRequestedExtent().has_value());
+
+    viewport.SetSceneTexture(0x1234U, {1280U, 720U});
+    imgui.RunFrame([&] { viewport.Draw(); });
+
+    viewport.SetVisible(false);
+    viewport.ResetFrameState();
+    imgui.RunFrame([&] { viewport.Draw(); });
+    CHECK_FALSE(viewport.GetImageRect().has_value());
 }

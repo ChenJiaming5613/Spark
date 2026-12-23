@@ -8,6 +8,7 @@
 #include "camera/perspective_camera.h"
 #include "editor/imgui_layer.h"
 #include "editor/imgui_platform.h"
+#include "editor/widgets/scene_viewport_widget.h"
 #include "editor/widgets/virtual_joystick_widget.h"
 #include "editor/widgets/widget_manager.h"
 #include "render/render_system.h"
@@ -49,7 +50,11 @@ protected:
     void FinishRun() final;
 
 private:
-    bool InitViewer();
+    bool               InitViewer();
+    [[nodiscard]] bool UsesCompositeViewport() const
+    {
+        return m_imguiLayer.IsInitialized() && m_widgetManager.GetLayoutMode() == editor::WidgetLayoutMode::Docked;
+    }
 
     // RenderSystem borrows Scene and ImGuiPass; ImGuiLayer borrows ImGuiPlatform.
     // Destroy in reverse order: m_renderSystem -> m_imguiLayer -> m_imguiPlatform -> m_sceneSystem.
@@ -60,8 +65,10 @@ private:
     camera::PerspectiveCamera              m_camera;
     camera::FlyCameraController            m_controller;
     camera::FlyCameraControllerInput       m_cameraInput{GetEventManager()};
+    editor::SceneViewportWidget            m_viewportWidget;
     editor::VirtualJoystickWidget          m_virtualJoystickWidget{&m_cameraInput.GetVirtualJoystick()};
     editor::WidgetManager                  m_widgetManager;
+    VkExtent2D                             m_sceneExtent      = editor::SceneViewportWidget::kDefaultSceneExtent;
     bool                                   m_initializing     = false;
     bool                                   m_enableController = true;
 };

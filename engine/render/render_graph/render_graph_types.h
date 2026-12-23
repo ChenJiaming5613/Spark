@@ -6,7 +6,8 @@ namespace spark::render {
 enum class TextureSizeMode : uint8_t
 {
     Absolute,
-    BackbufferRelative
+    BackbufferRelative,
+    RenderRelative
 };
 
 struct RenderGraphTextureDesc
@@ -21,6 +22,7 @@ struct BackbufferInfo
 {
     VkExtent2D extent{};
     VkFormat   format = VK_FORMAT_UNDEFINED;
+    VkExtent2D renderExtent{};
 };
 
 struct CompiledTextureInfo

@@ -9,6 +9,10 @@ bool SameExtent(VkExtent2D a, VkExtent2D b)
 {
     return a.width == b.width && a.height == b.height;
 }
+VkExtent2D EffectiveRenderExtent(const BackbufferInfo& out)
+{
+    return (out.renderExtent.width != 0U && out.renderExtent.height != 0U) ? out.renderExtent : out.extent;
+}
 bool ResolveSize(float value, uint32_t base, TextureSizeMode mode, uint32_t& result)
 {
     if(!std::isfinite(value) || value <= 0)
@@ -19,7 +23,7 @@ bool ResolveSize(float value, uint32_t base, TextureSizeMode mode, uint32_t& res
         if(std::floor(pixels) != pixels)
             return false;
     }
-    else if(mode == TextureSizeMode::BackbufferRelative)
+    else if(mode == TextureSizeMode::BackbufferRelative || mode == TextureSizeMode::RenderRelative)
     {
         pixels = std::max(1., pixels * base);
     }
@@ -134,17 +138,19 @@ bool RenderGraph::BuildExecutionOrder(std::vector<RenderGraphPass*>& order) cons
 
 bool RenderGraph::CompileTextures(Plan& plan, const std::vector<RenderGraphPass*>& order) const
 {
-    const auto&                       out = plan.output;
+    const auto&                       out          = plan.output;
+    const VkExtent2D                  renderExtent = EffectiveRenderExtent(out);
     std::vector<rhi::ImageCreateInfo> resolved(m_textures.size());
     std::vector<unsigned>             readers(m_textures.size());
     plan.mapping.resize(m_textures.size(), UINT32_MAX);
     for(auto& t : m_textures)
     {
-        const auto& desc  = t->m_desc;
-        auto&       image = resolved[t->m_index];
-        image.format      = desc.format == VK_FORMAT_UNDEFINED ? out.format : desc.format;
-        if(!ResolveSize(desc.width, out.extent.width, desc.sizeMode, image.extent.width)
-           || !ResolveSize(desc.height, out.extent.height, desc.sizeMode, image.extent.height)
+        const auto&      desc       = t->m_desc;
+        auto&            image      = resolved[t->m_index];
+        const VkExtent2D baseExtent = (desc.sizeMode == TextureSizeMode::RenderRelative) ? renderExtent : out.extent;
+        image.format                = desc.format == VK_FORMAT_UNDEFINED ? out.format : desc.format;
+        if(!ResolveSize(desc.width, baseExtent.width, desc.sizeMode, image.extent.width)
+           || !ResolveSize(desc.height, baseExtent.height, desc.sizeMode, image.extent.height)
            || rhi::IsDepthStencilFormat(image.format) != t->m_depth || image.format == VK_FORMAT_S8_UINT)
         {
             SPARK_LOG_ERROR("Invalid extent or format for '{}'.", t->m_name);
@@ -264,7 +270,14 @@ bool RenderGraph::Compile(const BackbufferInfo& output)
 {
     if(m_settingUp || m_executing || m_failed || m_invalid)
         return false;
-    if(m_plan && SameExtent(output.extent, m_plan->output.extent) && output.format == m_plan->output.format)
+    if((output.renderExtent.width == 0U) != (output.renderExtent.height == 0U))
+    {
+        SPARK_LOG_ERROR("Invalid render graph renderExtent.");
+        return false;
+    }
+    if(m_plan && SameExtent(output.extent, m_plan->output.extent)
+       && SameExtent(EffectiveRenderExtent(output), EffectiveRenderExtent(m_plan->output))
+       && output.format == m_plan->output.format)
         return true;
     m_plan.reset();
     if(!output.extent.width || !output.extent.height || output.format == VK_FORMAT_UNDEFINED

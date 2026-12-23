@@ -2,6 +2,7 @@
 
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string_view>
 #include <vector>
 #include "geometry_gpu.h"
@@ -55,6 +56,10 @@ public:
     // Caller must ensure GPU work has finished before calling.
     void ResetGraph();
 
+    // Sets an optional internal scene rendering resolution. std::nullopt follows the backbuffer extent.
+    void                                    SetSceneExtent(std::optional<VkExtent2D> extent);
+    [[nodiscard]] std::optional<VkExtent2D> GetSceneExtent() const { return m_sceneExtent; }
+
     // Call before recording backbuffer work. An upload submission failure requires frame-loop exit.
     [[nodiscard]] GeometryGpuHandle CreateGeometry(const GeometryCreateInfo& createInfo);
 
@@ -73,18 +78,19 @@ private:
     bool InitForwardResources();
     bool BuildMaterials(RenderScene& target, const scene::ResourceStorage& storage);
     friend class ForwardLitPass;
-    bool                  PrepareGraph(const rhi::RenderPassInfo& pass);
-    ForwardLitPass        m_forwardLitPass{*this};
-    RenderGraph           m_renderGraph;
-    PostSceneGraphBuilder m_postSceneBuilder;
-    BackbufferInfo        m_output{};
-    VkFormat              m_depthFormat = VK_FORMAT_UNDEFINED;
-    RenderView            m_view{};
-    rhi::ImageHandle      UploadImage(const scene::TextureData& texture, bool generateMipmaps);
-    rhi::ImageHandle      m_whiteTexture, m_flatNormalTexture, m_failedImage;
-    rhi::BufferHandle     m_failedMaterialBuffer;
-    rhi::BufferHandle     m_dummyVertexBuffer;
-    const rhi::Sampler*   m_defaultSampler = nullptr;
+    bool                      PrepareGraph(const rhi::RenderPassInfo& pass);
+    ForwardLitPass            m_forwardLitPass{*this};
+    RenderGraph               m_renderGraph;
+    PostSceneGraphBuilder     m_postSceneBuilder;
+    BackbufferInfo            m_output{};
+    std::optional<VkExtent2D> m_sceneExtent;
+    VkFormat                  m_depthFormat = VK_FORMAT_UNDEFINED;
+    RenderView                m_view{};
+    rhi::ImageHandle          UploadImage(const scene::TextureData& texture, bool generateMipmaps);
+    rhi::ImageHandle          m_whiteTexture, m_flatNormalTexture, m_failedImage;
+    rhi::BufferHandle         m_failedMaterialBuffer;
+    rhi::BufferHandle         m_dummyVertexBuffer;
+    const rhi::Sampler*       m_defaultSampler = nullptr;
 
     struct FrameResources
     {
