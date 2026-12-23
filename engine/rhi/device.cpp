@@ -9,6 +9,7 @@
 #include "descriptor_set_allocator.h"
 #include "graphics_pipeline.h"
 #include "base/log.h"
+#include "profiler/profiler.h"
 #include "vma.h"
 
 namespace spark::rhi {
@@ -103,6 +104,7 @@ Device::~Device()
         WaitIdle();
     }
 
+    ShutdownGpuProfiler();
     UnregisterSwapchainImages();
     m_graphicsPipelines.clear();
     m_pipelineLayouts.clear();
@@ -160,6 +162,7 @@ bool Device::SetContext(const Context& context)
     }
 
     SelectDefaultDepthImageFormat();
+    InitGpuProfiler();
     return true;
 }
 
@@ -1344,6 +1347,8 @@ GraphicsPipelineHandle Device::RequestGraphicsPipeline(const RenderPassInfo& ren
         }
     }
 
+    SPARK_PROFILE_SCOPE("Device::CreateGraphicsPipeline");
+
     const RenderPass& renderPass = RequestRenderPass(renderPassInfo);
     if(renderPass.GetRenderPass() == VK_NULL_HANDLE)
         return nullptr;
@@ -1554,6 +1559,7 @@ void Device::MarkSwapchainPresented() const
 
 bool Device::FlushGraphicsQueue(FenceHandle* completion)
 {
+    SPARK_PROFILE_SCOPE("Device::FlushGraphicsQueue");
     FrameContext& frame = GetFrameContext();
     if(frame.pendingCommands.empty())
         return true;
@@ -1721,8 +1727,11 @@ bool Device::FrameContext::Begin()
 
     if(pending)
     {
-        if(!fence->WaitFence())
-            return false;
+        {
+            SPARK_PROFILE_SCOPE("Device::WaitFrameFence");
+            if(!fence->WaitFence())
+                return false;
+        }
         pending = false;
         if(!fence->ResetFence())
             return false;

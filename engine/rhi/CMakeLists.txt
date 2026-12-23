@@ -61,6 +61,8 @@ add_library(spark_rhi STATIC
         shader_reflection.cpp
         fence.cpp
         fence.h
+        gpu_profiler.h
+        gpu_profiler.cpp
 )
 
 target_include_directories(spark_rhi PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/..")
@@ -74,4 +76,5 @@ target_link_libraries(spark_rhi PUBLIC
 
 target_link_libraries(spark_rhi PRIVATE
         spirv-reflect-static
+        spark_profiler
 )

@@ -6,6 +6,7 @@
 #include "render_scene.h"
 #include "render_system.h"
 #include "base/log.h"
+#include "profiler/profiler.h"
 #include "rhi/device.h"
 #include "rhi/command_buffer.h"
 #include "rhi/fence.h"
@@ -90,6 +91,7 @@ bool RenderSystem::UnloadScene()
 
 bool RenderSystem::LoadScene(scene::Scene& source)
 {
+    SPARK_PROFILE_SCOPE("RenderSystem::LoadScene");
     if(!m_device || m_failedStaging)
         return false;
     if(GetLoadedScene() == &source)

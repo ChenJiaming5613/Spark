@@ -105,12 +105,17 @@ public:
 
     void WaitIdle() const;
 
+    // Collects completed GPU timestamps and resets queries on cmd.
+    // Precondition: cmd is recording and outside any active render pass.
+    void CollectGpuProfiler(CommandBuffer& cmd);
+
     uint64_t AllocateImageViewId();
 
 private:
     friend class CommandBuffer;
     friend class DescriptorSet;
     friend class FramebufferAllocator;
+    friend class GpuZoneScope;
     friend class WSI;
 
     enum class SwapchainFrameState : uint8_t
@@ -173,13 +178,17 @@ private:
     const RenderPass&          RequestRenderPass(const RenderPassInfo& renderPassInfo);
     const Framebuffer&         RequestFramebuffer(const RenderPassInfo& renderPassInfo);
     const DescriptorSetLayout* RequestEmptyDescriptorSetLayout();
+    void                       InitGpuProfiler();
+    void                       ShutdownGpuProfiler();
+    [[nodiscard]] void*        GetGpuProfilerContext() const { return m_gpuProfilerCtx; }
 
     VkInstance       m_instance       = VK_NULL_HANDLE;
     VkPhysicalDevice m_physicalDevice = VK_NULL_HANDLE;
     VkDevice         m_device         = VK_NULL_HANDLE;
     const Context*   m_context        = nullptr;
     QueueInfo        m_queueInfo;
-    VmaAllocator_T*  m_allocator = nullptr;
+    VmaAllocator_T*  m_allocator      = nullptr;
+    void*            m_gpuProfilerCtx = nullptr;
 
     std::vector<std::unique_ptr<FrameContext>> m_frameContexts;
     uint32_t                                   m_frameContextIndex = 0;

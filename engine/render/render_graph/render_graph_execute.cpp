@@ -3,8 +3,11 @@
 #include "profiler/profiler.h"
 #include "rhi/device.h"
 #include "rhi/command_buffer.h"
+#include "rhi/gpu_profiler.h"
 #include <algorithm>
 #include <cstdlib>
+#include <optional>
+#include <string>
 
 namespace spark::render {
 const rhi::ImageView& RenderGraphContext::GetTexture(const RenderGraphTexture& texture) const
@@ -118,6 +121,22 @@ bool RenderGraph::Record(Frame& frame, const rhi::ImageView& output, rhi::Comman
                 info.depthStencilOps |= static_cast<uint32_t>(Op::Store);
         }
         info.renderArea.extent = m_plan->textures[pass.color != UINT32_MAX ? pass.color : pass.depth].image.extent;
+        std::string passZoneName;
+        if(pass.nodes.size() == 1)
+        {
+            passZoneName = first.m_name;
+        }
+        else
+        {
+            passZoneName = "RenderPass: ";
+            for(size_t i = 0; i < pass.nodes.size(); ++i)
+            {
+                if(i > 0)
+                    passZoneName += " + ";
+                passZoneName += pass.nodes[i]->m_name;
+            }
+        }
+        rhi::GpuZoneScope passGpuZone(*m_device, cmd, passZoneName);
         if(!cmd.BeginRenderPass(info))
         {
             SPARK_LOG_ERROR("BeginRenderPass failed for '{}'.", first.m_name);
@@ -135,6 +154,9 @@ bool RenderGraph::Record(Frame& frame, const rhi::ImageView& output, rhi::Comman
         for(auto* node : pass.nodes)
         {
             SPARK_PROFILE_SCOPE_DYN(node->m_name.c_str());
+            std::optional<rhi::GpuZoneScope> nodeGpuZone;
+            if(pass.nodes.size() > 1)
+                nodeGpuZone.emplace(*m_device, cmd, node->m_name);
             RenderGraphContext context(*m_device, cmd, info, *node);
             if(!node->m_implementation->Execute(context) || cmd.HasError() || !cmd.IsRenderPassOpen() || m_invalid)
             {
@@ -144,6 +166,7 @@ bool RenderGraph::Record(Frame& frame, const rhi::ImageView& output, rhi::Comman
         }
     }
 
+    m_device->CollectGpuProfiler(cmd);
     return true;
 }
 

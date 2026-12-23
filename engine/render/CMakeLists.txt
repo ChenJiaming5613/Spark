@@ -15,5 +15,6 @@ target_link_libraries(spark_render
         spark_render_graph
         PRIVATE
         spark_utils
+        spark_profiler
         Vulkan::Headers
 )

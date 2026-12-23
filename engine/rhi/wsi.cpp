@@ -4,6 +4,7 @@
 #include <thread>
 #include "base/intrusive.h"
 #include "base/log.h"
+#include "profiler/profiler.h"
 
 namespace {
 
@@ -122,6 +123,7 @@ WSI::~WSI()
 
 bool WSI::Init()
 {
+    SPARK_PROFILE_SCOPE("WSI::Init");
     if(!InitContext())
     {
         return false;
@@ -178,8 +180,11 @@ bool WSI::BeginFrame()
             return false;
 
         uint32_t imageIndex = UINT32_MAX;
-        result = vkAcquireNextImageKHR(m_device->GetDevice(), m_swapchain, UINT64_MAX, acquireSemaphore->GetSemaphore(),
-                                       VK_NULL_HANDLE, &imageIndex);
+        {
+            SPARK_PROFILE_SCOPE("WSI::AcquireNextImage");
+            result = vkAcquireNextImageKHR(m_device->GetDevice(), m_swapchain, UINT64_MAX, acquireSemaphore->GetSemaphore(),
+                                           VK_NULL_HANDLE, &imageIndex);
+        }
 
         // When we render with IDENTITY and let the compositor apply the device
         // rotation, Android reports SUBOPTIMAL because the surface transform
@@ -264,7 +269,11 @@ bool WSI::EndFrame(CapturedFrame* capture)
         presentIdInfo.pPresentIds    = &presentId;
         presentInfo.pNext            = &presentIdInfo;
     }
-    VkResult result       = vkQueuePresentKHR(presentQueue, &presentInfo);
+    VkResult result = VK_SUCCESS;
+    {
+        SPARK_PROFILE_SCOPE("WSI::QueuePresent");
+        result = vkQueuePresentKHR(presentQueue, &presentInfo);
+    }
     m_swapchainImageIndex = UINT32_MAX;
     if(result >= 0)
     {
@@ -293,6 +302,7 @@ bool WSI::EndFrame(CapturedFrame* capture)
 
 bool WSI::InitContext()
 {
+    SPARK_PROFILE_SCOPE("WSI::InitContext");
     SPARK_ASSERT(m_wsiPlatform != nullptr);
     const auto instanceExtensions = m_wsiPlatform->GetInstanceExtensions();
     const auto deviceExtensions   = m_wsiPlatform->GetDeviceExtensions();
@@ -322,6 +332,7 @@ bool WSI::InitContext()
 
 bool WSI::InitDevice()
 {
+    SPARK_PROFILE_SCOPE("WSI::InitDevice");
     SPARK_ASSERT(m_context);
     SPARK_ASSERT(!m_device);
 
@@ -333,6 +344,7 @@ bool WSI::InitDevice()
 
 bool WSI::InitSwapchain()
 {
+    SPARK_PROFILE_SCOPE("WSI::InitSwapchain");
     SPARK_ASSERT(m_context);
     SPARK_ASSERT(m_device);
 
@@ -445,6 +457,7 @@ bool WSI::InitSwapchain()
 
 bool WSI::InitOffscreenOutput()
 {
+    SPARK_PROFILE_SCOPE("WSI::InitOffscreenOutput");
     SPARK_ASSERT(m_context);
     SPARK_ASSERT(m_device);
 
@@ -495,6 +508,7 @@ bool WSI::InitOffscreenOutput()
 
 void WSI::DestroySwapchain()
 {
+    SPARK_PROFILE_SCOPE("WSI::DestroySwapchain");
     m_device->UnregisterSwapchainImages();
     if(m_swapchain != VK_NULL_HANDLE)
     {
@@ -508,6 +522,7 @@ void WSI::DestroySwapchain()
 
 void WSI::WaitSwapchainIdle()
 {
+    SPARK_PROFILE_SCOPE("WSI::WaitSwapchainIdle");
     if(!m_device)
         return;
 
@@ -531,6 +546,7 @@ void WSI::WaitSwapchainIdle()
 
 bool WSI::RebuildSwapchain()
 {
+    SPARK_PROFILE_SCOPE("WSI::RebuildSwapchain");
     WaitSwapchainIdle();
     DestroySwapchain();
     if(!InitSwapchain())

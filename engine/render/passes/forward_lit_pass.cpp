@@ -4,6 +4,7 @@
 #include "base/log.h"
 #include "rhi/device.h"
 #include "rhi/graphics_pipeline.h"
+#include "profiler/profiler.h"
 #include <cmath>
 namespace spark::render {
 namespace {
@@ -44,6 +45,7 @@ void ForwardLitPass::Setup(RenderGraphPass& pass)
 
 bool ForwardLitPass::Execute(RenderGraphContext& context)
 {
+    SPARK_PROFILE_SCOPE("ForwardLitPass::Execute");
     auto&       cmd  = context.GetCommandBuffer();
     const auto& pass = context.GetRenderPassInfo();
     const auto& view = m_system.m_view;
